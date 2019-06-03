@@ -46,3 +46,6 @@ libetnaviv_drm = static_library(
   build_by_default : false,
 )
 
+if with_tools.contains('etnaviv')
+  subdir('tests')
+endif
