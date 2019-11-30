@@ -51,3 +51,16 @@ v3dv_DestroyPipeline(VkDevice _device,
 {
    /* FIXME: stub */
 }
+
+VkResult
+v3dv_CreateGraphicsPipelines(VkDevice _device,
+                             VkPipelineCache pipelineCache,
+                             uint32_t count,
+                             const VkGraphicsPipelineCreateInfo *pCreateInfos,
+                             const VkAllocationCallbacks *pAllocator,
+                             VkPipeline *pPipelines)
+{
+   /* FIXME: stub */
+
+   return VK_SUCCESS;
+}
