@@ -39,6 +39,7 @@ executable("mesa_unit_tests") {
   deps = [
     "unit_tests",
     "$mesa_build_root/src/util/tests/os_dirent",
+    "$mesa_build_root/src/util/tests/inflight_list",
     "//third_party/googletest:gtest",
   ]
 }
