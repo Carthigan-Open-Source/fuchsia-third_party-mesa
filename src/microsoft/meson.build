@@ -20,3 +20,4 @@
 # IN THE SOFTWARE.
 
 subdir('compiler')
+subdir('resource_state_manager')
