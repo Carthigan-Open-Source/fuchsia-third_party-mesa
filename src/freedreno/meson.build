@@ -28,6 +28,13 @@ subdir('fdl')
 subdir('perfcntrs')
 subdir('computerator')
 
+dep_libxml2 = dependency('libxml-2.0', required: false)
+
+# Everything that depends on rnn requires (indirectly) libxml2:
+if dep_libxml2.found()
+  subdir('rnn')
+endif
+
 if with_tools.contains('drm-shim')
   subdir('drm-shim')
 endif
