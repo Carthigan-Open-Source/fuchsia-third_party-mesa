@@ -35,6 +35,7 @@ dep_libxml2 = dependency('libxml-2.0', required: false)
 if dep_libxml2.found()
   subdir('rnn')
   subdir('decode')
+  subdir('afuc')
 endif
 
 if with_tools.contains('drm-shim')
