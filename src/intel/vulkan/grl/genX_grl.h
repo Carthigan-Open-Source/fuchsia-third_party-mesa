@@ -39,6 +39,8 @@ genX(grl_dispatch)(struct anv_cmd_buffer *cmd_buffer,
                    uint32_t arg_count,
                    const struct anv_kernel_arg *args);
 
+void
+genX(grl_load_rt_uuid)(uint8_t *out_uuid);
 
 #ifdef __cplusplus
 } /* extern "C" */
