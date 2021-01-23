@@ -23,6 +23,8 @@
 #ifndef VK_DEVICE_H
 #define VK_DEVICE_H
 
+#include "vk_dispatch_table.h"
+#include "vk_extensions.h"
 #include "vk_object.h"
 
 #ifdef __cplusplus
@@ -32,6 +34,11 @@ extern "C" {
 struct vk_device {
    struct vk_object_base base;
    VkAllocationCallbacks alloc;
+   struct vk_physical_device *physical;
+
+   struct vk_device_extension_table enabled_extensions;
+
+   struct vk_device_dispatch_table dispatch_table;
 
    /* For VK_EXT_private_data */
    uint32_t private_data_next_index;
@@ -44,6 +51,8 @@ struct vk_device {
 
 VkResult MUST_CHECK
 vk_device_init(struct vk_device *device,
+               struct vk_physical_device *physical_device,
+               const struct vk_device_dispatch_table *dispatch_table,
                const VkDeviceCreateInfo *pCreateInfo,
                const VkAllocationCallbacks *instance_alloc,
                const VkAllocationCallbacks *device_alloc);
