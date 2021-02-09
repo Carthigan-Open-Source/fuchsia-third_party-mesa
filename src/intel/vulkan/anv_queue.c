@@ -1486,7 +1486,16 @@ VkResult anv_CreateFence(
    if (fence == NULL)
       return vk_error(VK_ERROR_OUT_OF_HOST_MEMORY);
 
+#if defined(__linux__) && defined(ANV_MAGMA)
+   // Use BOs for non exportable fences to reduce magma system calls for the
+   // common pattern: submit-with-fence, wait-for-fence, reset-fence.
+   const VkExportFenceCreateInfo *export =
+      vk_find_struct_const(pCreateInfo->pNext, EXPORT_FENCE_CREATE_INFO);
+
+   if (export && device->physical->has_syncobj_wait) {
+#else
    if (device->physical->has_syncobj_wait) {
+#endif
       fence->permanent.type = ANV_FENCE_TYPE_SYNCOBJ;
 
       uint32_t create_flags = 0;
