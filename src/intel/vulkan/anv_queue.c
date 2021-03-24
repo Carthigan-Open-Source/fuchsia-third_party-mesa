@@ -1811,9 +1811,12 @@ VkResult anv_CreateSemaphore(
          return result;
       }
    } else if ((handleTypes & VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT) ||
-     (handleTypes & VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA)) {
+      // TODO(fxbug.dev/73066) - remove TEMP entries
+     (handleTypes & VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA) ||
+     (handleTypes & VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA)) {
       assert(handleTypes == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT ||
-        handleTypes == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA);
+        handleTypes == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA ||
+        handleTypes == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA);
       assert(sem_type == VK_SEMAPHORE_TYPE_BINARY_KHR);
       if (device->physical->has_syncobj) {
          semaphore->permanent.type = ANV_SEMAPHORE_TYPE_DRM_SYNCOBJ;
@@ -1956,7 +1959,8 @@ void anv_GetPhysicalDeviceExternalSemaphoreProperties(
       return;
 
 #if VK_USE_PLATFORM_FUCHSIA
-  case VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA:
+   // TODO(fxbug.dev/73066) - remove TEMP entries
+   case VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA:
       /* Timeline semaphores are not exportable. */
       if (sem_type == VK_SEMAPHORE_TYPE_TIMELINE_KHR)
          break;
@@ -1964,6 +1968,18 @@ void anv_GetPhysicalDeviceExternalSemaphoreProperties(
           VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA;
       pExternalSemaphoreProperties->compatibleHandleTypes =
           VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TEMP_ZIRCON_EVENT_BIT_FUCHSIA;
+      pExternalSemaphoreProperties->externalSemaphoreFeatures =
+          VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT_KHR |
+          VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT_KHR;
+      return;
+   case VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA:
+      /* Timeline semaphores are not exportable. */
+      if (sem_type == VK_SEMAPHORE_TYPE_TIMELINE_KHR)
+         break;
+      pExternalSemaphoreProperties->exportFromImportedHandleTypes =
+          VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
+      pExternalSemaphoreProperties->compatibleHandleTypes =
+          VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
       pExternalSemaphoreProperties->externalSemaphoreFeatures =
           VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT_KHR |
           VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT_KHR;
