@@ -27,6 +27,7 @@
 #include "dev/gen_device_info.h" // for gen_getparam
 #include "msd_intel_gen_query.h"
 #include <sys/mman.h> // for MAP_FAILED
+#include <drm_fourcc.h>
 
 #if defined(__linux__)
 #include <fcntl.h>
@@ -795,4 +796,68 @@ void anv_device_perf_init(struct anv_device* device) { device->perf_fd = -1; }
 struct gen_perf_config* anv_get_perf(const struct gen_device_info* devinfo, anv_device_handle_t fd)
 {
    return NULL;
+}
+
+uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
+   uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags)
+{
+   magma_image_create_info_t info = {
+      .drm_format = drm_format,
+      .width = width,
+      .height = height,
+      .flags = (flags & ANV_CREATE_IMAGE_PRESENTABLE) ? MAGMA_IMAGE_CREATE_FLAGS_PRESENTABLE : 0,
+   };
+
+   uint64_t* modifier_ptr = drm_format_modifiers;
+   uint32_t index = 0;
+   while (index < MAGMA_MAX_DRM_FORMAT_MODIFIERS - 1) {
+      if (*modifier_ptr == DRM_FORMAT_MOD_INVALID)
+         break;
+      info.drm_format_modifiers[index++] = *modifier_ptr++;
+   }
+   info.drm_format_modifiers[index] = DRM_FORMAT_MOD_INVALID;
+
+   magma_buffer_t image;
+   magma_status_t status = magma_virt_create_image(magma_connection(device), &info, &image);
+   if (status != MAGMA_STATUS_OK) {
+      intel_logd("magma_virt_create_image failed (%d)", status);
+      return 0;
+   }
+
+   struct BufferMapEntry* entry;
+   BufferMap_Get(device->connection->buffer_map, &entry);
+
+   entry->buffer = AnvMagmaCreateBuffer(device->connection, image);
+
+   LOG_VERBOSE("magma_virt_create_image returning image buffer %lu gem_handle %u",
+               entry->buffer->id, entry->gem_handle);
+
+   return entry->gem_handle;
+}
+
+int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
+   uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out)
+{
+   struct BufferMapEntry* entry;
+   BufferMap_Query(device->connection->buffer_map, gem_handle, &entry);
+   if (!entry) {
+      intel_logd("Unknown gem handle: %u", gem_handle);
+      return -EINVAL;
+   }
+
+   magma_buffer_t image = entry->buffer->buffer;
+   magma_image_info_t info;
+
+   magma_status_t status = magma_virt_get_image_info(magma_connection(device), image, &info);
+
+   if (status != MAGMA_STATUS_OK) {
+      intel_logd("magma_virt_get_image_info failed: %d", status);
+      return -EINVAL;
+   }
+
+   assert(info.plane_offsets[0] == 0);
+   *bytes_per_row_out = info.plane_strides[0];
+   *drm_format_modifier_out = info.drm_format_modifier;
+
+   return 0;
 }

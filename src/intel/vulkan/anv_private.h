@@ -1483,6 +1483,10 @@ enum anv_bo_alloc_flags {
    ANV_BO_ALLOC_IMPLICIT_CCS = (1 << 9),
 };
 
+enum anv_create_image_flags {
+   ANV_CREATE_IMAGE_PRESENTABLE = (1 << 0),
+};
+
 VkResult anv_device_alloc_bo(struct anv_device *device, uint64_t size,
                              enum anv_bo_alloc_flags alloc_flags,
                              uint64_t explicit_address,
@@ -1578,6 +1582,13 @@ int anv_gem_syncobj_wait(struct anv_device *device,
                          anv_syncobj_handle_t *handles, uint32_t num_handles,
                          int64_t abs_timeout_ns, bool wait_all);
 int anv_gem_import_fuchsia_buffer(struct anv_device *device, uint32_t handle, uint32_t* buffer_out, uint64_t* size_out);
+#if defined(ANV_MAGMA)
+/* Returns a GEM handle */
+uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
+   uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags);
+int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
+   uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out);
+#endif
 
 uint64_t anv_vma_alloc(struct anv_device *device,
                        uint64_t size, uint64_t align,
@@ -1794,6 +1805,14 @@ struct anv_device_memory {
 
    /* If set, this memory comes from a host pointer. */
    void *                                       host_ptr;
+
+#if defined(__linux__) && defined(ANV_MAGMA)
+   /* Used to bind memory to a dedicated image. */
+   struct {
+      struct anv_image*                         image;
+      enum anv_bo_alloc_flags                   alloc_flags;
+   } dedicated;
+#endif
 };
 
 /**
@@ -3517,6 +3536,11 @@ struct anv_image {
 
    /* Image was created with external format. */
    bool external_format;
+
+#if defined(__linux__) && defined(ANV_MAGMA)
+   /* GEM handle used in the case of external image dedicated allocation */
+   uint32_t gem_handle;
+#endif
 
    /**
     * Image subsurfaces

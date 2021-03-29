@@ -3781,6 +3781,25 @@ VkResult anv_AllocateMemory(
       goto success;
    }
 
+#if defined(__linux__) && defined(ANV_MAGMA)
+   mem->dedicated.image = NULL;
+   mem->dedicated.alloc_flags = 0;
+
+   /* Dedicated allocation provides access to magma image */
+   if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
+      /* Ownership of GEM handle will be transferred when the memory is bound */
+      ANV_FROM_HANDLE(anv_image, image, dedicated_info->image);
+      assert(image->gem_handle);
+      mem->dedicated.image = image;
+      mem->dedicated.alloc_flags = alloc_flags;
+      /* Placeholder struct BO */
+      result = anv_device_alloc_bo(device, 4096, alloc_flags, 0, &mem->bo);
+      if (result != VK_SUCCESS)
+         goto fail;
+      goto success;
+    }
+#endif
+
    /* Regular allocate (not importing memory). */
 
    result = anv_device_alloc_bo(device, pAllocateInfo->allocationSize,
@@ -4215,7 +4234,11 @@ void anv_GetImageMemoryRequirements2(
       switch (ext->sType) {
       case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS: {
          VkMemoryDedicatedRequirements *requirements = (void *)ext;
-         if (image->needs_set_tiling || image->external_format) {
+         if (image->needs_set_tiling || image->external_format
+#if defined(__linux__) && defined(ANV_MAGMA)
+            || image->gem_handle
+#endif
+          ) {
             /* If we need to set the tiling for external consumers, we need a
              * dedicated allocation.
              *

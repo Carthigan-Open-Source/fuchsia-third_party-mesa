@@ -785,6 +785,94 @@ anv_CreateImage(VkDevice device,
       return anv_image_from_swapchain(device, pCreateInfo, swapchain_info,
                                       pAllocator, pImage);
 
+#if defined(__linux__) && defined(ANV_MAGMA)
+   if (create_info) { /* external create info */
+      ANV_FROM_HANDLE(anv_device, adevice, device);
+
+      const VkImageDrmFormatModifierListCreateInfoEXT *mod_info = NULL;
+      if (pCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
+         mod_info = vk_find_struct_const(pCreateInfo->pNext,
+                                IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
+      }
+      /* TODO(fxbug.dev/71878) - handle DRM modifiers */
+      if (mod_info) {
+         intel_logd("DRM format modifiers not supported");
+      }
+      uint32_t gem_handle;
+      uint32_t bytes_per_row = 0;
+      uint64_t drm_format_modifier = 0;
+      uint64_t drm_format = 0;
+      switch (pCreateInfo->format) {
+         /* TODO(fxbug.dev/71878) - proper SRGB handling */
+         case VK_FORMAT_R8G8B8A8_UNORM:
+         case VK_FORMAT_R8G8B8A8_SRGB:
+            drm_format = DRM_FORMAT_ARGB8888;
+            break;
+         case VK_FORMAT_B8G8R8A8_UNORM:
+         case VK_FORMAT_B8G8R8A8_SRGB:
+            drm_format = DRM_FORMAT_ABGR8888;
+           break;
+      }
+      if (!drm_format) {
+         intel_logd("No DRM format for VkFormat 0x%x", pCreateInfo->format);
+      }
+      if (drm_format && !mod_info) {
+         const uint64_t kModifiers[2] = {
+            pCreateInfo->tiling == VK_IMAGE_TILING_LINEAR ?
+              DRM_FORMAT_MOD_LINEAR : DRM_FORMAT_MOD_INVALID,
+              DRM_FORMAT_MOD_INVALID
+         };
+         const uint64_t kFlags = (pCreateInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ?
+             ANV_CREATE_IMAGE_PRESENTABLE : 0;
+         gem_handle = anv_gem_create_image(adevice,
+            drm_format,
+            kModifiers,
+            pCreateInfo->extent.width,
+            pCreateInfo->extent.height,
+            kFlags);
+         if (gem_handle) {
+            int ret = anv_gem_get_image_info(adevice,
+               gem_handle,
+               &drm_format_modifier,
+               &bytes_per_row);
+            if (ret != 0) {
+               intel_logd("anv_gem_get_image_info failed: %d", ret);
+               anv_gem_close(adevice, gem_handle);
+               gem_handle = 0;
+            }
+         }
+       }
+       if (gem_handle) {
+          isl_tiling_flags_t tiling_flags = 0;
+          switch (drm_format_modifier) {
+             case DRM_FORMAT_MOD_LINEAR: tiling_flags = ISL_TILING_LINEAR; break;
+             case I915_FORMAT_MOD_X_TILED: tiling_flags = ISL_TILING_X_BIT; break;
+             case I915_FORMAT_MOD_Y_TILED: tiling_flags = ISL_TILING_Y0_BIT; break;
+             case I915_FORMAT_MOD_Yf_TILED: tiling_flags = ISL_TILING_Yf_BIT; break;
+             default: assert(false);
+          }
+          /* TODO(fxbug.dev/73404) - CCS disabled bc sysmem doesn't support it. */
+          const uint32_t kExtraUsageFlags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
+          VkResult result = anv_image_create(device,
+                                  &(struct anv_image_create_info){
+                                      .vk_info = pCreateInfo,
+                                      .stride = bytes_per_row,
+                                      .isl_tiling_flags = tiling_flags,
+                                      .isl_extra_usage_flags = kExtraUsageFlags,
+                                  },
+                                  pAllocator, pImage);
+          if (result != VK_SUCCESS) {
+             anv_gem_close(adevice, gem_handle);
+             return result;
+          }
+
+          ANV_FROM_HANDLE(anv_image, image, *pImage);
+          image->gem_handle = gem_handle;
+          return VK_SUCCESS;
+       }
+    }
+#endif
+
 #if VK_USE_PLATFORM_FUCHSIA
    const struct VkBufferCollectionImageCreateInfoFUCHSIA* buffer_collection_fuchsia =
        vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIA);
@@ -865,6 +953,12 @@ anv_DestroyImage(VkDevice _device, VkImage _image,
          anv_device_release_bo(device, image->planes[p].address.bo);
       }
    }
+
+#if defined(__linux__) && defined(ANV_MAGMA)
+   if (image->gem_handle) {
+     anv_gem_close(device, image->gem_handle);
+   }
+#endif
 
    vk_free2(&device->alloc, pAllocator, image);
 }
@@ -980,6 +1074,50 @@ VkResult anv_BindImageMemory(
    ANV_FROM_HANDLE(anv_device, device, _device);
    ANV_FROM_HANDLE(anv_device_memory, mem, _memory);
    ANV_FROM_HANDLE(anv_image, image, _image);
+
+#if defined(__linux__) && defined(ANV_MAGMA)
+   if (mem->dedicated.image) {
+      /* If memory was created as dedicated for image, it must be bound
+       * to that image, and the image can only be bound to one memory.
+       */
+      assert(mem->dedicated.image == image);
+      assert(image->gem_handle);
+
+      VkDeviceSize aligned_alloc_size = align_u64(image->size, 4096);
+
+      struct anv_bo* bo = NULL;
+      VkResult result = anv_device_import_buffer_handle(
+          device,
+          image->gem_handle,
+          aligned_alloc_size,
+          mem->dedicated.alloc_flags | ANV_BO_EXTERNAL,
+          0 /* client_address */,
+          &bo);
+
+      /* Image ownership transferred to the device memory */
+      image->gem_handle = 0;
+      mem->dedicated.image = NULL;
+      mem->dedicated.alloc_flags = 0;
+
+      if (result != VK_SUCCESS)
+         return result;
+
+      struct anv_memory_heap *mem_heap =
+         &device->physical->memory.heaps[mem->type->heapIndex];
+
+      uint64_t size_delta = bo->size - mem->bo->size;
+      if (p_atomic_add_return(&mem_heap->used, size_delta) > mem_heap->size) {
+         p_atomic_add(&mem_heap->used, -size_delta);
+         anv_device_release_bo(device, bo);
+         return vk_errorf(device, device, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                           "Out of heap memory");
+      }
+
+      /* Release the placeholder BO */
+      anv_device_release_bo(device, mem->bo);
+      mem->bo = bo;
+   }
+#endif
 
    if (mem->ahw)
       resolve_ahw_image(device, image, mem);

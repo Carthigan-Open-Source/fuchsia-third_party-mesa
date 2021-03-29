@@ -380,7 +380,8 @@ wsi_create_native_image(const struct wsi_swapchain *chain,
       .mipLevels = 1,
       .arrayLayers = 1,
       .samples = VK_SAMPLE_COUNT_1_BIT,
-      .tiling = VK_IMAGE_TILING_OPTIMAL,
+      /* TODO(fxbug.dev/71878) - use Optimal */
+      .tiling = VK_IMAGE_TILING_LINEAR,
       .usage = pCreateInfo->imageUsage,
       .sharingMode = pCreateInfo->imageSharingMode,
       .queueFamilyIndexCount = pCreateInfo->queueFamilyIndexCount,
@@ -544,6 +545,18 @@ wsi_create_native_image(const struct wsi_swapchain *chain,
          goto fail;
       }
    }
+
+   /* Fix for upstream:
+    * A VkExternalMemoryImageCreateInfo structure with a non-zero handleType field must
+    * be included in the creation parameters for an image that will be bound to memory
+    * that is either exported or imported.
+    */
+   VkExternalMemoryImageCreateInfo external_info = {
+     .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
+     .pNext = NULL,
+     .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
+   };
+   __vk_append_struct(&image_info, &external_info);
 
    result = wsi->CreateImage(chain->device, &image_info,
                              &chain->alloc, &image->image);
