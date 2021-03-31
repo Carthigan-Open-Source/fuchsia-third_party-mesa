@@ -109,6 +109,7 @@ runtime_sources = [
     "vk_sync_dummy.c",
     "vk_sync_timeline.c",
     "vk_synchronization2.c",
+    "vk_ycbcr_conversion.c",
 ]
 
 runtime_public_deps = [
