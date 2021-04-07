@@ -806,11 +806,11 @@ anv_CreateImage(VkDevice device,
          /* TODO(fxbug.dev/71878) - proper SRGB handling */
          case VK_FORMAT_R8G8B8A8_UNORM:
          case VK_FORMAT_R8G8B8A8_SRGB:
-            drm_format = DRM_FORMAT_ARGB8888;
+            drm_format = DRM_FORMAT_ABGR8888;
             break;
          case VK_FORMAT_B8G8R8A8_UNORM:
          case VK_FORMAT_B8G8R8A8_SRGB:
-            drm_format = DRM_FORMAT_ABGR8888;
+            drm_format = DRM_FORMAT_ARGB8888;
            break;
       }
       if (!drm_format) {
