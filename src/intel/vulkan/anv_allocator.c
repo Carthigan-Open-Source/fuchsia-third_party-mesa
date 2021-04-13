@@ -1990,9 +1990,11 @@ VkResult anv_device_import_buffer_handle(struct anv_device* device,
    return VK_SUCCESS;
 }
 
+/* TODO(fxbug.dev/74456) - don't pass size once lseek is available */
 VkResult
 anv_device_import_bo(struct anv_device *device,
                      int fd,
+                     uint64_t import_size,
                      enum anv_bo_alloc_flags alloc_flags,
                      uint64_t client_address,
                      struct anv_bo **bo_out)
@@ -2002,10 +2004,14 @@ anv_device_import_bo(struct anv_device *device,
       return vk_error(VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
    }
 
+   if (import_size == 0) {
+      import_size = lseek(fd, 0, SEEK_END);
+   }
+
    return anv_device_import_buffer_handle(
       device, 
       gem_handle, 
-      lseek(fd, 0, SEEK_END),
+      import_size,
       alloc_flags,
       client_address,
       bo_out);

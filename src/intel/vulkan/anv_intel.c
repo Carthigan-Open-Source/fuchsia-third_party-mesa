@@ -72,7 +72,7 @@ VkResult anv_CreateDmaBufImageINTEL(
 
    image = anv_image_from_handle(image_h);
 
-   result = anv_device_import_bo(device, pCreateInfo->fd,
+   result = anv_device_import_bo(device, pCreateInfo->fd, 0,
                                  ANV_BO_ALLOC_IMPLICIT_SYNC,
                                  0 /* address */,
                                  &mem->bo);

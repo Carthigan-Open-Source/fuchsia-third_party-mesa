@@ -2018,7 +2018,7 @@ VkResult anv_ImportSemaphoreFdKHR(
       } else {
          new_impl.type = ANV_SEMAPHORE_TYPE_BO;
 
-         VkResult result = anv_device_import_bo(device, fd,
+         VkResult result = anv_device_import_bo(device, fd, 0,
                                                 ANV_BO_ALLOC_EXTERNAL |
                                                 ANV_BO_ALLOC_IMPLICIT_SYNC,
                                                 0 /* client_address */,

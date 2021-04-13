@@ -3630,7 +3630,8 @@ VkResult anv_AllocateMemory(
              fd_info->handleType ==
                VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
 
-      result = anv_device_import_bo(device, fd_info->fd, alloc_flags,
+      /* TODO(fxbug.dev/74456) - don't pass size once lseek is available */
+      result = anv_device_import_bo(device, fd_info->fd, pAllocateInfo->allocationSize, alloc_flags,
                                     client_address, &mem->bo);
       if (result != VK_SUCCESS)
          goto fail;
