@@ -616,11 +616,15 @@ class Parser(object):
         self.parser.ParseFile(file)
         file.close()
 
-if len(sys.argv) < 2:
-    print("No input xml file specified")
-    sys.exit(1)
+def main():
+    if len(sys.argv) < 2:
+        print("No input xml file specified")
+        sys.exit(1)
 
-input_file = sys.argv[1]
+    input_file = sys.argv[1]
 
-p = Parser(sys.argv[2])
-p.parse(input_file)
+    p = Parser(sys.argv[2])
+    p.parse(input_file)
+
+if __name__ == '__main__':
+    sys.exit(main())

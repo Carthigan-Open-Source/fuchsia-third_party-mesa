@@ -730,7 +730,7 @@ ir_expression_operation = [
 ]
 
 
-if __name__ == "__main__":
+def main():
    copyright = """/*
  * Copyright (C) 2010 Intel Corporation
  *
@@ -807,3 +807,6 @@ ${op.get_template()}
       print(strings_template.render(values=ir_expression_operation))
    elif sys.argv[1] == "constant":
       print(constant_template.render(values=ir_expression_operation))
+
+if __name__ == '__main__':
+    sys.exit(main())

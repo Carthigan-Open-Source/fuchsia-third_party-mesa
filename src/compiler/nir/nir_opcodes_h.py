@@ -41,7 +41,13 @@ typedef enum {
 
 #endif /* _NIR_OPCODES_ */"""
 
+import sys
+
 from nir_opcodes import opcodes
 from mako.template import Template
 
-print(Template(template).render(opcodes=opcodes))
+def main():
+    print(Template(template).render(opcodes=opcodes))
+
+if __name__ == '__main__':
+    sys.exit(main())

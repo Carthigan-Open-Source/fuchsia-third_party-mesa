@@ -25,6 +25,8 @@
 
 from __future__ import print_function
 
+import sys
+
 from nir_opcodes import opcodes, type_sizes
 from mako.template import Template
 
@@ -127,4 +129,8 @@ const nir_op_info nir_op_infos[nir_num_opcodes] = {
 };
 """)
 
-print(template.render(opcodes=opcodes, type_sizes=type_sizes))
+def main():
+    print(template.render(opcodes=opcodes, type_sizes=type_sizes))
+
+if __name__ == '__main__':
+    sys.exit(main())

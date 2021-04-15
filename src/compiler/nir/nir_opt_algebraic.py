@@ -30,6 +30,7 @@ import nir_algebraic
 from nir_opcodes import type_sizes
 import itertools
 import struct
+import sys
 from math import pi
 
 # Convenience variables
@@ -1754,8 +1755,12 @@ for op in ['ffma']:
         (('bcsel', a, (op, b, c, d), (op + '(is_used_once)', b, e, d)), (op, b, ('bcsel', a, c, e), d)),
     ]
 
-print(nir_algebraic.AlgebraicPass("nir_opt_algebraic", optimizations).render())
-print(nir_algebraic.AlgebraicPass("nir_opt_algebraic_before_ffma",
-                                  before_ffma_optimizations).render())
-print(nir_algebraic.AlgebraicPass("nir_opt_algebraic_late",
-                                  late_optimizations).render())
+def main():
+    print(nir_algebraic.AlgebraicPass("nir_opt_algebraic", optimizations).render())
+    print(nir_algebraic.AlgebraicPass("nir_opt_algebraic_before_ffma",
+                                      before_ffma_optimizations).render())
+    print(nir_algebraic.AlgebraicPass("nir_opt_algebraic_late",
+                                      late_optimizations).render())
+
+if __name__ == '__main__':
+    sys.exit(main())

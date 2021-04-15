@@ -101,8 +101,14 @@ nir_${name}(nir_builder *build${sysval_decl_list(opcode)})
 
 #endif /* _NIR_BUILDER_OPCODES_ */"""
 
+import sys
+
 from nir_opcodes import opcodes
 from nir_intrinsics import INTR_OPCODES
 from mako.template import Template
 
-print(Template(template).render(opcodes=opcodes, INTR_OPCODES=INTR_OPCODES))
+def main():
+    print(Template(template).render(opcodes=opcodes, INTR_OPCODES=INTR_OPCODES))
+
+if __name__ == '__main__':
+    sys.exit(main())
