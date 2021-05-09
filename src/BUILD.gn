@@ -97,6 +97,7 @@ config("common_config") {
     "-Wno-unused-function",
     "-Wno-mismatched-tags",
     "-Wno-enum-conversion",
+    "-Wno-implicit-fallthrough",
     "-Wno-unused-variable",
     "-Wno-unused-private-field",
     "-Wno-sometimes-uninitialized",
