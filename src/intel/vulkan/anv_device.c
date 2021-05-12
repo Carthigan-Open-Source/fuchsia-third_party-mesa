@@ -1988,7 +1988,7 @@ void anv_GetPhysicalDeviceProperties2(
          break;
       }
 
-#if !defined(ANV_MAGMA) // TODO(MA-649)
+#if !defined(ANV_MAGMA) // TODO(fxbug.dev/13254)
       case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT: {
          VkPhysicalDevicePCIBusInfoPropertiesEXT *properties =
             (VkPhysicalDevicePCIBusInfoPropertiesEXT *)ext;
@@ -3679,7 +3679,7 @@ VkResult anv_AllocateMemory(
 
       // The uint32_t isn't a unique handle per object, so the cache
       // lookup in the import will always fail.
-      // TODO(MA-320) - get a unique id for this object and use that as the cache key;
+      // TODO(fxbug.dev/12937) - get a unique id for this object and use that as the cache key;
       // then clients will be able to import a buffer more than once.
       uint32_t buffer;
       uint64_t import_size;
@@ -3728,7 +3728,7 @@ VkResult anv_AllocateMemory(
 
       // The uint32_t isn't a unique handle per object, so the cache
       // lookup in the import will always fail.
-      // TODO(MA-320) - get a unique id for this object and use that as the cache key;
+      // TODO(fxbug.dev/12937) - get a unique id for this object and use that as the cache key;
       // then clients will be able to import a buffer more than once.
       uint32_t buffer;
       uint64_t import_size;

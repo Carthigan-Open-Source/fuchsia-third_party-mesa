@@ -85,7 +85,7 @@ config("common_config") {
     defines += [ "DEBUG=1" ]
   }
 
-  # TODO(MA-18) fix these warnings and remove the -Wno*
+  # TODO(fxbug.dev/12640) fix these warnings and remove the -Wno*
   cflags = [
     "-Wall",
     "-Wno-missing-field-initializers",

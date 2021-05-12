@@ -716,7 +716,7 @@ int anv_gem_syncobj_wait(struct anv_device* device, anv_syncobj_handle_t* sync_o
 
 int anv_gem_reg_read(struct anv_device* device, uint32_t offset, uint64_t* result)
 {
-   // TODO(MA-643)
+   // TODO(fxbug.dev/13248)
    assert(false);
    return 0;
 }
