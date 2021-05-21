@@ -228,8 +228,10 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
       if (!has_mapping) {
          LOG_VERBOSE("mapping to gpu addr 0x%lx: id %lu page_offset %lu page_count %lu", gpu_addr,
                      buffer->id, page_offset, page_count);
+         constexpr uint64_t kMapFlags =
+             MAGMA_GPU_MAP_FLAG_READ | MAGMA_GPU_MAP_FLAG_WRITE | MAGMA_GPU_MAP_FLAG_EXECUTE;
          magma_map_buffer_gpu(Connection::cast(connection)->magma_connection(), buffer->get(),
-                              page_offset, page_count, gpu_addr, 0);
+                              page_offset, page_count, gpu_addr, kMapFlags);
 
          buffer->AddMapping(page_offset, page_count, gpu_addr);
       }
