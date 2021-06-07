@@ -26,17 +26,17 @@
 
 // Don't include anv_private.h here; this header is included by the
 // c++ implementation anv_magma_connection.cc.
-#include "common/intel_log.h"
+#include "util/log.h"
 #include "drm-uapi/i915_drm.h"
 #include "magma.h"
 
 #include <stdio.h>
 
 #define ANV_MAGMA_DRET(ret)                                                                        \
-   (ret != 0 ? intel_loge("%s:%d Returning error %ld", __FILE__, __LINE__, (int64_t)ret), ret : ret)
+   (ret != 0 ? mesa_loge("%s:%d Returning error %ld", __FILE__, __LINE__, (int64_t)ret), ret : ret)
 
 #define ANV_MAGMA_DRET_MSG(ret, format, ...)                                                       \
-   (ret != 0 ? intel_loge("%s:%d Returning error %ld: " format, __FILE__, __LINE__, (int64_t)ret,  \
+   (ret != 0 ? mesa_loge("%s:%d Returning error %ld: " format, __FILE__, __LINE__, (int64_t)ret,  \
                           ##__VA_ARGS__),                                                          \
     ret : ret)
 

@@ -73,9 +73,11 @@ gen_ioctl(int fd, unsigned long request, void *arg)
 }
 
 #if defined(ANV_MAGMA)
-bool gen_getparam(uintptr_t handle, uint32_t param, int* value);
+bool gen_gem_supports_syncobj_wait(uintptr_t handle);
 #else
-bool gen_getparam(int fd, uint32_t param, int *value);
+bool gen_gem_supports_syncobj_wait(int fd);
 #endif
+
+bool gen_getparam(uintptr_t handle, uint32_t param, int* value_out);
 
 #endif /* GEN_GEM_H */

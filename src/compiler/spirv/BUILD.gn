@@ -32,12 +32,13 @@ mesa_source_set("spirv") {
   deps = [
     ":spirv_info",
     ":vtn_gather_types",
+    ":vtn_generator_ids_h",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/src/compiler/nir",
     "$mesa_build_root/src/util",
   ]
 
-  include_dirs = [ ".." ]
+  include_dirs = [ "..", "$target_gen_dir" ]
 
   sources = [
     "$target_gen_dir/spirv_info.c",
@@ -76,6 +77,18 @@ mesa_python_action("vtn_gather_types") {
   inputs = [ "spirv.core.grammar.json" ] + third_party_mako_srcs
   args = [
     rebase_path(".") + "/spirv.core.grammar.json",
+    rebase_path(target_gen_dir) + "/$output_name",
+  ]
+}
+
+mesa_python_action("vtn_generator_ids_h") {
+  output_name = "vtn_generator_ids.h"
+  script = "vtn_generator_ids_h.py"
+
+  outputs = [ "$target_gen_dir/$output_name" ]
+  inputs = [ "spir-v.xml" ] + third_party_mako_srcs
+  args = [
+    rebase_path(".") + "/spir-v.xml",
     rebase_path(target_gen_dir) + "/$output_name",
   ]
 }

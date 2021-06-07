@@ -21,8 +21,8 @@
  * IN THE SOFTWARE.
  */
 
-#include "anv_magma.h"
 #include "anv_private.h"
+#include "anv_magma.h"
 #include "magma_sysmem.h"
 #include "vk_util.h"
 #include "isl/isl.h"
@@ -33,6 +33,8 @@
 const uint32_t kMaxFormatIndices = MAX_FORMAT_INDICES;
 
 struct anv_buffer_collection {
+   struct vk_object_base base;
+
    magma_buffer_collection_t buffer_collection;
 
    magma_sysmem_buffer_constraints_t constraints;
@@ -40,7 +42,7 @@ struct anv_buffer_collection {
    uint32_t format_index_input_index_map[MAX_FORMAT_INDICES];
 };
 
-ANV_DEFINE_HANDLE_CASTS(anv_buffer_collection, VkBufferCollectionFUCHSIA)
+VK_DEFINE_HANDLE_CASTS(anv_buffer_collection, base, VkBufferCollectionFUCHSIA, VK_OBJECT_TYPE_BUFFER_COLLECTION_FUCHSIA)
 
 VkResult anv_CreateBufferCollectionFUCHSIA(VkDevice vk_device,
                                            const VkBufferCollectionCreateInfoFUCHSIA* pCreateInfo,
@@ -61,8 +63,10 @@ VkResult anv_CreateBufferCollectionFUCHSIA(VkDevice vk_device,
       return ANV_MAGMA_DRET(VK_ERROR_INVALID_EXTERNAL_HANDLE);
 
    struct anv_buffer_collection* buffer_collection =
-       vk_alloc2(&device->alloc, pAllocator, sizeof(*buffer_collection), 8,
+       vk_alloc2(&device->vk.alloc, pAllocator, sizeof(*buffer_collection), 8,
                  VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+
+   vk_object_base_init(&device->vk, &buffer_collection->base, VK_OBJECT_TYPE_BUFFER_COLLECTION_FUCHSIA);
 
    buffer_collection->buffer_collection = magma_buffer_collection;
    buffer_collection->constraints = 0;
@@ -88,7 +92,7 @@ void anv_DestroyBufferCollectionFUCHSIA(VkDevice vk_device, VkBufferCollectionFU
    }
 
    magma_buffer_collection_release(sysmem_connection, buffer_collection->buffer_collection);
-   vk_free2(&device->alloc, pAllocator, buffer_collection);
+   vk_free2(&device->vk.alloc, pAllocator, buffer_collection);
 }
 
 static VkResult get_image_format_constraints(
@@ -134,7 +138,7 @@ static VkResult get_image_format_constraints(
 
    struct isl_surf isl_surf;
    if (!isl_surf_init_s(&device->isl_dev, &isl_surf, &isl_surf_init_info)) {
-      intel_loge("get_image_format_constraints: isl_surf_init_s failed");
+      mesa_loge("get_image_format_constraints: isl_surf_init_s failed");
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
    }
 

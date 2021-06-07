@@ -26,6 +26,7 @@ mesa_python_stdout_to_file_action("gen_pack7_header") {
   output = "gen7_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen7.xml" ]
+  sources = [ "util.py" ]
   args = rebase_path(inputs, root_build_dir)
 }
 
@@ -33,6 +34,7 @@ mesa_python_stdout_to_file_action("gen_pack75_header") {
   output = "gen75_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen75.xml" ]
+  sources = [ "util.py" ]
   args = rebase_path(inputs, root_build_dir)
 }
 
@@ -40,6 +42,7 @@ mesa_python_stdout_to_file_action("gen_pack8_header") {
   output = "gen8_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen8.xml" ]
+  sources = [ "util.py" ]
   args = rebase_path(inputs, root_build_dir)
 }
 
@@ -47,13 +50,7 @@ mesa_python_stdout_to_file_action("gen_pack9_header") {
   output = "gen9_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen9.xml" ]
-  args = rebase_path(inputs, root_build_dir)
-}
-
-mesa_python_stdout_to_file_action("gen_pack10_header") {
-  output = "gen10_pack.h"
-  script = "gen_pack_header.py"
-  inputs = [ "gen10.xml" ]
+  sources = [ "util.py" ]
   args = rebase_path(inputs, root_build_dir)
 }
 
@@ -61,6 +58,7 @@ mesa_python_stdout_to_file_action("gen_pack11_header") {
   output = "gen11_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen11.xml" ]
+  sources = [ "util.py" ]
   args = rebase_path(inputs, root_build_dir)
 }
 
@@ -68,6 +66,7 @@ mesa_python_stdout_to_file_action("gen_pack12_header") {
   output = "gen12_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen12.xml" ]
+  sources = [ "util.py" ]
   args = rebase_path(inputs, root_build_dir)
 }
 
@@ -75,7 +74,6 @@ mesa_python_stdout_to_file_action("gen_bits_header") {
   output = "genX_bits.h"
   script = "gen_bits_header.py"
   inputs = [
-    "gen10.xml",
     "gen11.xml",
     "gen12.xml",
     "gen7.xml",
@@ -83,6 +81,7 @@ mesa_python_stdout_to_file_action("gen_bits_header") {
     "gen8.xml",
     "gen9.xml",
   ]
+  sources = [ "util.py" ]
   libraries = [ "//third_party/mako" ]
   args = rebase_path(inputs, root_build_dir)
 }

@@ -31,13 +31,18 @@ config("config_util") {
 
 mesa_source_set("util") {
   public_configs = [ ":config_util" ]
-  public_deps = [ "$mesa_build_root/include:vulkan" ]
+  public_deps = [
+    "$mesa_build_root/include:vulkan",
+    "$mesa_build_root/include:c_compat"
+  ]
   deps = [ "$mesa_build_root/src/util" ]
   sources = [
     "$target_gen_dir/vk_enum_to_str.c",
     "vk_debug_report.c",
     "vk_debug_report.h",
     "vk_enum_to_str.h",
+    "vk_object.c",
+    "vk_object.h",
     "vk_util.c",
     "vk_util.h",
   ]

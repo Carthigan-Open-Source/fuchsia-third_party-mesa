@@ -22,7 +22,6 @@
  */
 
 #include "common/gen_decoder.h"
-#include "intel_log.h"
 
 void gen_batch_decode_ctx_init(struct gen_batch_decode_ctx *ctx,
                                const struct gen_device_info *devinfo,
@@ -48,5 +47,5 @@ gen_print_batch(struct gen_batch_decode_ctx *ctx,
                 const uint32_t *batch, uint32_t batch_size,
                 uint64_t batch_addr, bool from_ring)
 {
-   intel_logw("gen_print_batch: unimplemented\n");
+   /* unimplemented */
 }

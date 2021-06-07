@@ -23,7 +23,7 @@
 
 #include "anv_magma.h"
 #include "common/gen_gem.h"
-#include "common/intel_log.h"
+#include "util/log.h"
 #include "magma_sysmem.h"
 #include "util/inflight_list.h"
 #include <assert.h>
@@ -39,7 +39,7 @@
 #define LOG_VERBOSE(...)                                                                           \
    do {                                                                                            \
       if (false)                                                                                   \
-         intel_logd(__VA_ARGS__);                                                                  \
+         mesa_logd(__VA_ARGS__);                                                                  \
    } while (0)
 
 static inline uint64_t page_size() { return sysconf(_SC_PAGESIZE); }

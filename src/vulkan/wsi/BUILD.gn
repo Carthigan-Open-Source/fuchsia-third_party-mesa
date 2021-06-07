@@ -39,6 +39,7 @@ mesa_source_set("wsi") {
   if (is_linux) {
     public_deps += [ "wayland" ]
     sources += [
+      "wsi_common_drm.c",
       "wsi_common_wayland.c",
       "wsi_common_wayland.h",
     ]

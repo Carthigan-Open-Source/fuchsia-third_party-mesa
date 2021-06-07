@@ -50,6 +50,7 @@ mesa_source_set("isl") {
     "$target_gen_dir/isl_format_layout.c",
     "isl/isl.c",
     "isl/isl.h",
+    "isl/isl_aux_info.c",
     "isl/isl_drm.c",
     "isl/isl_format.c",
     "isl/isl_gen4.c",
@@ -70,7 +71,6 @@ mesa_source_set("isl") {
   deps = [
     ":gen_format_layout",
     ":genxml",
-    ":isl_gen10",
     ":isl_gen11",
     ":isl_gen12",
     ":isl_gen7",
@@ -159,23 +159,6 @@ mesa_source_set("isl_gen9") {
   configs += [ "//build/config:Wno-conversion" ]
 }
 
-mesa_source_set("isl_gen10") {
-  configs = [ ":intel_config" ]
-
-  sources = [
-    "isl/isl_emit_depth_stencil.c",
-    "isl/isl_surface_state.c",
-  ]
-
-  defines = [ "GEN_VERSIONx10=100" ]
-
-  deps = [
-    ":genxml",
-    "$mesa_build_root/include:c_compat",
-    "$mesa_build_root/src/util",
-  ]
-}
-
 mesa_source_set("isl_gen11") {
   configs = [ ":intel_config" ]
 
@@ -219,7 +202,6 @@ group("genxml") {
   public_configs = [ ":gen_public_config" ]
   deps = [
     "genxml:gen_bits_header",
-    "genxml:gen_pack10_header",
     "genxml:gen_pack11_header",
     "genxml:gen_pack12_header",
     "genxml:gen_pack75_header",

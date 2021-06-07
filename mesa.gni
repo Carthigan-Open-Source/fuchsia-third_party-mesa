@@ -114,11 +114,15 @@ template("mesa_python_stdout_to_file_action") {
     py_binary = py_binary[0]
     sources = [ py_binary ]
 
+    # Ensure scripts can import other scripts in the same directory
+    # Note - I'm not sure why the ../ is necessary.
+    python_path = rebase_path(get_label_info(target_name, "dir") + "/..", root_build_dir)
+
     args = [
       rebase_path(python_exe_src, root_build_dir),
 
       # TODO(jayzhuang): remove this arg after migrating mesa_python_action.
-      magma_python_path,
+      python_path,
       rebase_path(outputs[0], root_build_dir),
       rebase_path(py_binary, root_build_dir),
     ]

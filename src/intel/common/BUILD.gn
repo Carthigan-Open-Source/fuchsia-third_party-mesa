@@ -43,8 +43,7 @@ mesa_source_set("common") {
     "gen_magma.c",
     "gen_sample_positions.h",
     "gen_urb_config.c",
-    "intel_log.c",
-    "intel_log.h",
+    "gen_uuid.c",
   ]
 
   public_configs = [ ":common_config" ]
@@ -54,6 +53,7 @@ mesa_source_set("common") {
   deps = [
     # Don't depend on libmagma here, do that on executable targets only
     "$magma_build_root/include:magma_abi",
+    "$mesa_build_root/src:sha1",
     "$mesa_build_root/src/util",
     "$msd_intel_gen_build_root/include",
   ]

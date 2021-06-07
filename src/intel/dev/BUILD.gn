@@ -37,4 +37,5 @@ mesa_source_set("dev") {
   public_deps = [ "$mesa_build_root/src/util" ]
   defines = [ "ANV_MAGMA=1" ]
   configs = [ "//build/config:Wno-conversion" ]
+  deps = [ "$mesa_build_root/src:sha1" ]
 }

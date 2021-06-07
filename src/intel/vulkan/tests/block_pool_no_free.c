@@ -148,7 +148,7 @@ static void run_test()
    anv_gem_disconnect(&device);
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
    for (unsigned i = 0; i < NUM_RUNS; i++)
       run_test();
