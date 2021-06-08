@@ -1163,7 +1163,7 @@ anv_enumerate_physical_devices(struct anv_instance *instance)
       result = VK_SUCCESS;
    }
 #else
-   const char DEV_GPU[] = "/dev/class/gpu";
+   const char DEV_GPU[] = "/loader-gpu-devices/class/gpu";
 
    struct os_dirent* de;
    os_dir_t* dir = os_opendir(DEV_GPU);
