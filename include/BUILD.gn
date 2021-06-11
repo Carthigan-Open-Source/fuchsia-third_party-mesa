@@ -81,3 +81,13 @@ source_set("drm-uapi") {
     ":drm_config",
   ]
 }
+
+config("gbm_config") {
+  include_dirs = [ "//third_party/mesa/src/gbm/main" ]
+}
+
+source_set("gbm-header") {
+  public_configs = [
+    ":gbm_config"
+  ]
+}
