@@ -273,6 +273,7 @@ mesa_python_action("anv_entrypoints") {
 
   inputs = [
              "anv_extensions.py",
+             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
              "$mesa_build_root/src/vulkan/registry/vk.xml",
            ] + third_party_mako_srcs
 
