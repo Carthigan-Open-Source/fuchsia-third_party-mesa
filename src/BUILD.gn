@@ -87,7 +87,6 @@ config("common_config") {
 
   # TODO(fxbug.dev/12640) fix these warnings and remove the -Wno*
   cflags = [
-    "-Wall",
     "-Wno-missing-field-initializers",
     "-Wno-initializer-overrides",
     "-Wno-sign-compare",
