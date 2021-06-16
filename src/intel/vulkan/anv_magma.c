@@ -418,7 +418,7 @@ void anv_magma_release_device_handle(anv_device_handle_t device)
 int anv_gem_get_param(anv_device_handle_t fd, uint32_t param)
 {
    int value;
-   if (!gen_getparam((uintptr_t)fd, param, &value))
+   if (!intel_getparam((uintptr_t)fd, param, &value))
       return 0;
    return value;
 }
@@ -481,9 +481,9 @@ uint32_t anv_gem_fd_to_handle(struct anv_device* device, int fd)
    return entry->gem_handle;
 }
 
-int anv_gem_gpu_get_reset_stats(struct anv_device* device, uint32_t* active, uint32_t* pending)
+int anv_gem_context_get_reset_stats(anv_device_handle_t fd, int context, uint32_t* active, uint32_t* pending)
 {
-   LOG_VERBOSE("anv_gem_gpu_get_reset_stats - STUB");
+   LOG_VERBOSE("anv_gem_context_get_reset_stats - STUB");
    *active = 0;
    *pending = 0;
    return 0;
@@ -875,6 +875,7 @@ int anv_gem_syncobj_timeline_wait(struct anv_device *device,
                                   uint32_t num_items, int64_t abs_timeout_ns,
                                   bool wait_all, bool wait_materialize)
 {
+   LOG_VERBOSE("anv_gem_syncobj_timeline_wait - STUB");
    assert(false);
    return 0;
 }
@@ -883,6 +884,7 @@ int anv_gem_syncobj_timeline_signal(struct anv_device *device,
                                     const anv_syncobj_handle_t *handles, const uint64_t *points,
                                     uint32_t num_items)
 {
+   LOG_VERBOSE("anv_gem_syncobj_timeline_signal - STUB");
    assert(false);
    return 0;
 }
@@ -891,6 +893,30 @@ int anv_gem_syncobj_timeline_query(struct anv_device *device,
                                    const anv_syncobj_handle_t *handles, uint64_t *points,
                                    uint32_t num_items)
 {
+   LOG_VERBOSE("anv_gem_syncobj_timeline_query - STUB");
+   assert(false);
+   return 0;
+}
+
+struct drm_i915_query_engine_info *anv_gem_get_engine_info(int fd)
+{
+   LOG_VERBOSE("anv_gem_get_engine_info - STUB");
+   return NULL;
+}
+
+int anv_gem_count_engines(const struct drm_i915_query_engine_info *info, uint16_t engine_class)
+{
+   LOG_VERBOSE("anv_gem_count_engines - STUB");
+   assert(false);
+   return 0;
+}
+
+int anv_gem_create_context_engines(struct anv_device *device,
+                                   const struct drm_i915_query_engine_info *info,
+                                   int num_engines,
+                                   uint16_t *engine_classes)
+{
+   LOG_VERBOSE("anv_gem_create_context_engines - STUB");
    assert(false);
    return 0;
 }

@@ -25,7 +25,7 @@ mesa_source_set("vector") {
   testonly = true
 
   sources = [
-    "test_vector.cpp",
+    "vector_test.cpp",
   ]
 
   deps = [ "$mesa_build_root/src/util" ]

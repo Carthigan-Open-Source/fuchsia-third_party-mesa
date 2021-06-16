@@ -22,7 +22,7 @@
  */
 
 #include "anv_magma.h"
-#include "common/gen_gem.h"
+#include "common/intel_gem.h"
 #include "util/log.h"
 #include "magma_sysmem.h"
 #include "util/inflight_list.h"
@@ -208,7 +208,7 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
       if (!is_page_aligned(offset))
          return ANV_MAGMA_DRET_MSG(-1, "offset (0x%lx) not page aligned", offset);
 
-      uint64_t gpu_addr = gen_48b_address(exec_objects[i].offset);
+      uint64_t gpu_addr = intel_48b_address(exec_objects[i].offset);
       uint64_t page_offset = offset / page_size();
       uint64_t page_count = round_up(length, page_size()) / page_size();
 

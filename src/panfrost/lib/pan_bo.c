@@ -31,6 +31,7 @@
 #include "drm-uapi/panfrost_drm.h"
 
 #include "pan_bo.h"
+#include "pan_device.h"
 #include "pan_util.h"
 #include "wrap.h"
 
@@ -200,9 +201,11 @@ panfrost_bo_cache_fetch(struct panfrost_device *dev,
                 if (entry->size < size || entry->flags != flags)
                         continue;
 
+                /* If the oldest BO in the cache is busy, likely so is
+                 * everything newer, so bail. */
                 if (!panfrost_bo_wait(entry, dontwait ? 0 : INT64_MAX,
                                       PAN_BO_ACCESS_RW))
-                        continue;
+                        break;
 
                 struct drm_panfrost_madvise madv = {
                         .handle = entry->gem_handle,
@@ -363,7 +366,7 @@ panfrost_bo_create(struct panfrost_device *dev, size_t size,
         assert(size > 0);
 
         /* To maximize BO cache usage, don't allocate tiny BOs */
-        size = MAX2(size, 4096);
+        size = ALIGN_POT(size, 4096);
 
         /* GROWABLE BOs cannot be mmapped */
         if (flags & PAN_BO_GROWABLE)

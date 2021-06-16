@@ -141,8 +141,7 @@ mesa_source_set("compiler") {
     "brw_vec4_vs_visitor.cpp",
     "brw_vue_map.c",
     "brw_wm_iz.cpp",
-    "gen6_gs_visitor.cpp",
-    "gen6_gs_visitor.h",
+    "gfx6_gs_visitor.cpp",
   ]
   configs = [ "//build/config:Wno-conversion" ]
 }

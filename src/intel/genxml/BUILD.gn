@@ -70,12 +70,21 @@ mesa_python_stdout_to_file_action("gen_pack12_header") {
   args = rebase_path(inputs, root_build_dir)
 }
 
+mesa_python_stdout_to_file_action("gen_pack125_header") {
+  output = "gen125_pack.h"
+  script = "gen_pack_header.py"
+  inputs = [ "gen125.xml" ]
+  sources = [ "util.py" ]
+  args = rebase_path(inputs, root_build_dir)
+}
+
 mesa_python_stdout_to_file_action("gen_bits_header") {
   output = "genX_bits.h"
   script = "gen_bits_header.py"
   inputs = [
     "gen11.xml",
     "gen12.xml",
+    "gen125.xml",
     "gen7.xml",
     "gen75.xml",
     "gen8.xml",

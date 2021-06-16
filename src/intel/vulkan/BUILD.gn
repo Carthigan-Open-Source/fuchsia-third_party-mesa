@@ -100,7 +100,6 @@ mesa_source_set("vulkan_internal") {
 
   deps = [
     ":anv_entrypoints",
-    ":anv_extensions",
     ":gen",
     "$magma_build_root/include:magma_abi",
     "$mesa_build_root/include:c_compat",
@@ -126,8 +125,6 @@ mesa_source_set("vulkan_internal") {
   sources = [
     "$target_gen_dir/anv_entrypoints.c",
     "$target_gen_dir/anv_entrypoints.h",
-    "$target_gen_dir/anv_extensions.c",
-    "$target_gen_dir/anv_extensions.h",
     "anv_allocator.c",
     "anv_android_stubs.c",
     "anv_batch_chain.c",
@@ -135,19 +132,19 @@ mesa_source_set("vulkan_internal") {
     "anv_cmd_buffer.c",
     "anv_descriptor_set.c",
     "anv_device.c",
-    "anv_dump.c",
     "anv_formats.c",
     "anv_genX.h",
     "anv_image.c",
-    "anv_intel.c",
     "anv_magma.c",
     "anv_magma_buffer_collection.c",
     "anv_magma_connection.cc",
+    "anv_measure.c",
     "anv_nir.h",
     "anv_nir_add_base_work_group_id.c",
     "anv_nir_apply_pipeline_layout.c",
     "anv_nir_compute_push_layout.c",
     "anv_nir_lower_multiview.c",
+    "anv_nir_lower_ubo_loads.c",
     "anv_nir_lower_ycbcr_textures.c",
     "anv_pass.c",
     "anv_perf.c",
@@ -170,6 +167,7 @@ group("gen") {
   deps = [
     ":gen11",
     ":gen12",
+    ":gen125",
     ":gen7",
     ":gen75",
     ":gen8",
@@ -184,7 +182,7 @@ template("vulkan_gen8") {
     configs = [ ":vulkan_internal_config" ]
 
     sources = [
-      "gen8_cmd_buffer.c",
+      "gfx8_cmd_buffer.c",
       "genX_blorp_exec.c",
       "genX_cmd_buffer.c",
       "genX_gpu_memcpy.c",
@@ -195,7 +193,6 @@ template("vulkan_gen8") {
 
     deps = [
       ":anv_entrypoints",
-      ":anv_extensions",
       "$magma_build_root/include:magma_abi",
       "$mesa_build_root/include:c_compat",
       "$mesa_build_root/include:vulkan",
@@ -209,19 +206,23 @@ template("vulkan_gen8") {
 }
 
 vulkan_gen8("gen8") {
-  defines = "GEN_VERSIONx10=80"
+  defines = "GFX_VERx10=80"
 }
 
 vulkan_gen8("gen9") {
-  defines = "GEN_VERSIONx10=90"
+  defines = "GFX_VERx10=90"
 }
 
 vulkan_gen8("gen11") {
-  defines = "GEN_VERSIONx10=110"
+  defines = "GFX_VERx10=110"
 }
 
 vulkan_gen8("gen12") {
-  defines = "GEN_VERSIONx10=120"
+  defines = "GFX_VERx10=120"
+}
+
+vulkan_gen8("gen125") {
+  defines = "GFX_VERx10=125"
 }
 
 template("vulkan_gen7") {
@@ -231,7 +232,7 @@ template("vulkan_gen7") {
     configs = [ ":vulkan_internal_config" ]
 
     sources = [
-      "gen7_cmd_buffer.c",
+      "gfx7_cmd_buffer.c",
       "genX_blorp_exec.c",
       "genX_cmd_buffer.c",
       "genX_gpu_memcpy.c",
@@ -242,7 +243,6 @@ template("vulkan_gen7") {
 
     deps = [
       ":anv_entrypoints",
-      ":anv_extensions",
       "$magma_build_root/include:magma_abi",
       "$mesa_build_root/include:c_compat",
       "$mesa_build_root/include:vulkan",
@@ -256,11 +256,11 @@ template("vulkan_gen7") {
 }
 
 vulkan_gen7("gen7") {
-  defines = "GEN_VERSIONx10=70"
+  defines = "GFX_VERx10=70"
 }
 
 vulkan_gen7("gen75") {
-  defines = "GEN_VERSIONx10=75"
+  defines = "GFX_VERx10=75"
 }
 
 mesa_python_action("anv_entrypoints") {
@@ -269,10 +269,10 @@ mesa_python_action("anv_entrypoints") {
     "$target_gen_dir/anv_entrypoints.c",
   ]
 
-  script = "anv_entrypoints_gen.py"
+  script = "$mesa_build_root/src/vulkan/util/vk_entrypoints_gen.py"
 
   inputs = [
-             "anv_extensions.py",
+             "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
              "$mesa_build_root/src/vulkan/util/vk_extensions.py",
              "$mesa_build_root/src/vulkan/registry/vk.xml",
            ] + third_party_mako_srcs
@@ -280,32 +280,19 @@ mesa_python_action("anv_entrypoints") {
   args = [
     "--xml",
     rebase_path("$mesa_build_root") + "/src/vulkan/registry/vk.xml",
-    "--outdir",
-    rebase_path("$target_gen_dir"),
-  ]
-}
-
-mesa_python_action("anv_extensions") {
-  outputs = [
-    "$target_gen_dir/anv_extensions.c",
-    "$target_gen_dir/anv_extensions.h",
-  ]
-
-  script = "anv_extensions_gen.py"
-
-  inputs = [
-             "$mesa_build_root/src/vulkan/registry/vk.xml",
-             "$mesa_build_root/src/vulkan/util/vk_extensions_gen.py",
-             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
-             "anv_extensions.py",
-           ] + third_party_mako_srcs
-
-  args = [
-    "--out-c",
-    rebase_path("$target_gen_dir/anv_extensions.c"),
+    "--proto",
+    "--weak",
     "--out-h",
-    rebase_path("$target_gen_dir/anv_extensions.h"),
-    "--xml",
-    rebase_path("$mesa_build_root") + "/src/vulkan/registry/vk.xml",
+    rebase_path("$target_gen_dir/anv_entrypoints.h"),
+    "--out-c",
+    rebase_path("$target_gen_dir/anv_entrypoints.c"),
+    "--prefix", "anv",
+    "--device-prefix", "gfx7",
+    "--device-prefix", "gfx75",
+    "--device-prefix", "gfx8",
+    "--device-prefix", "gfx9",
+    "--device-prefix", "gfx11",
+    "--device-prefix", "gfx12",
+    "--device-prefix", "gfx125",
   ]
 }

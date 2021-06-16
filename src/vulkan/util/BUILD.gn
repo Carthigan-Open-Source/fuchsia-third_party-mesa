@@ -38,15 +38,41 @@ mesa_source_set("util") {
   deps = [ "$mesa_build_root/src/util" ]
   sources = [
     "$target_gen_dir/vk_enum_to_str.c",
+    "$target_gen_dir/vk_dispatch_table.c",
+    "$target_gen_dir/vk_dispatch_table.h",
+    "$target_gen_dir/vk_extensions.h",
+    "$target_gen_dir/vk_extensions.c",
+    "$target_gen_dir/vk_common_entrypoints.h",
+    "$target_gen_dir/vk_common_entrypoints.c",
+    "vk_alloc.h",
+    "vk_cmd_copy.c",
     "vk_debug_report.c",
     "vk_debug_report.h",
+    "vk_deferred_operation.c",
+    "vk_deferred_operation.h",
+    "vk_device.c",
+    "vk_device.h",
     "vk_enum_to_str.h",
+    "vk_format.c",
+    "vk_format.h",
+    "vk_instance.c",
+    "vk_instance.h",
     "vk_object.c",
     "vk_object.h",
+    "vk_physical_device.c",
+    "vk_physical_device.h",
+    "vk_render_pass.c",
+    "vk_shader_module.c",
+    "vk_shader_module.h",
     "vk_util.c",
     "vk_util.h",
   ]
-  deps += [ ":gen_enum_to_str" ]
+  deps += [
+    ":gen_enum_to_str",
+    ":vk_dispatch_table",
+    ":vk_extensions",
+    ":vk_common_entrypoints",
+  ]
   configs = [ "//build/config:Wno-conversion" ]
 }
 
@@ -68,3 +94,74 @@ mesa_python_action("gen_enum_to_str") {
     rebase_path("$target_gen_dir"),
   ]
 }
+
+mesa_python_action("vk_dispatch_table") {
+  outputs = [
+    "$target_gen_dir/vk_dispatch_table.h",
+    "$target_gen_dir/vk_dispatch_table.c",
+  ]
+
+  script = "vk_dispatch_table_gen.py"
+
+  inputs =
+      [ "vk_extensions.py", "$mesa_build_root/src/vulkan/registry/vk.xml" ] + third_party_mako_srcs
+
+  args = [
+    "--xml",
+    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml"),
+    "--out-c",
+    rebase_path("$target_gen_dir/vk_dispatch_table.c"),
+    "--out-h",
+    rebase_path("$target_gen_dir/vk_dispatch_table.h"),
+  ]
+}
+
+mesa_python_action("vk_extensions") {
+  outputs = [
+    "$target_gen_dir/vk_extensions.h",
+    "$target_gen_dir/vk_extensions.c",
+  ]
+
+  script = "vk_extensions_gen.py"
+
+  inputs =
+      [ "vk_extensions.py", "$mesa_build_root/src/vulkan/registry/vk.xml" ] + third_party_mako_srcs
+
+  args = [
+    "--xml",
+    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml"),
+    "--out-c",
+    rebase_path("$target_gen_dir/vk_extensions.c"),
+    "--out-h",
+    rebase_path("$target_gen_dir/vk_extensions.h"),
+  ]
+}
+
+mesa_python_action("vk_common_entrypoints") {
+  outputs = [
+    "$target_gen_dir/vk_common_entrypoints.h",
+    "$target_gen_dir/vk_common_entrypoints.c",
+  ]
+
+  script = "vk_entrypoints_gen.py"
+
+  inputs = [
+    "vk_extensions.py",
+    "vk_dispatch_table_gen.py",
+    "$mesa_build_root/src/vulkan/registry/vk.xml"
+  ] + third_party_mako_srcs
+
+  args = [
+    "--xml",
+    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml"),
+    "--proto",
+    "--weak",
+    "--out-c",
+    rebase_path("$target_gen_dir/vk_common_entrypoints.c"),
+    "--out-h",
+    rebase_path("$target_gen_dir/vk_common_entrypoints.h"),
+    "--prefix",
+    "vk_common",
+  ]
+}
+

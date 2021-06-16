@@ -252,6 +252,20 @@ mesa_python_action("nir_intrinsics_c") {
   ]
 }
 
+mesa_python_action("nir_intrinsics_indices_h") {
+  output_name = "nir_intrinsics_indices.h"
+  script = "nir_intrinsics_indices_h.py"
+
+  outputs = [ "$target_gen_dir/$output_name" ]
+
+  inputs = [ "$script", "nir_intrinsics.py" ] + third_party_mako_srcs
+
+  args = [
+    "--outdir",
+    rebase_path(target_gen_dir),
+  ]
+}
+
 config("gen_public_config") {
   include_dirs = [ target_gen_dir ]
   cflags = [ "-Wno-conversion" ]
@@ -265,6 +279,7 @@ mesa_source_set("gen") {
     ":nir_constant_expressions",
     ":nir_intrinsics_c",
     ":nir_intrinsics_h",
+    ":nir_intrinsics_indices_h",
     ":nir_opcodes",
     ":nir_opcodes_c",
     ":nir_opt_algebraic",

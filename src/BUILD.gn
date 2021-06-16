@@ -107,6 +107,7 @@ config("common_config") {
     "-Wno-gnu-variable-sized-type-not-at-end",
     "-Wno-extra-semi",
     "-Wno-newline-eof",
+    "-Wno-tautological-overlap-compare",
     "-Wno-tautological-constant-out-of-range-compare",
     "-Wno-unknown-pragmas",
     "-Wno-int-in-bool-context",

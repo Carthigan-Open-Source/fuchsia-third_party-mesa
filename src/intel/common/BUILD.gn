@@ -31,19 +31,22 @@ config("common_config") {
 
 mesa_source_set("common") {
   sources = [
-    "gen_aux_map.c",
-    "gen_aux_map.h",
-    "gen_batch_decoder_stubs.c",
-    "gen_clflush.h",
-    "gen_decoder.h",
-    "gen_disasm.c",
-    "gen_gem.h",
-    "gen_l3_config.c",
-    "gen_l3_config.h",
-    "gen_magma.c",
-    "gen_sample_positions.h",
-    "gen_urb_config.c",
-    "gen_uuid.c",
+    "intel_aux_map.c",
+    "intel_aux_map.h",
+    "intel_batch_decoder_stubs.c",
+    "intel_clflush.h",
+    "intel_decoder.h",
+    "intel_disasm.c",
+    "intel_gem.h",
+    "intel_l3_config.c",
+    "intel_l3_config.h",
+    "intel_magma.c",
+    "intel_measure.c",
+    "intel_measure.h",
+    "intel_sample_positions.c",
+    "intel_sample_positions.h",
+    "intel_urb_config.c",
+    "intel_uuid.c",
   ]
 
   public_configs = [ ":common_config" ]

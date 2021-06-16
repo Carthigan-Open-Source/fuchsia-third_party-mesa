@@ -253,9 +253,9 @@ VkResult anv_SetBufferCollectionConstraintsFUCHSIA(VkDevice vk_device,
       const struct gen_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
       VkFormatFeatureFlags linear_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR);
+          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);
       VkFormatFeatureFlags optimal_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL);
+          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL, NULL);
       // We always include linear even if optimal is requested so that optimal is compatible with
       // as many sysmem formats as possible. Check that linear formats support everything that
       // optimal formats do.
@@ -542,10 +542,10 @@ anv_GetBufferCollectionProperties2FUCHSIA(VkDevice vk_device,
       const struct anv_format* anv_format = anv_get_format(format);
       if (has_format_modifier) {
          pProperties->formatFeatures =
-             anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL);
+             anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL, NULL);
       } else {
          pProperties->formatFeatures =
-             anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR);
+             anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);
       }
    }
 
@@ -651,9 +651,9 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
       const struct gen_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
       const VkFormatFeatureFlags linear_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR);
+          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);
       const VkFormatFeatureFlags optimal_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL);
+          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL, NULL);
 
       const VkImageFormatConstraintsInfoFUCHSIA* format_constraints =
           have_format_constraints ? &pImageConstraintsInfo->pFormatConstraints[i] : NULL;

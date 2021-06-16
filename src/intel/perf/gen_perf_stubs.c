@@ -39,6 +39,7 @@ void gen_perf_get_counters_passes(struct gen_perf_config *perf,
 
 void gen_perf_query_result_accumulate(struct gen_perf_query_result *result,
                                       const struct gen_perf_query_info *query,
+                                      const struct gen_device_info *devinfo,
                                       const uint32_t *start,
                                       const uint32_t *end)
 {}
@@ -49,4 +50,12 @@ void gen_perf_init_metrics(struct gen_perf_config *perf_cfg,
                            const struct gen_device_info *devinfo,
                            int drm_fd,
                            bool include_pipeline_statistics)
+{}
+
+void gen_perf_query_result_accumulate_fields(struct gen_perf_query_result *result,
+                                             const struct gen_perf_query_info *query,
+                                             const struct gen_device_info *devinfo,
+                                             const void *start,
+                                             const void *end,
+                                             bool no_oa_accumulate)
 {}
