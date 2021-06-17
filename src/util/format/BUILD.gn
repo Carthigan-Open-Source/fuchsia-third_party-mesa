@@ -23,7 +23,8 @@ import("../../../mesa.gni")
 config("format_config")  {
   include_dirs = [
     ".",
-    "$target_gen_dir"
+    "$target_gen_dir",
+    "$target_gen_dir/../..",
   ]
 }
 
@@ -38,6 +39,7 @@ mesa_source_set("format") {
     "u_format.h",
     "u_format_bptc.c",
     "u_format_etc.c",
+    "u_format_fxt1.c",
     "u_format_latc.c",
     "u_format_other.c",
     "u_format_rgtc.c",
