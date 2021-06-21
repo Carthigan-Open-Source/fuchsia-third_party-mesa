@@ -1502,6 +1502,11 @@ brw_blorp_get_blit_kernel(struct blorp_batch *batch,
    program = blorp_compile_fs(blorp, mem_ctx, nir, &wm_key, false,
                               &prog_data);
 
+   /* TODO(fxbug.dev/79050) - remove when upstream fix is available */
+   ralloc_adopt(mem_ctx, nir);
+   ralloc_steal(mem_ctx, nir);
+   /* TODO */
+
    bool result =
       blorp->upload_shader(batch, MESA_SHADER_FRAGMENT,
                            prog_key, sizeof(*prog_key),

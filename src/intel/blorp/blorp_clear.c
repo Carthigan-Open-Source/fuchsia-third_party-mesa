@@ -99,6 +99,10 @@ blorp_params_get_clear_kernel(struct blorp_batch *batch,
    const unsigned *program =
       blorp_compile_fs(blorp, mem_ctx, b.shader, &wm_key, use_replicated_data,
                        &prog_data);
+   /* TODO(fxbug.dev/79050) - remove when upstream fix is available */
+   ralloc_adopt(mem_ctx, b.shader);
+   ralloc_steal(mem_ctx, b.shader);
+   /* TODO */
 
    bool result =
       blorp->upload_shader(batch, MESA_SHADER_FRAGMENT,
@@ -1214,6 +1218,10 @@ blorp_params_get_mcs_partial_resolve_kernel(struct blorp_batch *batch,
    const unsigned *program =
       blorp_compile_fs(blorp, mem_ctx, b.shader, &wm_key, false,
                        &prog_data);
+   /* TODO(fxbug.dev/79050) - remove when upstream fix is available */
+   ralloc_adopt(mem_ctx, b.shader);
+   ralloc_steal(mem_ctx, b.shader);
+   /* TODO */
 
    bool result =
       blorp->upload_shader(batch, MESA_SHADER_FRAGMENT,
