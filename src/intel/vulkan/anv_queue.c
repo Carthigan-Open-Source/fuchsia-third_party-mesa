@@ -1080,7 +1080,12 @@ anv_queue_submit_add_out_semaphores(struct anv_queue_submit *submit,
           * previously signaled dma-fence, until one is added by EXECBUFFER by
           * the submission thread.
           */
-         anv_gem_syncobj_reset(device, impl->syncobj);
+         /* TODO(fxbug.dev/79050) - remove when upstream fix is available.
+          * This reset breaks submits where wait sem=signal sem, and is only
+          * useful if the submit thread is enabled (not on Fuchsia yet).
+          */
+         /* anv_gem_syncobj_reset(device, impl->syncobj); */
+         /* TODO */
 
          result = anv_queue_submit_add_syncobj(submit, device, impl->syncobj,
                                                I915_EXEC_FENCE_SIGNAL,
