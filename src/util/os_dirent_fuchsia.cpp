@@ -26,7 +26,9 @@
 #include "list.h"
 #include "os/fuchsia.h"
 
-#include <lib/zxio/inception.h>
+#include <limits.h>
+#include <string.h>
+
 #include <lib/zxio/zxio.h>
 
 // Offsets must match struct os_dirent, static_asserts below.
@@ -49,7 +51,7 @@ public:
       if (dir_iterator_init) {
          zxio_dirent_iterator_destroy(&iterator);
       }
-      if (dir_init) {
+      if (zxio_init) {
          zxio_close(&io_storage.io);
       }
    }
@@ -57,10 +59,15 @@ public:
    // Always consumes |dir_channel|
    bool Init(zx_handle_t dir_channel)
    {
-      zxio_dir_init(&io_storage, dir_channel);
-      dir_init = true;
+      zx_status_t status = zxio_create(dir_channel, &io_storage);
+      if (status != ZX_OK) {
+         FUCHSIA_DLOG("zxio_create failed: %d", status);
+         return false;
+      }
 
-      zx_status_t status = zxio_dirent_iterator_init(&iterator, &io_storage.io);
+      zxio_init = true;
+
+      status = zxio_dirent_iterator_init(&iterator, &io_storage.io);
       if (status != ZX_OK) {
          FUCHSIA_DLOG("zxio_dirent_iterator_init failed: %d", status);
          return false;
@@ -88,7 +95,7 @@ public:
    }
 
 private:
-   bool dir_init = false;
+   bool zxio_init = false;
    bool dir_iterator_init = false;
    zxio_storage_t io_storage;
    zxio_dirent_iterator_t iterator;
