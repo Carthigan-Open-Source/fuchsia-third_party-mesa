@@ -50,6 +50,9 @@ config("vulkan_internal_config") {
                                          # vk_alloc.h
     "$root_gen_dir/third_party/mesa/src/intel/vulkan",
   ]
+
+  # Suppress warnings the vulkan code doesn't comply with.
+  configs = [ "//build/config:Wno-unused-but-set-variable" ]
 }
 
 # Use a config rather than setting ldflags directly so the ldflags
