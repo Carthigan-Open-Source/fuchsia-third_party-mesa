@@ -3880,6 +3880,11 @@ VkResult anv_AllocateMemory(
    mem->ahw = NULL;
    mem->host_ptr = NULL;
 
+#if defined(__linux__) && defined(ANV_MAGMA)
+   mem->dedicated.image = NULL;
+   mem->dedicated.alloc_flags = 0;
+#endif
+
    enum anv_bo_alloc_flags alloc_flags = 0;
 
    const VkExportMemoryAllocateInfo *export_info = NULL;
@@ -4161,9 +4166,6 @@ VkResult anv_AllocateMemory(
    }
 
 #if defined(__linux__) && defined(ANV_MAGMA)
-   mem->dedicated.image = NULL;
-   mem->dedicated.alloc_flags = 0;
-
    /* Dedicated allocation provides access to magma image */
    if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
       /* Ownership of GEM handle will be transferred when the memory is bound */
