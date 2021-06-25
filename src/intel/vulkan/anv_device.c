@@ -4172,16 +4172,17 @@ VkResult anv_AllocateMemory(
 #if defined(__linux__) && defined(ANV_MAGMA)
    /* Dedicated allocation provides access to magma image */
    if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
-      /* Ownership of GEM handle will be transferred when the memory is bound */
       ANV_FROM_HANDLE(anv_image, image, dedicated_info->image);
-      assert(image->gem_handle);
-      mem->dedicated.image = image;
-      mem->dedicated.alloc_flags = alloc_flags;
-      /* Placeholder struct BO */
-      result = anv_device_alloc_bo(device, "placeholder", 4096, alloc_flags, 0, &mem->bo);
-      if (result != VK_SUCCESS)
-         goto fail;
-      goto success;
+      if (image->gem_handle) {
+         /* Ownership of GEM handle will be transferred when the memory is bound */
+         mem->dedicated.image = image;
+         mem->dedicated.alloc_flags = alloc_flags;
+         /* Placeholder struct BO */
+         result = anv_device_alloc_bo(device, "placeholder", 4096, alloc_flags, 0, &mem->bo);
+         if (result != VK_SUCCESS)
+            goto fail;
+         goto success;
+      }
     }
 #endif
 
