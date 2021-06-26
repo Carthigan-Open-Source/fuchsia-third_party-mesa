@@ -1493,8 +1493,8 @@ anv_CreateImage(VkDevice device,
                                 IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
       }
       /* TODO(fxbug.dev/71878) - handle DRM modifiers */
-      if (mod_info) {
-         mesa_logd("DRM format modifiers not supported");
+      if (mod_info && mod_info->drmFormatModifierCount > 1) {
+         mesa_logd("> 1 DRM format modifiers not supported");
       }
       uint32_t gem_handle;
       uint32_t bytes_per_row = 0;
