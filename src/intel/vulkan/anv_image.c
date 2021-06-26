@@ -1794,7 +1794,11 @@ void anv_GetImageMemoryRequirements2(
       switch (ext->sType) {
       case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS: {
          VkMemoryDedicatedRequirements *requirements = (void *)ext;
-         if (image->needs_set_tiling || image->external_format) {
+         if (image->needs_set_tiling || image->external_format
+#if defined(__linux__) && defined(ANV_MAGMA)
+            || image->gem_handle
+#endif
+         ) {
             /* If we need to set the tiling for external consumers, we need a
              * dedicated allocation.
              *
