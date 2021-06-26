@@ -23,8 +23,8 @@ import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
 declare_args() {
-  # TODO(fxbug.dev/67565) - remove once external FD extensions fully supported
-  anv_enable_external_fd = false
+  # TODO(fxbug.dev/67565) - remove once external sync FD extensions fully supported
+  anv_enable_external_sync_fd = false
 
   # Give maximum possible memory to Vulkan heap
   anv_use_max_ram = false
@@ -33,8 +33,8 @@ declare_args() {
 config("vulkan_internal_config") {
   defines = [ "ANV_MAGMA=1" ]
 
-  if (!anv_enable_external_fd) {
-    defines += [ "DISABLE_EXTERNAL_FD=1" ]
+  if (!anv_enable_external_sync_fd) {
+    defines += [ "DISABLE_EXTERNAL_SYNC_FD=1" ]
   }
   if (anv_use_max_ram) {
     defines += [ "ANV_AVAILABLE_RAM_FRACTION=1.0" ]

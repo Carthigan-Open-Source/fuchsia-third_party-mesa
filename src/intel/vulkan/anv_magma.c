@@ -727,7 +727,7 @@ int anv_gem_reg_read(anv_device_handle_t fd, uint32_t offset, uint64_t* result)
 
 anv_syncobj_handle_t anv_gem_syncobj_fd_to_handle(struct anv_device* device, int fd)
 {
-#if defined(DISABLE_EXTERNAL_FD)
+#if defined(DISABLE_EXTERNAL_SYNC_FD)
    assert(false);
    return 0;
 #else
@@ -748,7 +748,7 @@ anv_syncobj_handle_t anv_gem_syncobj_fd_to_handle(struct anv_device* device, int
 
 int anv_gem_syncobj_handle_to_fd(struct anv_device* device, anv_syncobj_handle_t syncobj)
 {
-#if defined(DISABLE_EXTERNAL_FD)
+#if defined(DISABLE_EXTERNAL_SYNC_FD)
    assert(false);
    return 0;
 #else

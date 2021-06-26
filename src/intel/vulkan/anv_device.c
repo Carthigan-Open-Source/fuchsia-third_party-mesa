@@ -196,10 +196,10 @@ static const struct vk_instance_extension_table instance_extensions = {
 #endif
 };
 
-#if defined(__Fuchsia__) || defined(DISABLE_EXTERNAL_FD)
-const bool kEnableExternalFd = false;
+#if defined(__Fuchsia__) || defined(DISABLE_EXTERNAL_SYNC_FD)
+const bool kEnableExternalSyncFd = false;
 #elif __linux__
-const bool kEnableExternalFd = true;
+const bool kEnableExternalSyncFd = true;
 #endif
 
 static void
@@ -221,11 +221,13 @@ get_device_extensions(const struct anv_physical_device *device,
       .KHR_draw_indirect_count               = true,
       .KHR_driver_properties                 = true,
       .KHR_external_fence                    = device->has_syncobj_wait,
-      .KHR_external_fence_fd                 = device->has_syncobj_wait && kEnableExternalFd,
+      .KHR_external_fence_fd                 = device->has_syncobj_wait && kEnableExternalSyncFd,
       .KHR_external_memory                   = true,
-      .KHR_external_memory_fd                = kEnableExternalFd,
+#ifdef __linux__
+      .KHR_external_memory_fd                = true,
+#endif
       .KHR_external_semaphore                = true,
-      .KHR_external_semaphore_fd             = kEnableExternalFd,
+      .KHR_external_semaphore_fd             = kEnableExternalSyncFd,
       .KHR_get_memory_requirements2          = true,
       .KHR_image_format_list                 = true,
       .KHR_imageless_framebuffer             = true,
@@ -288,7 +290,9 @@ get_device_extensions(const struct anv_physical_device *device,
       .EXT_global_priority                   = device->has_context_priority,
       .EXT_host_query_reset                  = true,
       .EXT_image_robustness                  = true,
+#ifdef __linux__
       .EXT_image_drm_format_modifier         = true,
+#endif
       .EXT_index_type_uint8                  = true,
       .EXT_inline_uniform_block              = true,
       .EXT_line_rasterization                = true,
