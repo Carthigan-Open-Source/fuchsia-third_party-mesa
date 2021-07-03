@@ -26,7 +26,9 @@ config("common_config") {
     "..",
     "$mesa_build_root/src/mapi",
   ]
+  # Suppress warnings the mesa code doesn't comply with.
   cflags = [ "-Wno-conversion" ]
+  cflags += [ "-Wno-unused-but-set-variable" ]
 }
 
 mesa_source_set("common") {
