@@ -179,7 +179,7 @@ TEST_F(TestInflightList, AddAndWait)
    TestConnection connection;
    magma_handle_t channel = connection.get_notification_channel();
 
-   std::vector<magma_system_exec_resource> resource;
+   std::vector<magma_exec_resource> resource;
    resource.push_back({.buffer_id = buffer_id});
    resource.push_back({.buffer_id = buffer_id + 1});
    resource.push_back({.buffer_id = buffer_id + 2});

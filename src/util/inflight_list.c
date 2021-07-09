@@ -187,7 +187,7 @@ magma_status_t InflightList_WaitForBuffer(struct InflightList* list, magma_conne
 }
 
 void InflightList_AddAndUpdate(struct InflightList* list, magma_connection_t connection,
-                               struct magma_system_exec_resource* resources, uint32_t count)
+                               struct magma_exec_resource* resources, uint32_t count)
 {
    int result = pthread_mutex_lock(&list->mutex_);
    assert(result == 0);

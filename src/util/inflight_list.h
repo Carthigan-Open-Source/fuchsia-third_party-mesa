@@ -90,7 +90,7 @@ magma_status_t InflightList_WaitForBuffer(struct InflightList* list, magma_conne
 
 // Adds the give buffers to the inflight list and services the notification channel. Threadsafe.
 void InflightList_AddAndUpdate(struct InflightList* list, magma_connection_t connection,
-                               struct magma_system_exec_resource* resources, uint32_t count);
+                               struct magma_exec_resource* resources, uint32_t count);
 
 #ifdef __cplusplus
 }
