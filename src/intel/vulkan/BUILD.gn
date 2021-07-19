@@ -140,6 +140,7 @@ mesa_source_set("vulkan_internal") {
     "anv_image.c",
     "anv_magma.c",
     "anv_magma_buffer_collection.c",
+    "anv_magma_buffer_collection_x.c",
     "anv_magma_connection.cc",
     "anv_measure.c",
     "anv_nir.h",

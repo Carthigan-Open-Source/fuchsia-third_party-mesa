@@ -1629,6 +1629,63 @@ anv_CreateImage(VkDevice device,
       }
       return VK_SUCCESS;
    }
+
+   const struct VkBufferCollectionImageCreateInfoFUCHSIAX* buffer_collection_fuchsia_x =
+       vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIAX);
+   if (buffer_collection_fuchsia_x) {
+      const int kParamCount = 4;
+      struct anv_fuchsia_image_plane_params params[kParamCount];
+      isl_tiling_flags_t tiling_flags;
+      VkResult result = anv_image_params_from_buffer_collection_x(
+             device, buffer_collection_fuchsia_x->collection, &pCreateInfo->extent, params,
+             &tiling_flags, NULL);
+      if (result != VK_SUCCESS)
+         return result;
+
+      const struct anv_format* format = anv_get_format(pCreateInfo->format);
+
+      uint32_t bytes_per_row = params[0].bytes_per_row;
+      bool identical_bytes_per_row = true;
+      for (uint32_t i = 1; i < format->n_planes; i++) {
+         if (params[i].bytes_per_row != bytes_per_row) {
+            identical_bytes_per_row = false;
+            break;
+         }
+      }
+
+      if (!identical_bytes_per_row) {
+         // Try to let isl_calc_min_row_pitch calculate the right size.
+         // TODO(fxb/38446): Fix cases where we want something larger than the minimum row pitch
+         bytes_per_row = 0;
+      }
+      // Disable compression bc sysmem doesn't support it.
+      uint32_t extra_usage_flags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
+      result = anv_image_create(device,
+                                &(struct anv_image_create_info){
+                                    .vk_info = pCreateInfo,
+                                    .isl_tiling_flags = tiling_flags,
+                                    .isl_extra_usage_flags = extra_usage_flags,
+                                },
+                                pAllocator, pImage);
+      if (result != VK_SUCCESS)
+        return result;
+
+      // Check that strides and byte offsets match.
+      ANV_FROM_HANDLE(anv_image, image, *pImage);
+      for (uint32_t i = 0; i < format->n_planes; i++) {
+         if (params[i].bytes_per_row) {
+            if (params[i].bytes_per_row != image->planes[i].primary_surface.isl.row_pitch_B) {
+               return VK_ERROR_FORMAT_NOT_SUPPORTED;
+            }
+            // Check if the calculated layout is what we expect.
+            uint64_t plane_offset = image->planes[i].primary_surface.memory_range.offset;
+            if (params[i].byte_offset != plane_offset) {
+               return VK_ERROR_FORMAT_NOT_SUPPORTED;
+            }
+         }
+      }
+      return VK_SUCCESS;
+   }
 #endif
 
    return anv_image_create(device,

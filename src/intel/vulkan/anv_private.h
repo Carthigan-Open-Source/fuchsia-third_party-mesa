@@ -4596,10 +4596,17 @@ VkResult anv_image_params_from_buffer_collection(
     VkDevice device, VkBufferCollectionFUCHSIA vk_collection, const VkExtent3D* extent,
     struct anv_fuchsia_image_plane_params params_out[4], isl_tiling_flags_t* tiling_flags_out,
     bool* not_cache_coherent_out);
+VkResult anv_image_params_from_buffer_collection_x(
+    VkDevice device, VkBufferCollectionFUCHSIAX vk_collection, const VkExtent3D* extent,
+    struct anv_fuchsia_image_plane_params params_out[4], isl_tiling_flags_t* tiling_flags_out,
+    bool* not_cache_coherent_out);
 
 VkResult anv_get_buffer_collection_handle(struct anv_device* device,
                                           VkBufferCollectionFUCHSIA collection, uint32_t index,
                                           uint32_t* handle_out, uint32_t* offset_out);
+VkResult anv_get_buffer_collection_handle_x(struct anv_device* device,
+                                            VkBufferCollectionFUCHSIAX collection, uint32_t index,
+                                            uint32_t* handle_out, uint32_t* offset_out);
 
 #endif
 
