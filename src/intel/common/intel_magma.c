@@ -25,7 +25,7 @@
 #include "drm-uapi/i915_drm.h"
 #include <assert.h>
 #include <magma.h>
-#include <msd_intel_gen_query.h>
+#include <magma_intel_gen_defs.h>
 
 bool intel_getparam(uintptr_t handle, uint32_t param, int* value_out)
 {

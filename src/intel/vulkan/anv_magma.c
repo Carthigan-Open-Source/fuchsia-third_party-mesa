@@ -25,7 +25,7 @@
 #include "anv_magma.h"
 #include "anv_magma_map.h"
 #include "dev/gen_device_info.h" // for gen_getparam
-#include "msd_intel_gen_query.h"
+#include <magma_intel_gen_defs.h>
 #include <sys/mman.h> // for MAP_FAILED
 #include <drm_fourcc.h>
 
