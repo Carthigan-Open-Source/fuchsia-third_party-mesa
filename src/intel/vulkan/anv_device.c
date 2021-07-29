@@ -4944,32 +4944,51 @@ VkResult anv_GetCalibratedTimestampsEXT(
    int d;
    uint64_t begin, end;
    uint64_t max_clock_period = 0;
+   struct anv_timestamp_query* query_ptr = NULL;
 
-#ifdef CLOCK_MONOTONIC_RAW
-   begin = anv_clock_gettime(CLOCK_MONOTONIC_RAW);
-#else
-   begin = anv_clock_gettime(CLOCK_MONOTONIC);
+#if ANV_MAGMA
+   struct anv_timestamp_query query = {};
+   ret = anv_gem_query_timestamp(device->handle, &query);
+   assert(ret == 0);
+   query_ptr = &query;
 #endif
+
+   if (query_ptr) {
+      begin = query_ptr->monotonic_raw_timestamp[0];
+   } else {
+#ifdef CLOCK_MONOTONIC_RAW
+      begin = anv_clock_gettime(CLOCK_MONOTONIC_RAW);
+#else
+      begin = anv_clock_gettime(CLOCK_MONOTONIC);
+#endif
+   }
 
    for (d = 0; d < timestampCount; d++) {
       switch (pTimestampInfos[d].timeDomain) {
       case VK_TIME_DOMAIN_DEVICE_EXT:
+         if (query_ptr) {
+            pTimestamps[d] = query_ptr->device_timestamp;
+         } else {
 #if ANV_MAGMA
-         ret = anv_gem_reg_read(device->handle, TIMESTAMP | I915_REG_READ_8B_WA,
-                                &pTimestamps[d]);
+            assert(false); // query_ptr should be set
 #else
-         ret = anv_gem_reg_read(device->fd, TIMESTAMP | I915_REG_READ_8B_WA,
-                                &pTimestamps[d]);
+            ret = anv_gem_reg_read(device->fd, TIMESTAMP | I915_REG_READ_8B_WA,
+                                   &pTimestamps[d]);
+            if (ret != 0) {
+               return anv_device_set_lost(device, "Failed to read the TIMESTAMP "
+                                                  "register: %m");
+            }
 #endif
-         if (ret != 0) {
-            return anv_device_set_lost(device, "Failed to read the TIMESTAMP "
-                                               "register: %m");
          }
          uint64_t device_period = DIV_ROUND_UP(1000000000, timestamp_frequency);
          max_clock_period = MAX2(max_clock_period, device_period);
          break;
       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT:
-         pTimestamps[d] = anv_clock_gettime(CLOCK_MONOTONIC);
+         if (query_ptr) {
+            pTimestamps[d] = query_ptr->monotonic_timestamp;
+         } else {
+            pTimestamps[d] = anv_clock_gettime(CLOCK_MONOTONIC);
+         }
          max_clock_period = MAX2(max_clock_period, 1);
          break;
 
@@ -4984,11 +5003,15 @@ VkResult anv_GetCalibratedTimestampsEXT(
       }
    }
 
+   if (query_ptr) {
+      end = query_ptr->monotonic_raw_timestamp[1];
+   } else {
 #ifdef CLOCK_MONOTONIC_RAW
-   end = anv_clock_gettime(CLOCK_MONOTONIC_RAW);
+      end = anv_clock_gettime(CLOCK_MONOTONIC_RAW);
 #else
-   end = anv_clock_gettime(CLOCK_MONOTONIC);
+      end = anv_clock_gettime(CLOCK_MONOTONIC);
 #endif
+   }
 
     /*
      * The maximum deviation is the sum of the interval over which we

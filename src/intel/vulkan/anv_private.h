@@ -1553,6 +1553,17 @@ int anv_i915_query(int fd, uint64_t query_id, void *buffer,
 struct drm_i915_query_engine_info *anv_gem_get_engine_info(int fd);
 int anv_gem_count_engines(const struct drm_i915_query_engine_info *info,
                           uint16_t engine_class);
+
+#if ANV_MAGMA
+struct anv_timestamp_query {
+  uint64_t monotonic_raw_timestamp[2];   // start and end of sample interval
+  uint64_t monotonic_timestamp;
+  uint64_t device_timestamp;
+};
+
+int anv_gem_query_timestamp(anv_device_handle_t device, struct anv_timestamp_query* query_out);
+#endif
+
 int anv_gem_import_fuchsia_buffer(struct anv_device *device, uint32_t handle, uint32_t* buffer_out, uint64_t* size_out);
 #if defined(ANV_MAGMA)
 /* Returns a GEM handle */

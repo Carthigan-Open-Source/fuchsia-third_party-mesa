@@ -173,27 +173,7 @@ void anv_gem_close(struct anv_device* device, uint32_t gem_handle)
    BufferMap_Put(device->connection->buffer_map, gem_handle);
 }
 
-void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offset, uint64_t size,
-                   uint32_t flags)
-{
-   assert(flags == 0);
-
-   struct BufferMapEntry* entry;
-   BufferMap_Query(device->connection->buffer_map, gem_handle, &entry);
-   if (!entry) {
-      mesa_logd("Unknown gem handle: %u", gem_handle);
-      return MAP_FAILED;
-   }
-
-   magma_buffer_t buffer = entry->buffer->buffer;
-
-   magma_handle_t handle;
-   magma_status_t status = magma_get_buffer_handle(magma_connection(device), buffer, &handle);
-   if (status != MAGMA_STATUS_OK) {
-      mesa_logd("magma_get_buffer_handle failed: status %d", status);
-      return MAP_FAILED;
-   }
-
+static void* mmap_and_close_handle(magma_handle_t handle, uint64_t offset, uint64_t size) {
 #if defined(__Fuchsia__)
    zx_handle_t vmo_handle = handle;
 
@@ -220,6 +200,32 @@ void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offs
 #else
 #error Unsupported
 #endif
+
+   return addr;
+}
+
+void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offset, uint64_t size,
+                   uint32_t flags)
+{
+   assert(flags == 0);
+
+   struct BufferMapEntry* entry;
+   BufferMap_Query(device->connection->buffer_map, gem_handle, &entry);
+   if (!entry) {
+      mesa_logd("Unknown gem handle: %u", gem_handle);
+      return MAP_FAILED;
+   }
+
+   magma_buffer_t buffer = entry->buffer->buffer;
+
+   magma_handle_t handle;
+   magma_status_t status = magma_get_buffer_handle(magma_connection(device), buffer, &handle);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_logd("magma_get_buffer_handle failed: status %d", status);
+      return MAP_FAILED;
+   }
+
+   void* addr = mmap_and_close_handle(handle, offset, size);
 
    LOG_VERBOSE("anv_gem_mmap gem_handle %u buffer %lu offset %lu size 0x%zx returning %p",
                gem_handle, entry->buffer->id, offset, size, addr);
@@ -714,10 +720,13 @@ int anv_gem_syncobj_wait(struct anv_device* device, anv_syncobj_handle_t* sync_o
                      wait_all, notification_callback, device);
 }
 
-int anv_gem_reg_read(anv_device_handle_t fd, uint32_t offset, uint64_t* result)
+int anv_gem_reg_read(anv_device_handle_t device, uint32_t offset, uint64_t* result)
 {
 #define TIMESTAMP 0x2358
    if (offset == (TIMESTAMP | I915_REG_READ_8B_WA)) {
+      // Return 0 to enable support for calibrated timestamps, but the implmementation
+      // should use anv_gem_query_timestamp.
+      *result = 0;
       return 0;
    }
    // TODO(fxbug.dev/13248)
@@ -855,6 +864,32 @@ int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
    assert(info.plane_offsets[0] == 0);
    *bytes_per_row_out = info.plane_strides[0];
    *drm_format_modifier_out = info.drm_format_modifier;
+
+   return 0;
+}
+
+int anv_gem_query_timestamp(anv_device_handle_t device, struct anv_timestamp_query* query_out)
+{
+   magma_handle_t handle;
+   magma_status_t status = magma_query_returns_buffer2((magma_device_t)device,
+      kMagmaIntelGenQueryTimestamp, &handle);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_logd("magma_query_returns_buffer2 failed: %d", status);
+      return -1;
+   }
+
+   struct magma_intel_gen_timestamp_query* magma_timestamp_query = mmap_and_close_handle(
+      handle, 0 /*offset*/, sizeof(struct magma_intel_gen_timestamp_query));
+
+   if (!magma_timestamp_query) {
+      mesa_logd("failed to map timestamp query");
+      return -1;
+   }
+
+   query_out->monotonic_raw_timestamp[0] = magma_timestamp_query->monotonic_raw_timestamp[0];
+   query_out->monotonic_raw_timestamp[1] = magma_timestamp_query->monotonic_raw_timestamp[1];
+   query_out->monotonic_timestamp = magma_timestamp_query->monotonic_timestamp;
+   query_out->device_timestamp = magma_timestamp_query->device_timestamp;
 
    return 0;
 }
