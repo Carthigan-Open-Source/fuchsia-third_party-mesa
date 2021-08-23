@@ -345,6 +345,23 @@ with_platform_wayland = _platforms.contains('wayland')
 with_platform_haiku = _platforms.contains('haiku')
 with_platform_windows = _platforms.contains('windows')
 
+_backend = get_option('driver-backend')
+with_backend_magma = _backend.contains('magma')
+
+if with_backend_magma
+  magma_path = get_option('magma-path')
+  if magma_path == ''
+    error('Must specify magma-path')
+  endif
+  inc_magma = magma_path + '/include'
+  lib_magma = meson.current_source_dir() + '/' + magma_path + '/lib/libmagma_linux.a'
+  dep_magma = declare_dependency(compile_args: '-DANV_MAGMA=1',
+    include_directories: inc_magma,
+    link_args: [ lib_magma ])
+else
+  dep_magma = null_dep
+endif
+
 if _platforms.length() != 0
   egl_native_platform = _platforms[0]
 else

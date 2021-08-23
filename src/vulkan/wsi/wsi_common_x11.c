@@ -101,6 +101,9 @@ static bool
 wsi_x11_check_dri3_compatible(const struct wsi_device *wsi_dev,
                               xcb_connection_t *conn)
 {
+#if ANV_MAGMA
+   bool match = true;
+#else
    xcb_screen_iterator_t screen_iter =
       xcb_setup_roots_iterator(xcb_get_setup(conn));
    xcb_screen_t *screen = screen_iter.data;
@@ -112,6 +115,7 @@ wsi_x11_check_dri3_compatible(const struct wsi_device *wsi_dev,
    bool match = wsi_device_matches_drm_fd(wsi_dev, dri3_fd);
 
    close(dri3_fd);
+#endif
 
    return match;
 }

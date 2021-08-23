@@ -75,7 +75,7 @@ foreach g : [['70', ['gfx7_cmd_buffer.c']], ['75', ['gfx7_cmd_buffer.c']],
     ],
     gnu_symbol_visibility : 'hidden',
     dependencies : [
-      dep_libdrm, dep_valgrind, idep_nir_headers, idep_genxml, idep_vulkan_util_headers,
+      dep_libdrm, dep_valgrind, idep_nir_headers, idep_genxml, idep_vulkan_util_headers, dep_magma,
     ],
   )
 endforeach
@@ -116,11 +116,26 @@ anv_deps = [
   idep_genxml,
   idep_nir_headers,
   idep_vulkan_util_headers,
+  dep_magma,
 ]
+
 anv_flags = [
   no_override_init_args,
   c_sse2_args,
 ]
+
+if with_backend_magma
+  anv_flags += [
+    '-DANV_MAGMA=1',
+    '-DDEV_GPU_PATH_OVERRIDE="/dev/magma0"'
+  ]
+  anv_gem_impl = [
+    'anv_magma.c',
+    'anv_magma_connection.cc'
+  ]
+else
+  anv_gem_impl = [ 'anv_gem.c' ]
+endif
 
 if with_platform_x11
   anv_deps += dep_xcb_dri3
@@ -137,7 +152,7 @@ if with_platform_wayland
   libanv_files += files('anv_wsi_wayland.c')
 endif
 
-if system_has_kms_drm and not with_platform_android
+if system_has_kms_drm and not with_platform_android and not with_backend_magma
   anv_flags += '-DVK_USE_PLATFORM_DISPLAY_KHR'
   libanv_files += files('anv_wsi_display.c')
 endif
@@ -171,7 +186,7 @@ libanv_common = static_library(
 
 libvulkan_intel = shared_library(
   'vulkan_intel',
-  [files('anv_gem.c'), anv_entrypoints[0]],
+  [anv_gem_impl, anv_entrypoints[0]],
   include_directories : [
     inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_intel, inc_compiler, inc_vulkan_wsi,
   ],

@@ -28,6 +28,23 @@ option(
   description : 'window systems to support. If this is set to `auto`, all platforms applicable will be enabled.'
 )
 option(
+  'driver-backend',
+  type : 'array',
+  value : ['drm'],
+  choices : [
+    'drm', 'magma',
+  ],
+  description : 'Driver backend'
+)
+
+option(
+  'magma-path',
+  type : 'string',
+  value : '',
+  description : 'Location of Magma SDK files (include and lib)'
+)
+
+option(
   'android-stub',
   type : 'boolean',
   value : false,

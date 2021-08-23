@@ -49,7 +49,7 @@ endif
 if with_platform_windows
   vulkan_wsi_args += ['-DVK_USE_PLATFORM_WIN32_KHR']
 endif
-if system_has_kms_drm and not with_platform_android
+if system_has_kms_drm and not with_platform_android and not with_backend_magma
   vulkan_wsi_args += '-DVK_USE_PLATFORM_DISPLAY_KHR'
   vulkan_wsi_deps += [dep_libdrm]
   vulkan_wsi_list += ['drm']

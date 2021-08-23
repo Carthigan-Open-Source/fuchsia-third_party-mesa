@@ -137,6 +137,13 @@ files_mesa_util = files(
   'xxhash.h',
 )
 
+if with_backend_magma
+  files_mesa_util += [
+    'magma_wait.c',
+    'inflight_list.c'
+  ]
+endif
+
 files_drirc = files('00-mesa-defaults.conf')
 
 install_data(files_drirc, install_dir : join_paths(get_option('datadir'), 'drirc.d'))
@@ -206,7 +213,7 @@ _libmesa_util = static_library(
   'mesa_util',
   [files_mesa_util, files_debug_stack, format_srgb],
   include_directories : [inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_gallium_aux],
-  dependencies : deps_for_libmesa_util,
+  dependencies : [ deps_for_libmesa_util, dep_magma ],
   link_with: libmesa_format,
   c_args : [c_msvc_compat_args],
   gnu_symbol_visibility : 'hidden',

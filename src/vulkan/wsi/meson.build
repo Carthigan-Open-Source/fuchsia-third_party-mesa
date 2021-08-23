@@ -42,7 +42,7 @@ if with_platform_windows
   files_vulkan_wsi += files('wsi_common_win32.c')
 endif
 
-if system_has_kms_drm and not with_platform_android
+if system_has_kms_drm and not with_platform_android and not with_backend_magma
   files_vulkan_wsi += files('wsi_common_display.c')
 endif
 
@@ -50,7 +50,7 @@ libvulkan_wsi = static_library(
   'vulkan_wsi',
   files_vulkan_wsi,
   include_directories : [inc_include, inc_src],
-  dependencies : [vulkan_wsi_deps, dep_libdrm, idep_vulkan_util, idep_xmlconfig],
+  dependencies : [vulkan_wsi_deps, dep_libdrm, idep_vulkan_util, idep_xmlconfig, dep_magma],
   c_args : [vulkan_wsi_args],
   gnu_symbol_visibility : 'hidden',
   build_by_default : false,
