@@ -1046,8 +1046,10 @@ struct anv_instance {
 
     bool                                        pipeline_cache_enabled;
 
+#if !defined(ANV_MAGMA)
     struct driOptionCache                       dri_options;
     struct driOptionCache                       available_dri_options;
+#endif
 };
 
 VkResult anv_init_wsi(struct anv_physical_device *physical_device);
