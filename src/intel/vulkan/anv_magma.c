@@ -188,7 +188,7 @@ static void* mmap_and_close_handle(magma_handle_t handle, uint64_t offset, uint6
       return MAP_FAILED;
    }
 
-   void* addr = zx_vaddr;
+   void* addr = (void*) zx_vaddr;
 
 #elif defined(__linux__)
    int fd = handle;
@@ -239,7 +239,7 @@ void anv_gem_munmap(struct anv_device* device, void* addr, uint64_t size)
       return;
 
 #ifdef __Fuchsia__
-   zx_status_t status = zx_vmar_unmap(zx_vmar_root_self(), addr, size);
+   zx_status_t status = zx_vmar_unmap(zx_vmar_root_self(), (zx_vaddr_t) addr, size);
    if (status != ZX_OK) {
       mesa_logd("zx_vmar_unmap failed: %d", status);
       return;
@@ -606,7 +606,7 @@ anv_ImportSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
    magma_semaphore->id = magma_get_semaphore_id(magma_semaphore->semaphore);
 
    struct anv_semaphore_impl new_impl = {.type = ANV_SEMAPHORE_TYPE_DRM_SYNCOBJ};
-   new_impl.syncobj = magma_semaphore;
+   new_impl.syncobj = (anv_syncobj_handle_t) magma_semaphore;
 
    if (info->flags & VK_SEMAPHORE_IMPORT_TEMPORARY_BIT_KHR) {
       anv_semaphore_impl_cleanup(device, &semaphore->temporary);
@@ -679,7 +679,7 @@ anv_syncobj_handle_t anv_gem_syncobj_create(struct anv_device* device, uint32_t 
    magma_semaphore->semaphore = semaphore;
    magma_semaphore->id = magma_get_semaphore_id(semaphore);
 
-   return magma_semaphore;
+   return (anv_syncobj_handle_t) magma_semaphore;
 }
 
 void anv_gem_syncobj_destroy(struct anv_device* device, anv_syncobj_handle_t sync_obj)
@@ -745,7 +745,7 @@ anv_syncobj_handle_t anv_gem_syncobj_fd_to_handle(struct anv_device* device, int
    magma_semaphore->semaphore = semaphore;
    magma_semaphore->id = magma_get_semaphore_id(semaphore);
 
-   return magma_semaphore;
+   return (anv_syncobj_handle_t) magma_semaphore;
 #endif
 }
 

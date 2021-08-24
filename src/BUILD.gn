@@ -115,7 +115,10 @@ config("common_config") {
   ]
 
   # Present in the meson build
-  cflags_c = [ "-Werror=missing-prototypes" ]
+  cflags_c = [
+    "-Werror=missing-prototypes",
+    "-Werror=int-conversion"
+  ]
 }
 
 config("sha1_config") {
