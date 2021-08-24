@@ -98,7 +98,7 @@ void anv_DestroyBufferCollectionFUCHSIA(VkDevice vk_device, VkBufferCollectionFU
 static VkResult get_image_format_constraints(
     VkDevice vk_device, VkFormat format, const VkImageCreateInfo* pImageInfo,
     magma_image_format_constraints_t* image_constraints_out, isl_tiling_flags_t isl_tiling_flags,
-    VkImageFormatConstraintsInfoFUCHSIA* format_constraints)
+    const VkImageFormatConstraintsInfoFUCHSIA* format_constraints)
 {
    ANV_FROM_HANDLE(anv_device, device, vk_device);
 

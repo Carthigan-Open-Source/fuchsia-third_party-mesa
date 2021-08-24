@@ -1568,7 +1568,7 @@ int anv_gem_import_fuchsia_buffer(struct anv_device *device, uint32_t handle, ui
 #if defined(ANV_MAGMA)
 /* Returns a GEM handle */
 uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
-   uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags);
+   const uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags);
 int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
    uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out);
 #endif

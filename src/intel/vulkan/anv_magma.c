@@ -799,7 +799,7 @@ int anv_gem_set_context_param(anv_device_handle_t handle, int context, uint32_t 
 bool anv_gem_has_context_priority(anv_device_handle_t fd) { return false; }
 
 uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
-   uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags)
+   const uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags)
 {
    magma_image_create_info_t info = {
       .drm_format = drm_format,
@@ -808,7 +808,7 @@ uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
       .flags = (flags & ANV_CREATE_IMAGE_PRESENTABLE) ? MAGMA_IMAGE_CREATE_FLAGS_PRESENTABLE : 0,
    };
 
-   uint64_t* modifier_ptr = drm_format_modifiers;
+   const uint64_t* modifier_ptr = drm_format_modifiers;
    uint32_t index = 0;
    while (index < MAGMA_MAX_DRM_FORMAT_MODIFIERS - 1) {
       if (*modifier_ptr == DRM_FORMAT_MOD_INVALID)

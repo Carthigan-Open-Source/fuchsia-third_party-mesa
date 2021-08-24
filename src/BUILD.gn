@@ -117,7 +117,8 @@ config("common_config") {
   # Present in the meson build
   cflags_c = [
     "-Werror=missing-prototypes",
-    "-Werror=int-conversion"
+    "-Werror=int-conversion",
+    "-Werror=incompatible-pointer-types-discards-qualifiers"
   ]
 }
 
