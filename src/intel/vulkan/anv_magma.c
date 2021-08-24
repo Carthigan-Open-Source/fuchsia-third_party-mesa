@@ -449,12 +449,6 @@ int anv_gem_destroy_context(struct anv_device* device, int context_id)
    return 0;
 }
 
-int anv_gem_get_aperture(anv_device_handle_t fd, uint64_t* size)
-{
-   LOG_VERBOSE("anv_gem_get_aperture - STUB");
-   return 0;
-}
-
 int anv_gem_handle_to_fd(struct anv_device* device, uint32_t gem_handle)
 {
    struct BufferMapEntry* entry;

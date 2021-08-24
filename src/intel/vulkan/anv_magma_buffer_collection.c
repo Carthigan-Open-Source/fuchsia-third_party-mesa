@@ -401,7 +401,7 @@ VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
    return VK_SUCCESS;
 }
 
-VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
+static VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
 {
    switch (sysmem_format) {
    case MAGMA_FORMAT_BGRA32:

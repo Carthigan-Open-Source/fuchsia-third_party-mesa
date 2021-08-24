@@ -113,6 +113,9 @@ config("common_config") {
     "-Wno-int-in-bool-context",
     "-Wno-conversion",
   ]
+
+  # Present in the meson build
+  cflags_c = [ "-Werror=missing-prototypes" ]
 }
 
 config("sha1_config") {
