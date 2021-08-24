@@ -24,7 +24,6 @@
 #include "anv_magma.h"
 #include "common/intel_gem.h"
 #include "util/log.h"
-#include "magma_sysmem.h"
 #include "util/inflight_list.h"
 #include <assert.h>
 #include <chrono>
@@ -33,6 +32,7 @@
 #include <vector>
 
 #if VK_USE_PLATFORM_FUCHSIA
+#include "magma_sysmem.h"
 #include "os/fuchsia.h"
 #endif
 
