@@ -338,7 +338,7 @@ int anv_gem_get_context_param(anv_device_handle_t handle, int context, uint32_t 
    magma_status_t status;
    switch (param) {
    case I915_CONTEXT_PARAM_GTT_SIZE:
-      status = magma_query2((magma_device_t)handle, kMsdIntelGenQueryGttSize, value);
+      status = magma_query2((magma_device_t)handle, kMagmaIntelGenQueryGttSize, value);
       if (status != MAGMA_STATUS_OK) {
          mesa_logd("magma_query failed: %d", status);
          return -1;

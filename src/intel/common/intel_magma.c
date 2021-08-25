@@ -37,11 +37,11 @@ bool intel_getparam(uintptr_t handle, uint32_t param, int* value_out)
         status = magma_query2(handle, MAGMA_QUERY_DEVICE_ID, &value);
         break;
      case I915_PARAM_SUBSLICE_TOTAL:
-        status = magma_query2(handle, kMsdIntelGenQuerySubsliceAndEuTotal, &value);
+        status = magma_query2(handle, kMagmaIntelGenQuerySubsliceAndEuTotal, &value);
         value >>= 32;
         break;
      case I915_PARAM_EU_TOTAL:
-        status = magma_query2(handle, kMsdIntelGenQuerySubsliceAndEuTotal, &value);
+        status = magma_query2(handle, kMagmaIntelGenQuerySubsliceAndEuTotal, &value);
         value = (uint32_t)value;
         break;
      case I915_PARAM_HAS_WAIT_TIMEOUT:
@@ -53,7 +53,7 @@ bool intel_getparam(uintptr_t handle, uint32_t param, int* value_out)
         break;
      case I915_PARAM_HAS_EXEC_SOFTPIN: {
         // client driver manages GPU address space
-        status = magma_query2(handle, kMsdIntelGenQueryExtraPageCount, &value);
+        status = magma_query2(handle, kMagmaIntelGenQueryExtraPageCount, &value);
         break;
      case I915_PARAM_REVISION:
         value = 1;
