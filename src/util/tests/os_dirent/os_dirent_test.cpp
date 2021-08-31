@@ -29,7 +29,7 @@ constexpr int kFileCount = 1000;
 #ifdef __Fuchsia__
 #include "os/fuchsia.h"
 
-#include <fuchsia/io/llcpp/fidl.h>
+#include <fidl/fuchsia.io/cpp/wire.h>
 #include <lib/fdio/directory.h>
 #include <lib/zx/channel.h>
 
