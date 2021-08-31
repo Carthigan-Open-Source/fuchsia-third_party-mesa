@@ -35,6 +35,17 @@ config("compiler_config") {
   ]
 }
 
+config("warnings") {
+  cflags = [
+    # ../../third_party/mesa/src/intel/compiler/brw_vec4_gs_visitor.cpp:567:4: error: array designators are a C99 extension [-Werror,-Wc99-designator]
+    #    [GL_POINTS] =_3DPRIM_POINTLIST,
+    #    ^~~~~~~~~~~
+    # 1 error generated.
+    "-Wno-c99-designator",
+    "-Wno-conversion",
+  ]
+}
+
 mesa_source_set("compiler") {
   public_configs = [ ":compiler_config" ]
 
@@ -143,7 +154,7 @@ mesa_source_set("compiler") {
     "brw_wm_iz.cpp",
     "gfx6_gs_visitor.cpp",
   ]
-  configs = [ "//build/config:Wno-conversion" ]
+  configs = [ ":warnings" ]
 }
 
 mesa_python_stdout_to_file_action("gen_brw_nir_trig_workarounds") {
