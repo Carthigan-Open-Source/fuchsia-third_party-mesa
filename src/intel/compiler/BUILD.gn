@@ -43,6 +43,7 @@ config("warnings") {
     # 1 error generated.
     "-Wno-c99-designator",
     "-Wno-conversion",
+    "-Wno-write-strings",
   ]
 }
 
