@@ -74,7 +74,7 @@ magma_status_t AnvMagmaConnectionWait(struct anv_connection* connection, uint64_
 void AnvMagmaConnectionServiceNotifications(struct anv_connection* connection);
 
 int AnvMagmaConnectionExec(struct anv_connection* connection, uint32_t context_id,
-                           struct drm_i915_gem_execbuffer2* execbuf);
+                           struct drm_i915_gem_execbuffer2* execbuf, struct anv_magma_buffer* buffers[]);
 
 // Transfers ownership of the |buffer|.
 struct anv_magma_buffer* AnvMagmaCreateBuffer(struct anv_connection* connection,

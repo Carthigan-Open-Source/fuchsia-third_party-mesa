@@ -972,7 +972,7 @@ struct drm_i915_gem_exec_object2 {
 	 * User's handle for a buffer to be bound into the GTT for this
 	 * operation.
 	 */
-	 __u64 handle; // magma uses 64bit buffer 'handles'
+	__u32 handle;
 
 	/** Number of relocations to be performed on this buffer */
 	__u32 relocation_count;

@@ -183,7 +183,7 @@ magma_status_t AnvMagmaConnectionWait(anv_connection* connection, uint64_t buffe
 }
 
 int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
-                           struct drm_i915_gem_execbuffer2* execbuf)
+                           struct drm_i915_gem_execbuffer2* execbuf, struct anv_magma_buffer* buffers[])
 {
    if (execbuf->buffer_count == 0)
       return 0;
@@ -194,7 +194,7 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
    resources.reserve(execbuf->buffer_count);
 
    for (uint32_t i = 0; i < execbuf->buffer_count; i++) {
-      auto buffer = reinterpret_cast<Buffer*>(exec_objects[i].handle);
+      auto buffer = static_cast<Buffer*>(buffers[i]);
 
       uint64_t offset = exec_objects[i].rsvd1;
       uint64_t length = exec_objects[i].rsvd2;

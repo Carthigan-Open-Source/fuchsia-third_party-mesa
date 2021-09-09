@@ -355,6 +355,8 @@ int anv_gem_execbuffer(struct anv_device* device, struct drm_i915_gem_execbuffer
    LOG_VERBOSE("anv_gem_execbuffer");
    struct drm_i915_gem_exec_object2* exec_objects = (void*)execbuf->buffers_ptr;
 
+   struct anv_magma_buffer* buffers[execbuf->buffer_count];
+
    // Translate gem_handles to struct anv_magma_buffer*
    for (uint32_t i = 0; i < execbuf->buffer_count; i++) {
       uint32_t gem_handle = exec_objects[i].handle;
@@ -366,10 +368,10 @@ int anv_gem_execbuffer(struct anv_device* device, struct drm_i915_gem_execbuffer
          return -1;
       }
 
-      exec_objects[i].handle = (uint64_t)entry->buffer;
+      buffers[i] = entry->buffer;
    }
 
-   return AnvMagmaConnectionExec(device->connection, device->context_id, execbuf);
+   return AnvMagmaConnectionExec(device->connection, device->context_id, execbuf, buffers);
 }
 
 int anv_gem_set_tiling(struct anv_device* device, uint32_t gem_handle, uint32_t stride,
