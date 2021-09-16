@@ -1500,6 +1500,7 @@ anv_CreateImage(VkDevice device,
       uint32_t bytes_per_row = 0;
       uint64_t drm_format_modifier = 0;
       uint64_t drm_format = 0;
+      bool is_cache_coherent = false;
       switch (pCreateInfo->format) {
          /* TODO(fxbug.dev/71878) - proper SRGB handling */
          case VK_FORMAT_R8G8B8A8_UNORM:
@@ -1532,7 +1533,7 @@ anv_CreateImage(VkDevice device,
             int ret = anv_gem_get_image_info(adevice,
                gem_handle,
                &drm_format_modifier,
-               &bytes_per_row);
+               &bytes_per_row, &is_cache_coherent);
             if (ret != 0) {
                mesa_logd("anv_gem_get_image_info failed: %d", ret);
                anv_gem_close(adevice, gem_handle);
@@ -1566,7 +1567,8 @@ anv_CreateImage(VkDevice device,
           if (bytes_per_row) {
              assert(image->planes[0].primary_surface.isl.row_pitch_B == bytes_per_row);
           }
-          image->gem_handle = gem_handle;
+          image->magma_linux.gem_handle = gem_handle;
+          image->magma_linux.is_cache_coherent = is_cache_coherent;
           return VK_SUCCESS;
        }
     }
@@ -1717,8 +1719,8 @@ anv_DestroyImage(VkDevice _device, VkImage _image,
    }
 
 #if defined(__linux__) && defined(ANV_MAGMA)
-   if (image->gem_handle) {
-     anv_gem_close(device, image->gem_handle);
+   if (image->magma_linux.gem_handle) {
+     anv_gem_close(device, image->magma_linux.gem_handle);
    }
 #endif
 
@@ -1853,7 +1855,7 @@ void anv_GetImageMemoryRequirements2(
          VkMemoryDedicatedRequirements *requirements = (void *)ext;
          if (image->needs_set_tiling || image->external_format
 #if defined(__linux__) && defined(ANV_MAGMA)
-            || image->gem_handle
+            || image->magma_linux.gem_handle
 #endif
          ) {
             /* If we need to set the tiling for external consumers, we need a
@@ -1937,7 +1939,7 @@ VkResult anv_BindImageMemory2(
           * to that image, and the image can only be bound to one memory.
           */
          assert(mem->dedicated.image == image);
-         assert(image->gem_handle);
+         assert(image->magma_linux.gem_handle);
          assert(!image->disjoint);
 
          const struct anv_image_binding *binding =
@@ -1948,14 +1950,14 @@ VkResult anv_BindImageMemory2(
          struct anv_bo* bo = NULL;
          VkResult result = anv_device_import_buffer_handle(
              device,
-             image->gem_handle,
+             image->magma_linux.gem_handle,
              aligned_alloc_size,
              mem->dedicated.alloc_flags | ANV_BO_EXTERNAL,
              0 /* client_address */,
              &bo);
 
          /* Image ownership transferred to the device memory */
-         image->gem_handle = 0;
+         image->magma_linux.gem_handle = 0;
          mem->dedicated.image = NULL;
          mem->dedicated.alloc_flags = 0;
 

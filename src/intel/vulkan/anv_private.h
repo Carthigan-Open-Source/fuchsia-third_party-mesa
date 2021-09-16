@@ -1572,7 +1572,7 @@ int anv_gem_import_fuchsia_buffer(struct anv_device *device, uint32_t handle, ui
 uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
    const uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags);
 int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
-   uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out);
+   uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out, bool* is_cache_coherent_out);
 #endif
 
 uint64_t anv_vma_alloc(struct anv_device *device,
@@ -3840,8 +3840,11 @@ struct anv_image {
    bool external_format;
 
 #if defined(__linux__) && defined(ANV_MAGMA)
-   /* GEM handle used in the case of external image dedicated allocation */
-   uint32_t gem_handle;
+   struct {
+      /* GEM handle used in the case of external image dedicated allocation */
+      uint32_t gem_handle;
+      bool is_cache_coherent;
+   } magma_linux;
 #endif
 
    /**

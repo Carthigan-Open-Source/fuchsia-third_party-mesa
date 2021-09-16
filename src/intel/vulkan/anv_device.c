@@ -4225,7 +4225,10 @@ VkResult anv_AllocateMemory(
    /* Dedicated allocation provides access to magma image */
    if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
       ANV_FROM_HANDLE(anv_image, image, dedicated_info->image);
-      if (image->gem_handle) {
+      if (image->magma_linux.gem_handle) {
+         if (!image->magma_linux.is_cache_coherent)
+            alloc_flags |= ANV_BO_UNCACHED;
+
          /* Ownership of GEM handle will be transferred when the memory is bound */
          mem->dedicated.image = image;
          mem->dedicated.alloc_flags = alloc_flags;

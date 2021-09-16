@@ -838,7 +838,7 @@ uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
 }
 
 int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
-   uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out)
+   uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out, bool* is_cache_coherent_out)
 {
    struct BufferMapEntry* entry;
    BufferMap_Query(device->connection->buffer_map, gem_handle, &entry);
@@ -860,6 +860,7 @@ int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
    assert(info.plane_offsets[0] == 0);
    *bytes_per_row_out = info.plane_strides[0];
    *drm_format_modifier_out = info.drm_format_modifier;
+   *is_cache_coherent_out = (info.coherency_domain == MAGMA_COHERENCY_DOMAIN_CPU);
 
    return 0;
 }
