@@ -219,7 +219,7 @@ void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offs
    magma_buffer_t buffer = entry->buffer->buffer;
 
    magma_handle_t handle;
-   magma_status_t status = magma_get_buffer_handle(magma_connection(device), buffer, &handle);
+   magma_status_t status = magma_get_buffer_handle2(buffer, &handle);
    if (status != MAGMA_STATUS_OK) {
       mesa_logd("magma_get_buffer_handle failed: status %d", status);
       return MAP_FAILED;
