@@ -26,6 +26,7 @@
 #include <egldriver.h>
 #include <egldisplay.h>
 #include <eglconfig.h>
+#include <eglimage.h>
 
 #include <stw_pixelformat.h>
 #include <windows.h>
@@ -54,4 +55,11 @@ struct wgl_egl_surface
    struct stw_framebuffer *fb;
 };
 
+struct wgl_egl_image
+{
+   _EGLImage base;
+   struct stw_image *img;
+};
+
 _EGL_DRIVER_STANDARD_TYPECASTS(wgl_egl)
+_EGL_DRIVER_TYPECAST(wgl_egl_image, _EGLImage, obj)
