@@ -265,20 +265,28 @@ choose_isl_tiling_flags(const struct gen_device_info *devinfo,
    const VkImageCreateInfo *base_info = anv_info->vk_info;
    isl_tiling_flags_t flags = 0;
 
+#if defined(__Fuchsia__)
+   if (isl_mod_info) {
+      flags = 1 << isl_mod_info->tiling;
+   }
+#else
    assert((isl_mod_info != NULL) ==
           (base_info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT));
+#endif
 
-   switch (base_info->tiling) {
-   default:
-      unreachable("bad VkImageTiling");
-   case VK_IMAGE_TILING_OPTIMAL:
-      flags = ISL_TILING_ANY_MASK;
-      break;
-   case VK_IMAGE_TILING_LINEAR:
-      flags = ISL_TILING_LINEAR_BIT;
-      break;
-   case VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT:
-      flags = 1 << isl_mod_info->tiling;
+   if (!flags) {
+      switch (base_info->tiling) {
+      default:
+         unreachable("bad VkImageTiling");
+      case VK_IMAGE_TILING_OPTIMAL:
+         flags = ISL_TILING_ANY_MASK;
+         break;
+      case VK_IMAGE_TILING_LINEAR:
+         flags = ISL_TILING_LINEAR_BIT;
+         break;
+      case VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT:
+         flags = 1 << isl_mod_info->tiling;
+      }
    }
 
    if (anv_info->isl_tiling_flags) {
@@ -951,9 +959,12 @@ static VkResult MUST_CHECK
 check_drm_format_mod(const struct anv_device *device,
                      const struct anv_image *image)
 {
+   /* Fuchsia may specify modifiers for any tiling */
+#if !defined(__Fuchsia__)
    /* Image must have a modifier if and only if it has modifier tiling. */
    assert((image->drm_format_mod != DRM_FORMAT_MOD_INVALID) ==
           (image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT));
+#endif
 
    if (image->drm_format_mod == DRM_FORMAT_MOD_INVALID)
       return VK_SUCCESS;
@@ -1260,6 +1271,14 @@ anv_image_create(VkDevice _device,
 
    const struct wsi_image_create_info *wsi_info =
       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+
+#if defined(__Fuchsia__)
+   mod_explicit_info =
+       vk_find_struct_const(pCreateInfo->pNext, IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
+   if (mod_explicit_info) {
+      isl_mod_info = isl_drm_modifier_get_info(mod_explicit_info->drmFormatModifier);
+   }
+#endif
 
    if (pCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
       mod_explicit_info =
@@ -1586,114 +1605,70 @@ anv_CreateImage(VkDevice device,
    const struct VkBufferCollectionImageCreateInfoFUCHSIA* buffer_collection_fuchsia =
        vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIA);
    if (buffer_collection_fuchsia) {
-      const int kParamCount = 4;
-      struct anv_fuchsia_image_plane_params params[kParamCount];
-      isl_tiling_flags_t tiling_flags;
+      VkImageDrmFormatModifierExplicitCreateInfoEXT modifier_info;
+      VkSubresourceLayout subresource_layout[4] = {};
       VkResult result = anv_image_params_from_buffer_collection(
-             device, buffer_collection_fuchsia->collection, &pCreateInfo->extent, params,
-             &tiling_flags, NULL);
+          device, buffer_collection_fuchsia->collection, &pCreateInfo->extent, &modifier_info,
+          subresource_layout);
       if (result != VK_SUCCESS)
          return result;
 
-      const struct anv_format* format = anv_get_format(pCreateInfo->format);
+      VkImageCreateInfo local_create_info = *pCreateInfo;
 
-      uint32_t bytes_per_row = params[0].bytes_per_row;
-      bool identical_bytes_per_row = true;
-      for (uint32_t i = 1; i < format->n_planes; i++) {
-         if (params[i].bytes_per_row != bytes_per_row) {
-            identical_bytes_per_row = false;
-            break;
-         }
-      }
+      // Add modifier_info to beginning of structure chain.
+      modifier_info.pNext = pCreateInfo->pNext;
+      local_create_info.pNext = &modifier_info;
+      local_create_info.tiling = modifier_info.drmFormatModifier == DRM_FORMAT_MOD_LINEAR
+                                     ? VK_IMAGE_TILING_LINEAR
+                                     : VK_IMAGE_TILING_OPTIMAL;
 
-      if (!identical_bytes_per_row) {
-         // Try to let isl_calc_min_row_pitch calculate the right size.
-         // TODO(fxb/38446): Fix cases where we want something larger than the minimum row pitch
-         bytes_per_row = 0;
-      }
       // Disable compression bc sysmem doesn't support it.
       uint32_t extra_usage_flags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
       result = anv_image_create(device,
                                 &(struct anv_image_create_info){
-                                    .vk_info = pCreateInfo,
-                                    .isl_tiling_flags = tiling_flags,
+                                    .vk_info = &local_create_info,
                                     .isl_extra_usage_flags = extra_usage_flags,
                                 },
                                 pAllocator, pImage);
       if (result != VK_SUCCESS)
         return result;
 
-      // Check that strides and byte offsets match.
       ANV_FROM_HANDLE(anv_image, image, *pImage);
-      for (uint32_t i = 0; i < format->n_planes; i++) {
-         if (params[i].bytes_per_row) {
-            if (params[i].bytes_per_row != image->planes[i].primary_surface.isl.row_pitch_B) {
-               return VK_ERROR_FORMAT_NOT_SUPPORTED;
-            }
-            // Check if the calculated layout is what we expect.
-            uint64_t plane_offset = image->planes[i].primary_surface.memory_range.offset;
-            if (params[i].byte_offset != plane_offset) {
-               return VK_ERROR_FORMAT_NOT_SUPPORTED;
-            }
-         }
-      }
       return VK_SUCCESS;
    }
 
    const struct VkBufferCollectionImageCreateInfoFUCHSIAX* buffer_collection_fuchsia_x =
        vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIAX);
    if (buffer_collection_fuchsia_x) {
-      const int kParamCount = 4;
-      struct anv_fuchsia_image_plane_params params[kParamCount];
-      isl_tiling_flags_t tiling_flags;
+      VkImageDrmFormatModifierExplicitCreateInfoEXT modifier_info;
+      VkSubresourceLayout subresource_layout[4] = {};
       VkResult result = anv_image_params_from_buffer_collection_x(
-             device, buffer_collection_fuchsia_x->collection, &pCreateInfo->extent, params,
-             &tiling_flags, NULL);
+          device, buffer_collection_fuchsia_x->collection, &pCreateInfo->extent, &modifier_info,
+          subresource_layout);
       if (result != VK_SUCCESS)
          return result;
 
-      const struct anv_format* format = anv_get_format(pCreateInfo->format);
+      VkImageCreateInfo local_create_info = *pCreateInfo;
 
-      uint32_t bytes_per_row = params[0].bytes_per_row;
-      bool identical_bytes_per_row = true;
-      for (uint32_t i = 1; i < format->n_planes; i++) {
-         if (params[i].bytes_per_row != bytes_per_row) {
-            identical_bytes_per_row = false;
-            break;
-         }
-      }
+      // Add modifier_info to beginning of structure chain.
+      modifier_info.pNext = pCreateInfo->pNext;
+      local_create_info.pNext = &modifier_info;
+      local_create_info.tiling = modifier_info.drmFormatModifier == DRM_FORMAT_MOD_LINEAR
+                                     ? VK_IMAGE_TILING_LINEAR
+                                     : VK_IMAGE_TILING_OPTIMAL;
 
-      if (!identical_bytes_per_row) {
-         // Try to let isl_calc_min_row_pitch calculate the right size.
-         // TODO(fxb/38446): Fix cases where we want something larger than the minimum row pitch
-         bytes_per_row = 0;
-      }
       // Disable compression bc sysmem doesn't support it.
       uint32_t extra_usage_flags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
       result = anv_image_create(device,
                                 &(struct anv_image_create_info){
-                                    .vk_info = pCreateInfo,
-                                    .isl_tiling_flags = tiling_flags,
+                                    .vk_info = &local_create_info,
                                     .isl_extra_usage_flags = extra_usage_flags,
                                 },
                                 pAllocator, pImage);
       if (result != VK_SUCCESS)
         return result;
 
-      // Check that strides and byte offsets match.
       ANV_FROM_HANDLE(anv_image, image, *pImage);
-      for (uint32_t i = 0; i < format->n_planes; i++) {
-         if (params[i].bytes_per_row) {
-            if (params[i].bytes_per_row != image->planes[i].primary_surface.isl.row_pitch_B) {
-               return VK_ERROR_FORMAT_NOT_SUPPORTED;
-            }
-            // Check if the calculated layout is what we expect.
-            uint64_t plane_offset = image->planes[i].primary_surface.memory_range.offset;
-            if (params[i].byte_offset != plane_offset) {
-               return VK_ERROR_FORMAT_NOT_SUPPORTED;
-            }
-         }
-      }
       return VK_SUCCESS;
    }
 #endif

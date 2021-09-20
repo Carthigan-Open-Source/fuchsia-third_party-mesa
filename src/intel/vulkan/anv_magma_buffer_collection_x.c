@@ -23,6 +23,7 @@
 
 #include "anv_private.h"
 #include "anv_magma.h"
+#include "drm-uapi/drm_fourcc.h"
 #include "magma_sysmem.h"
 #include "vk_util.h"
 #include "isl/isl.h"
@@ -769,32 +770,25 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIAX(
 }
 
 // Takes ownership of the buffer format description.
-static VkResult anv_image_params_from_description(
-    magma_buffer_format_description_t description, uint32_t width, uint32_t height,
-    struct anv_fuchsia_image_plane_params params_out[MAGMA_MAX_IMAGE_PLANES],
-    isl_tiling_flags_t* tiling_flags_out, bool* not_cache_coherent_out)
+static VkResult
+anv_image_params_from_description(magma_buffer_format_description_t description, uint32_t width,
+                                  uint32_t height,
+                                  VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
+                                  VkSubresourceLayout* subresource_layout_out)
 {
    magma_bool_t has_format_modifier;
    uint64_t format_modifier;
    magma_status_t status = MAGMA_STATUS_OK;
-   if (params_out) {
-      magma_image_plane_t planes[MAGMA_MAX_IMAGE_PLANES];
+   magma_image_plane_t magma_planes[MAGMA_MAX_IMAGE_PLANES];
 
-      status = magma_get_buffer_format_plane_info_with_size(description, width, height, planes);
-      if (status == MAGMA_STATUS_OK) {
-         for (uint32_t i = 0; i < MAGMA_MAX_IMAGE_PLANES; i++) {
-            params_out[i].bytes_per_row = planes[i].bytes_per_row;
-            params_out[i].byte_offset = planes[i].byte_offset;
-         }
-      }
-   }
-   uint32_t coherency_domain;
-   if (status == MAGMA_STATUS_OK) {
-      status = magma_get_buffer_coherency_domain(description, &coherency_domain);
-   }
+   status = magma_get_buffer_format_plane_info_with_size(description, width, height, magma_planes);
    if (status == MAGMA_STATUS_OK) {
       status =
           magma_get_buffer_format_modifier(description, &has_format_modifier, &format_modifier);
+   }
+   uint32_t magma_format;
+   if (status == MAGMA_STATUS_OK) {
+      status = magma_get_buffer_format(description, &magma_format);
    }
 
    magma_buffer_format_description_release(description);
@@ -802,39 +796,58 @@ static VkResult anv_image_params_from_description(
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_FORMAT_NOT_SUPPORTED);
 
-   if (not_cache_coherent_out) {
-      *not_cache_coherent_out = coherency_domain == MAGMA_COHERENCY_DOMAIN_RAM;
-   }
-
-   if (tiling_flags_out) {
-      *tiling_flags_out = ISL_TILING_LINEAR_BIT;
-
-      if (has_format_modifier) {
-         switch (format_modifier) {
-         case MAGMA_FORMAT_MODIFIER_INTEL_X_TILED:
-            *tiling_flags_out = ISL_TILING_X_BIT;
-            break;
-         case MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED:
-            *tiling_flags_out = ISL_TILING_Y0_BIT;
-            break;
-         case MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED:
-            *tiling_flags_out = ISL_TILING_Yf_BIT;
-            break;
-         case MAGMA_FORMAT_MODIFIER_LINEAR:
-            break;
-         default:
-            assert(false);
-         }
+   uint64_t drm_format_modifier = DRM_FORMAT_MOD_LINEAR;
+   if (has_format_modifier) {
+      switch (format_modifier) {
+      case MAGMA_FORMAT_MODIFIER_INTEL_X_TILED:
+         drm_format_modifier = I915_FORMAT_MOD_X_TILED;
+         break;
+      case MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED:
+         drm_format_modifier = I915_FORMAT_MOD_Y_TILED;
+         break;
+      case MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED:
+         drm_format_modifier = I915_FORMAT_MOD_Yf_TILED;
+         break;
+      case MAGMA_FORMAT_MODIFIER_LINEAR:
+         break;
+      default:
+         assert(false);
       }
    }
+
+   uint32_t planes = 1;
+   switch (magma_format) {
+   case MAGMA_FORMAT_I420:
+      planes = 3;
+      break;
+
+   case MAGMA_FORMAT_NV12:
+      planes = 2;
+      break;
+
+   default:
+      break;
+   }
+
+   for (uint32_t i = 0; i < MAGMA_MAX_IMAGE_PLANES; i++) {
+      subresource_layout_out[i].rowPitch = magma_planes[i].bytes_per_row;
+      subresource_layout_out[i].offset = magma_planes[i].byte_offset;
+      subresource_layout_out[i].size = magma_planes[i].bytes_per_row * height;
+   }
+
+   modifier_info_out->sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT;
+   modifier_info_out->pNext = NULL;
+   modifier_info_out->drmFormatModifier = drm_format_modifier;
+   modifier_info_out->drmFormatModifierPlaneCount = planes;
+   modifier_info_out->pPlaneLayouts = subresource_layout_out;
 
    return VK_SUCCESS;
 }
 
 VkResult anv_image_params_from_buffer_collection_x(
     VkDevice vk_device, VkBufferCollectionFUCHSIAX vk_collection, const VkExtent3D* extent,
-    struct anv_fuchsia_image_plane_params params_out[MAGMA_MAX_IMAGE_PLANES],
-    isl_tiling_flags_t* tiling_flags_out, bool* not_cache_coherent_out)
+    VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
+    VkSubresourceLayout* subresource_layout_out)
 {
    ANV_FROM_HANDLE(anv_device, device, vk_device);
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
@@ -851,8 +864,36 @@ VkResult anv_image_params_from_buffer_collection_x(
    uint32_t width = extent ? extent->width : 0u;
    uint32_t height = extent ? extent->height : 0;
 
-   return anv_image_params_from_description(description, width, height, params_out,
-                                            tiling_flags_out, not_cache_coherent_out);
+   return anv_image_params_from_description(description, width, height, modifier_info_out,
+                                            subresource_layout_out);
+}
+
+VkResult anv_memory_params_from_buffer_collection_x(VkDevice vk_device,
+                                                    VkBufferCollectionFUCHSIAX vk_collection,
+                                                    bool* is_cache_coherent_out)
+{
+   ANV_FROM_HANDLE(anv_device, device, vk_device);
+   ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
+
+   magma_sysmem_connection_t sysmem_connection;
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   if (status != MAGMA_STATUS_OK)
+      return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
+   magma_buffer_format_description_t description;
+   status = magma_sysmem_get_description_from_collection(
+       sysmem_connection, buffer_collection->buffer_collection, &description);
+   if (status != MAGMA_STATUS_OK)
+      return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
+   uint32_t coherency_domain;
+   if (status == MAGMA_STATUS_OK) {
+      status = magma_get_buffer_coherency_domain(description, &coherency_domain);
+   }
+   magma_buffer_format_description_release(description);
+
+   if (status != MAGMA_STATUS_OK)
+      return ANV_MAGMA_DRET(VK_ERROR_FORMAT_NOT_SUPPORTED);
+   *is_cache_coherent_out = coherency_domain == MAGMA_COHERENCY_DOMAIN_CPU;
+   return VK_SUCCESS;
 }
 
 VkResult anv_get_buffer_collection_handle_x(struct anv_device* device,

@@ -4105,9 +4105,9 @@ VkResult anv_AllocateMemory(
    } else if (fuchsia_buffer_collection) {
       VkDeviceSize aligned_alloc_size = align_u64(pAllocateInfo->allocationSize, 4096);
 
-      bool non_cache_coherent;
-      result = anv_image_params_from_buffer_collection(
-          _device, fuchsia_buffer_collection->collection, NULL, NULL, NULL, &non_cache_coherent);
+      bool is_cache_coherent;
+      result = anv_memory_params_from_buffer_collection(
+          _device, fuchsia_buffer_collection->collection, &is_cache_coherent);
       if (result != VK_SUCCESS)
          goto fail;
 
@@ -4138,7 +4138,7 @@ VkResult anv_AllocateMemory(
          goto fail;
       }
 
-      if (non_cache_coherent)
+      if (!is_cache_coherent)
          alloc_flags |= ANV_BO_UNCACHED;
 
       result = anv_device_import_buffer_handle(device, buffer, aligned_alloc_size,
@@ -4151,9 +4151,9 @@ VkResult anv_AllocateMemory(
 } else if (fuchsia_buffer_collection_x) {
       VkDeviceSize aligned_alloc_size = align_u64(pAllocateInfo->allocationSize, 4096);
 
-      bool non_cache_coherent;
-      result = anv_image_params_from_buffer_collection_x(
-          _device, fuchsia_buffer_collection_x->collection, NULL, NULL, NULL, &non_cache_coherent);
+      bool is_cache_coherent;
+      result = anv_memory_params_from_buffer_collection_x(
+          _device, fuchsia_buffer_collection_x->collection, &is_cache_coherent);
       if (result != VK_SUCCESS)
          goto fail;
 
@@ -4184,7 +4184,7 @@ VkResult anv_AllocateMemory(
          goto fail;
       }
 
-      if (non_cache_coherent)
+      if (!is_cache_coherent)
          alloc_flags |= ANV_BO_UNCACHED;
 
       result = anv_device_import_buffer_handle(device, buffer, aligned_alloc_size,

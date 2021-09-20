@@ -4610,12 +4610,19 @@ struct anv_fuchsia_image_plane_params {
 
 VkResult anv_image_params_from_buffer_collection(
     VkDevice device, VkBufferCollectionFUCHSIA vk_collection, const VkExtent3D* extent,
-    struct anv_fuchsia_image_plane_params params_out[4], isl_tiling_flags_t* tiling_flags_out,
-    bool* not_cache_coherent_out);
+    VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
+    VkSubresourceLayout* subresource_layout_out);
 VkResult anv_image_params_from_buffer_collection_x(
     VkDevice device, VkBufferCollectionFUCHSIAX vk_collection, const VkExtent3D* extent,
-    struct anv_fuchsia_image_plane_params params_out[4], isl_tiling_flags_t* tiling_flags_out,
-    bool* not_cache_coherent_out);
+    VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
+    VkSubresourceLayout* subresource_layout_out);
+
+VkResult anv_memory_params_from_buffer_collection(VkDevice device,
+                                                  VkBufferCollectionFUCHSIA vk_collection,
+                                                  bool* is_cache_coherent_out);
+VkResult anv_memory_params_from_buffer_collection_x(VkDevice device,
+                                                    VkBufferCollectionFUCHSIAX vk_collection,
+                                                    bool* is_cache_coherent_out);
 
 VkResult anv_get_buffer_collection_handle(struct anv_device* device,
                                           VkBufferCollectionFUCHSIA collection, uint32_t index,
