@@ -36,7 +36,7 @@ executable("block_pool_no_free") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma_abi",
+    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
@@ -53,7 +53,7 @@ executable("state_pool") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma_abi",
+    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
@@ -70,7 +70,7 @@ executable("state_pool_free_list_only") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma_abi",
+    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
@@ -87,7 +87,7 @@ executable("state_pool_no_free") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma_abi",
+    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",

@@ -87,7 +87,7 @@ mesa_source_set("util") {
   public_deps = [
     ":gen",
     ":headers",
-    "$magma_build_root/include:magma_abi",
+    "$magma_build_root/include:magma",
     "$mesa_build_root/include:c_compat",
   ]
 

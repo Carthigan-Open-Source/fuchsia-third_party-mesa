@@ -13,7 +13,7 @@ ninja -C out/default src/graphics/lib/magma/src/libmagma_linux:libmagma_linux_x6
 popd
 
 mkdir -p install/include install/lib
-cp -v fuchsia/src/graphics/lib/magma/include/magma_abi/*.h install/include
+cp -v fuchsia/src/graphics/lib/magma/include/magma/*.h install/include
 cp -v fuchsia/src/graphics/drivers/msd-intel-gen/include/magma_intel_gen_defs.h install/include
 cp -v fuchsia/out/default/linux_x64-shared/obj/src/graphics/lib/magma/src/libmagma_linux/libmagma_linux.a install/lib
 
