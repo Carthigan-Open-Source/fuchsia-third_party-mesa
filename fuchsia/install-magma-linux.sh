@@ -9,7 +9,7 @@ curl -s "https://fuchsia.googlesource.com/fuchsia/+/HEAD/scripts/bootstrap?forma
 
 pushd fuchsia
 scripts/fx set core.x64 --release
-ninja -C out/default src/graphics/lib/magma/src/libmagma_linux:libmagma_linux_x64_shared
+scripts/fx build src/graphics/lib/magma/src/libmagma_linux:libmagma_linux_x64_shared
 popd
 
 mkdir -p install/include install/lib
