@@ -1622,9 +1622,12 @@ anv_CreateImage(VkDevice device,
                                      ? VK_IMAGE_TILING_LINEAR
                                      : VK_IMAGE_TILING_OPTIMAL;
 
+      // Disable compression bc sysmem doesn't support it.
+      uint32_t extra_usage_flags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
       result = anv_image_create(device,
                                 &(struct anv_image_create_info){
                                     .vk_info = &local_create_info,
+                                    .isl_extra_usage_flags = extra_usage_flags,
                                 },
                                 pAllocator, pImage);
       if (result != VK_SUCCESS)
@@ -1654,9 +1657,12 @@ anv_CreateImage(VkDevice device,
                                      ? VK_IMAGE_TILING_LINEAR
                                      : VK_IMAGE_TILING_OPTIMAL;
 
+      // Disable compression bc sysmem doesn't support it.
+      uint32_t extra_usage_flags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
       result = anv_image_create(device,
                                 &(struct anv_image_create_info){
                                     .vk_info = &local_create_info,
+                                    .isl_extra_usage_flags = extra_usage_flags,
                                 },
                                 pAllocator, pImage);
       if (result != VK_SUCCESS)
