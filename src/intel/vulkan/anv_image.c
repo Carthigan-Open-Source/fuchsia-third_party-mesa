@@ -1523,7 +1523,7 @@ anv_CreateImage(VkDevice device,
       if (mod_info && mod_info->drmFormatModifierCount > 1) {
          mesa_logd("> 1 DRM format modifiers not supported");
       }
-      uint32_t gem_handle;
+      uint32_t gem_handle = 0;
       uint32_t bytes_per_row = 0;
       uint64_t drm_format_modifier = 0;
       uint64_t drm_format = 0;
