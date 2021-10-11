@@ -26,9 +26,10 @@
 
 #include "anv_private.h"
 #include "anv_measure.h"
+#include "drm-uapi/drm_fourcc.h"
+#include "util/fast_idiv_by_const.h"
 #include "vk_format.h"
 #include "vk_util.h"
-#include "util/fast_idiv_by_const.h"
 
 #include "common/intel_aux_map.h"
 #include "common/intel_l3_config.h"
@@ -1127,10 +1128,11 @@ transition_color_buffer(struct anv_cmd_buffer *cmd_buffer,
    /* The spec disallows these final layouts. */
    assert(final_layout != VK_IMAGE_LAYOUT_UNDEFINED &&
           final_layout != VK_IMAGE_LAYOUT_PREINITIALIZED);
-   const struct isl_drm_modifier_info *isl_mod_info =
-      image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT
-      ? isl_drm_modifier_get_info(image->drm_format_mod)
-      : NULL;
+   const struct isl_drm_modifier_info* isl_mod_info =
+       (image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT ||
+        image->drm_format_mod != DRM_FORMAT_MOD_INVALID /* for Fuchsia */)
+           ? isl_drm_modifier_get_info(image->drm_format_mod)
+           : NULL;
 
    const bool src_queue_external =
       src_queue_family == VK_QUEUE_FAMILY_FOREIGN_EXT ||
@@ -1148,12 +1150,12 @@ transition_color_buffer(struct anv_cmd_buffer *cmd_buffer,
     * a driver-private bo which is inaccessible to the external queue.
     */
    const bool mod_acquire =
-      src_queue_external &&
-      image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+       src_queue_external && (image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT ||
+                              image->drm_format_mod != DRM_FORMAT_MOD_INVALID /* for Fuchsia */);
 
    const bool mod_release =
-      dst_queue_external &&
-      image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+       dst_queue_external && (image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT ||
+                              image->drm_format_mod != DRM_FORMAT_MOD_INVALID /* for Fuchsia */);
 
    if (initial_layout == final_layout &&
        !mod_acquire && !mod_release) {
