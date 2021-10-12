@@ -99,7 +99,7 @@ void anv_DestroyBufferCollectionFUCHSIAX(VkDevice vk_device, VkBufferCollectionF
 static VkResult get_image_format_constraints(
     VkDevice vk_device, VkFormat format, const VkImageCreateInfo* pImageInfo,
     magma_image_format_constraints_t* image_constraints_out, isl_tiling_flags_t isl_tiling_flags,
-    const VkImageFormatConstraintsInfoFUCHSIAX* format_constraints)
+    bool aux_buffer, const VkImageFormatConstraintsInfoFUCHSIAX* format_constraints)
 {
    ANV_FROM_HANDLE(anv_device, device, vk_device);
 
@@ -153,18 +153,28 @@ static VkResult get_image_format_constraints(
    switch (isl_surf.tiling) {
    case ISL_TILING_LINEAR:
       image_constraints.has_format_modifier = false;
+      assert(!aux_buffer);
       break;
    case ISL_TILING_X:
       image_constraints.has_format_modifier = true;
       image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_X_TILED;
+      assert(!aux_buffer);
       break;
    case ISL_TILING_Y0:
       image_constraints.has_format_modifier = true;
-      image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED;
+      if (aux_buffer) {
+         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED_CCS;
+      } else {
+         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED;
+      }
       break;
    case ISL_TILING_Yf:
       image_constraints.has_format_modifier = true;
-      image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED;
+      if (aux_buffer) {
+         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED_CCS;
+      } else {
+         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED;
+      }
       break;
    default:
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
@@ -262,9 +272,9 @@ VkResult anv_SetBufferCollectionConstraintsFUCHSIAX(VkDevice vk_device,
       // optimal formats do.
       assert(!(optimal_flags & ~linear_flags));
 #endif
-      result =
-          get_image_format_constraints(vk_device, format, pImageInfo,
-                                       &image_constraints[slot_count], ISL_TILING_LINEAR_BIT, NULL);
+      result = get_image_format_constraints(vk_device, format, pImageInfo,
+                                            &image_constraints[slot_count], ISL_TILING_LINEAR_BIT,
+                                            /*aux_buffer*/ false, NULL);
       if (result != VK_SUCCESS) {
          return result;
       }
@@ -274,15 +284,16 @@ VkResult anv_SetBufferCollectionConstraintsFUCHSIAX(VkDevice vk_device,
           image_constraints[slot_count - 1].image_format != MAGMA_FORMAT_NV12 &&
           image_constraints[slot_count - 1].image_format != MAGMA_FORMAT_I420) {
          // We always support X tiled for scanout but there may be a more optimal tiling format.
-         result = get_image_format_constraints(
-             vk_device, format, pImageInfo, &image_constraints[slot_count], ISL_TILING_X_BIT, NULL);
+         result = get_image_format_constraints(vk_device, format, pImageInfo,
+                                               &image_constraints[slot_count], ISL_TILING_X_BIT,
+                                               /*aux_buffer*/ false, NULL);
          if (result == VK_SUCCESS) {
             assert(image_constraints[slot_count].has_format_modifier);
             slot_count++;
             assert(slot_count < ARRAY_SIZE(image_constraints));
             result = get_image_format_constraints(vk_device, format, pImageInfo,
                                                   &image_constraints[slot_count],
-                                                  ISL_TILING_ANY_MASK, NULL);
+                                                  ISL_TILING_ANY_MASK, /*aux_buffer*/ false, NULL);
             if (result == VK_SUCCESS) {
                assert(image_constraints[slot_count].has_format_modifier);
                if (image_constraints[slot_count].format_modifier !=
@@ -666,14 +677,14 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIAX(
          color_spaces[j] = format_constraints->pColorSpaces[j].colorSpace;
       }
 
-      enum { SLOT0_LINEAR, SLOT1_X_TILED, SLOT2_TILED };
-      const uint32_t kSlotCount = 3;
+      enum { SLOT0_LINEAR, SLOT1_X_TILED, SLOT2_TILED, SLOT3_TILED };
+      const uint32_t kSlotCount = 4;
       magma_image_format_constraints_t image_constraints[kSlotCount];
       bool image_constraints_valid[kSlotCount];
 
       status = get_image_format_constraints(vk_device, format, pCreateInfo,
                                             &image_constraints[SLOT0_LINEAR], ISL_TILING_LINEAR_BIT,
-                                            format_constraints);
+                                            /*aux_buffer*/ false, format_constraints);
       if (status != VK_SUCCESS)
          continue;
 
@@ -696,6 +707,7 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIAX(
       }
 
       image_constraints_valid[SLOT2_TILED] = image_constraints_valid[SLOT1_X_TILED];
+      image_constraints_valid[SLOT3_TILED] = image_constraints_valid[SLOT1_X_TILED];
 
       for (uint32_t slot = 0; slot < kSlotCount; slot++) {
          if (!image_constraints_valid[slot])
@@ -706,15 +718,30 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIAX(
             // Image constraints already initialized.
             break;
          case SLOT1_X_TILED:
-            status = get_image_format_constraints(vk_device, format, pCreateInfo,
-                                                  &image_constraints[SLOT1_X_TILED],
-                                                  ISL_TILING_X_BIT, format_constraints);
+            status = get_image_format_constraints(
+                vk_device, format, pCreateInfo, &image_constraints[SLOT1_X_TILED], ISL_TILING_X_BIT,
+                /*aux_buffer*/ false, format_constraints);
             break;
          case SLOT2_TILED:
-            status = get_image_format_constraints(vk_device, format, pCreateInfo,
-                                                  &image_constraints[SLOT2_TILED],
-                                                  ISL_TILING_ANY_MASK, format_constraints);
+            status = get_image_format_constraints(
+                vk_device, format, pCreateInfo, &image_constraints[SLOT2_TILED],
+                ISL_TILING_ANY_MASK, /*aux_buffer*/ false, format_constraints);
             break;
+         case SLOT3_TILED: {
+            const VkImageFormatListCreateInfoKHR* fmt_list =
+                vk_find_struct_const(pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO_KHR);
+
+            if ((pCreateInfo->usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
+                !anv_formats_ccs_e_compatible(&device->info, pCreateInfo->flags,
+                                              pCreateInfo->format, pCreateInfo->tiling, fmt_list)) {
+               continue;
+            }
+
+            status = get_image_format_constraints(
+                vk_device, format, pCreateInfo, &image_constraints[SLOT3_TILED],
+                ISL_TILING_ANY_MASK, /*aux_buffer*/ true, format_constraints);
+            break;
+         }
          default:
             assert(false);
          }
@@ -797,6 +824,7 @@ anv_image_params_from_description(magma_buffer_format_description_t description,
       return ANV_MAGMA_DRET(VK_ERROR_FORMAT_NOT_SUPPORTED);
 
    uint64_t drm_format_modifier = DRM_FORMAT_MOD_LINEAR;
+   bool has_aux = false;
    if (has_format_modifier) {
       switch (format_modifier) {
       case MAGMA_FORMAT_MODIFIER_INTEL_X_TILED:
@@ -808,6 +836,14 @@ anv_image_params_from_description(magma_buffer_format_description_t description,
       case MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED:
          drm_format_modifier = I915_FORMAT_MOD_Yf_TILED;
          break;
+      case MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED_CCS:
+         drm_format_modifier = I915_FORMAT_MOD_Y_TILED_CCS;
+         has_aux = true;
+         break;
+      case MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED_CCS:
+         drm_format_modifier = I915_FORMAT_MOD_Yf_TILED_CCS;
+         has_aux = true;
+         break;
       case MAGMA_FORMAT_MODIFIER_LINEAR:
          break;
       default:
@@ -815,7 +851,7 @@ anv_image_params_from_description(magma_buffer_format_description_t description,
       }
    }
 
-   uint32_t planes = 1;
+   uint32_t planes = has_aux ? 2 : 1;
    switch (magma_format) {
    case MAGMA_FORMAT_I420:
       planes = 3;
@@ -833,6 +869,13 @@ anv_image_params_from_description(magma_buffer_format_description_t description,
       subresource_layout_out[i].rowPitch = magma_planes[i].bytes_per_row;
       subresource_layout_out[i].offset = magma_planes[i].byte_offset;
       subresource_layout_out[i].size = magma_planes[i].bytes_per_row * height;
+   }
+
+   if (has_aux) {
+      // magma always puts the CCS surface in plane 3, while the rest of the Intel code expects it
+      // in plane 1.
+      memcpy(&subresource_layout_out[1], &subresource_layout_out[3],
+             sizeof(subresource_layout_out[1]));
    }
 
    modifier_info_out->sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT;
