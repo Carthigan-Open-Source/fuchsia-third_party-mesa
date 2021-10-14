@@ -285,7 +285,9 @@ get_device_extensions(const struct anv_physical_device *device,
 #endif
       .EXT_extended_dynamic_state            = true,
       .EXT_external_memory_dma_buf           = true,
+#if !defined(ANV_MAGMA)
       .EXT_external_memory_host              = true,
+#endif
       .EXT_fragment_shader_interlock         = device->info.ver >= 9,
       .EXT_global_priority                   = device->has_context_priority,
       .EXT_host_query_reset                  = true,
