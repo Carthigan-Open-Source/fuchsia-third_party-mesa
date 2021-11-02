@@ -49,4 +49,5 @@ mesa_source_set("compiler") {
     "nir",
   ]
   configs = [ "//build/config:Wno-conversion" ]
+  cflags = [ "-Wno-strict-prototypes" ]
 }
