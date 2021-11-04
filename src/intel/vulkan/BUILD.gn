@@ -52,7 +52,10 @@ config("vulkan_internal_config") {
   ]
 
   # Suppress warnings the vulkan code doesn't comply with.
-  configs = [ "//build/config:Wno-unused-but-set-variable" ]
+  configs = [
+    "//build/config:Wno-unused-but-set-variable",
+    "//build/config:Wno-strict-prototypes",
+  ]
 }
 
 # Use a config rather than setting ldflags directly so the ldflags
@@ -164,7 +167,10 @@ mesa_source_set("vulkan_internal") {
   if (is_linux) {
     sources += [ "anv_wsi_wayland.c" ]
   }
-  configs = [ "//build/config:Wno-conversion" ]
+  configs = [
+    "//build/config:Wno-conversion",
+    "//build/config:Wno-strict-prototypes",
+  ]
 }
 
 group("gen") {

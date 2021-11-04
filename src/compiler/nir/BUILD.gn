@@ -162,7 +162,10 @@ mesa_source_set("nir") {
   ]
 
   # Suppress warnings the nir code doesn't comply with.
-  configs = [ "//build/config:Wno-unused-but-set-variable" ]
+  configs = [
+    "//build/config:Wno-unused-but-set-variable",
+    "//build/config:Wno-strict-prototypes",
+  ]
 }
 
 # With -O2 this file causes an infinite loop with clang 3.9.0

@@ -73,7 +73,10 @@ mesa_source_set("util") {
     ":vk_extensions",
     ":vk_common_entrypoints",
   ]
-  configs = [ "//build/config:Wno-conversion" ]
+  configs = [
+    "//build/config:Wno-conversion",
+    "//build/config:Wno-strict-prototypes",
+  ]
 }
 
 mesa_python_action("gen_enum_to_str") {
