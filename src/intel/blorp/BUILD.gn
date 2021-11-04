@@ -49,4 +49,6 @@ mesa_source_set("blorp") {
     "blorp_genX_exec.h",
     "blorp_priv.h",
   ]
+
+  configs = [ "//build/config:Wno-strict-prototypes" ]
 }

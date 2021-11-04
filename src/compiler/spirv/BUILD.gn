@@ -53,6 +53,8 @@ mesa_source_set("spirv") {
     "vtn_subgroup.c",
     "vtn_variables.c",
   ]
+
+  configs = [ "//build/config:Wno-strict-prototypes" ]
 }
 
 mesa_python_action("spirv_info") {

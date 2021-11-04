@@ -181,6 +181,8 @@ mesa_source_set("nir_compiler_workaround") {
     "$mesa_build_root/src/util",
     "$mesa_build_root/src/util/format",
   ]
+
+  configs = [ "//build/config:Wno-strict-prototypes" ]
 }
 
 group("nir_headers") {
@@ -311,4 +313,6 @@ mesa_source_set("gen") {
     ":nir_opcodes_c",
     ":nir_opt_algebraic",
   ]
+
+  configs = [ "//build/config:Wno-strict-prototypes" ]
 }
