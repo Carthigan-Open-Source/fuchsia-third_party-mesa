@@ -94,7 +94,12 @@ anv_init_wsi(struct anv_physical_device *physical_device)
    if (result != VK_SUCCESS)
       return result;
 
+#if defined(ANV_MAGMA)
+   //TODO(fxb/88145) fix supports_modifiers case
+   physical_device->wsi_device.supports_modifiers = false;
+#else
    physical_device->wsi_device.supports_modifiers = true;
+#endif
    physical_device->wsi_device.signal_semaphore_for_memory =
       anv_wsi_signal_semaphore_for_memory;
    physical_device->wsi_device.signal_fence_for_memory =
