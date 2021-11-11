@@ -349,14 +349,9 @@ _backend = get_option('driver-backend')
 with_backend_magma = _backend.contains('magma')
 
 if with_backend_magma
-  magma_path = get_option('magma-path')
-  if magma_path == ''
-    error('Must specify magma-path')
-  endif
-  inc_magma = magma_path + '/include'
-  lib_magma = meson.current_source_dir() + '/' + magma_path + '/lib/libmagma_linux.a'
+  # Includes should be in the sysroot include path
+  lib_magma = '-lmagma_linux'
   dep_magma = declare_dependency(compile_args: '-DANV_MAGMA=1',
-    include_directories: inc_magma,
     link_args: [ lib_magma ])
 else
   dep_magma = null_dep
