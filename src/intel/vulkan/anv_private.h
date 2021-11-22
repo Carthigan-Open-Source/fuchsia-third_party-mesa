@@ -3841,6 +3841,7 @@ struct anv_image {
 
 #if defined(__linux__) && defined(ANV_MAGMA)
    struct {
+      bool is_external;
       /* GEM handle used in the case of external image dedicated allocation */
       uint32_t gem_handle;
       bool is_cache_coherent;

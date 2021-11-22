@@ -30,10 +30,10 @@
 #if defined(ANV_MAGMA)
 #include "util/os_dirent.h"
 #else
-#include "drm-uapi/drm_fourcc.h"
-#include "drm-uapi/drm.h"
 #include <xf86drm.h>
 #endif
+#include "drm-uapi/drm_fourcc.h"
+#include "drm-uapi/drm.h"
 
 #include "anv_private.h"
 #include "anv_measure.h"
@@ -4025,7 +4025,7 @@ VkResult anv_AllocateMemory(
                VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
 
       /* TODO(fxbug.dev/74456) - don't pass size once lseek is available */
-      result = anv_device_import_bo(device, fd_info->fd, pAllocateInfo->allocationSize, alloc_flags,
+      result = anv_device_import_bo(device, fd_info->fd, aligned_alloc_size, alloc_flags,
                                     client_address, &mem->bo);
       if (result != VK_SUCCESS)
          goto fail;
@@ -4227,7 +4227,59 @@ VkResult anv_AllocateMemory(
    /* Dedicated allocation provides access to magma image */
    if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
       ANV_FROM_HANDLE(anv_image, image, dedicated_info->image);
-      if (image->magma_linux.gem_handle) {
+
+      /* If we deferred magma image creation, do it now. */
+      if (image->magma_linux.is_external && !image->magma_linux.gem_handle) {
+         uint64_t drm_format = 0;
+         switch (image->vk_format) {
+            /* TODO(fxbug.dev/71878) - proper SRGB handling */
+            case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_R8G8B8A8_SRGB:
+               drm_format = DRM_FORMAT_ABGR8888;
+               break;
+            case VK_FORMAT_B8G8R8A8_UNORM:
+            case VK_FORMAT_B8G8R8A8_SRGB:
+               drm_format = DRM_FORMAT_ARGB8888;
+              break;
+         }
+         if (!drm_format) {
+            /* magma image creation will fail */
+            mesa_logd("No DRM format for VkFormat 0x%x", image->vk_format);
+         }
+         const uint64_t kFlags = (image->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ?
+             ANV_CREATE_IMAGE_PRESENTABLE : 0;
+         uint64_t modifier_list[2] = { image->drm_format_mod, DRM_FORMAT_MOD_INVALID };
+
+         image->magma_linux.gem_handle = anv_gem_create_image(device,
+            drm_format,
+            modifier_list,
+            image->extent.width,
+            image->extent.height,
+            kFlags);
+         if (!image->magma_linux.gem_handle) {
+            mesa_logd("anv_gem_create_image failed");
+            result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            goto fail;
+         }
+         {
+            uint64_t drm_format_modifier = 0;
+            uint32_t bytes_per_row = 0;
+            int ret = anv_gem_get_image_info(device,
+               image->magma_linux.gem_handle,
+               &drm_format_modifier,
+               &bytes_per_row, &image->magma_linux.is_cache_coherent);
+            if (ret != 0) {
+               mesa_logd("anv_gem_get_image_info failed: %d", ret);
+               result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+               goto fail;
+            }
+            assert(drm_format_modifier == image->drm_format_mod);
+         }
+      }
+
+      if (image->magma_linux.is_external) {
+         assert(image->magma_linux.gem_handle);
+
          if (!image->magma_linux.is_cache_coherent)
             alloc_flags |= ANV_BO_UNCACHED;
 

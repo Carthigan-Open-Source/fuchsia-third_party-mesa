@@ -265,7 +265,7 @@ choose_isl_tiling_flags(const struct gen_device_info *devinfo,
    const VkImageCreateInfo *base_info = anv_info->vk_info;
    isl_tiling_flags_t flags = 0;
 
-#if defined(__Fuchsia__)
+#if defined(ANV_MAGMA)
    if (isl_mod_info) {
       flags = 1 << isl_mod_info->tiling;
    }
@@ -959,8 +959,8 @@ static VkResult MUST_CHECK
 check_drm_format_mod(const struct anv_device *device,
                      const struct anv_image *image)
 {
-   /* Fuchsia may specify modifiers for any tiling */
-#if !defined(__Fuchsia__)
+   /* With Magma we may specify modifiers for any tiling */
+#if !defined(ANV_MAGMA)
    /* Image must have a modifier if and only if it has modifier tiling. */
    assert((image->drm_format_mod != DRM_FORMAT_MOD_INVALID) ==
           (image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT));
@@ -1272,11 +1272,20 @@ anv_image_create(VkDevice _device,
    const struct wsi_image_create_info *wsi_info =
       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
 
-#if defined(__Fuchsia__)
+#if defined(ANV_MAGMA)
    mod_explicit_info =
        vk_find_struct_const(pCreateInfo->pNext, IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
+   const struct VkImageDrmFormatModifierListCreateInfoEXT *mod_list_info =
+         vk_find_struct_const(pCreateInfo->pNext,
+                              IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
    if (mod_explicit_info) {
       isl_mod_info = isl_drm_modifier_get_info(mod_explicit_info->drmFormatModifier);
+   } else if (mod_list_info) {
+      /* We expect only to find the list-of-one that we inserted, never a list
+      * provided by the user.
+      */
+      assert(mod_list_info->drmFormatModifierCount == 1);
+      isl_mod_info = isl_drm_modifier_get_info(mod_list_info->pDrmFormatModifiers[0]);
    }
 #endif
 
@@ -1511,23 +1520,14 @@ anv_CreateImage(VkDevice device,
                                       pAllocator, pImage);
 
 #if defined(__linux__) && defined(ANV_MAGMA)
-   if (create_info) { /* external create info */
-      ANV_FROM_HANDLE(anv_device, adevice, device);
-
-      const VkImageDrmFormatModifierListCreateInfoEXT *mod_info = NULL;
-      if (pCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
-         mod_info = vk_find_struct_const(pCreateInfo->pNext,
-                                IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
-      }
-      /* TODO(fxbug.dev/71878) - handle DRM modifiers */
-      if (mod_info && mod_info->drmFormatModifierCount > 1) {
-         mesa_logd("> 1 DRM format modifiers not supported");
-      }
-      uint32_t gem_handle = 0;
-      uint32_t bytes_per_row = 0;
-      uint64_t drm_format_modifier = 0;
+   /* For external images:
+    *  - if format modifier is unspecified (should be export only), create a magma
+    *    image to resolve it.
+    *  - if format modifier is specified, defer creating a magma image because
+    *    it's not needed for import.
+    */
+   if (create_info) {
       uint64_t drm_format = 0;
-      bool is_cache_coherent = false;
       switch (pCreateInfo->format) {
          /* TODO(fxbug.dev/71878) - proper SRGB handling */
          case VK_FORMAT_R8G8B8A8_UNORM:
@@ -1540,64 +1540,115 @@ anv_CreateImage(VkDevice device,
            break;
       }
       if (!drm_format) {
+         /* magma image creation will fail */
          mesa_logd("No DRM format for VkFormat 0x%x", pCreateInfo->format);
       }
-      if (drm_format && !mod_info) {
-         const uint64_t kModifiers[2] = {
-            pCreateInfo->tiling == VK_IMAGE_TILING_LINEAR ?
-              DRM_FORMAT_MOD_LINEAR : DRM_FORMAT_MOD_INVALID,
-              DRM_FORMAT_MOD_INVALID
-         };
+
+      ANV_FROM_HANDLE(anv_device, adevice, device);
+
+      const VkImageDrmFormatModifierListCreateInfoEXT *mod_info = NULL;
+      const VkImageDrmFormatModifierExplicitCreateInfoEXT *mod_explicit_info = NULL;
+      uint64_t drm_format_modifier = DRM_FORMAT_MOD_INVALID;
+
+      if (pCreateInfo->tiling == VK_IMAGE_TILING_LINEAR) {
+         drm_format_modifier = DRM_FORMAT_MOD_LINEAR;
+      } else if (pCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
+         mod_info = vk_find_struct_const(pCreateInfo->pNext,
+                                IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
+         mod_explicit_info = vk_find_struct_const(pCreateInfo->pNext,
+                                IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
+      }
+      if (mod_explicit_info) {
+         drm_format_modifier = mod_explicit_info->drmFormatModifier;
+      } else if (mod_info && mod_info->drmFormatModifierCount == 1) {
+         drm_format_modifier = mod_info->pDrmFormatModifiers[0];
+      }
+
+      uint32_t gem_handle = 0;
+      uint32_t bytes_per_row = 0;
+      bool is_cache_coherent = false;
+      /* If the modifier is unknown, we create a magma image now to resolve the modifier.
+       * Otherwise we defer creating the magma image until we know if we're exporting.
+       */
+      if (drm_format_modifier == DRM_FORMAT_MOD_INVALID) {
+         uint32_t modifier_list_size = mod_info ? mod_info->drmFormatModifierCount + 1 : 2;
+         uint64_t modifier_list[modifier_list_size];
+         if (mod_info) {
+            for (uint32_t i = 0; i < mod_info->drmFormatModifierCount; i++) {
+               modifier_list[i] = mod_info->pDrmFormatModifiers[i];
+            }
+         } else {
+            modifier_list[0] = DRM_FORMAT_MOD_INVALID;
+         }
+         modifier_list[modifier_list_size - 1] = DRM_FORMAT_MOD_INVALID;
+
          const uint64_t kFlags = (pCreateInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ?
              ANV_CREATE_IMAGE_PRESENTABLE : 0;
          gem_handle = anv_gem_create_image(adevice,
             drm_format,
-            kModifiers,
+            modifier_list,
             pCreateInfo->extent.width,
             pCreateInfo->extent.height,
             kFlags);
-         if (gem_handle) {
-            int ret = anv_gem_get_image_info(adevice,
-               gem_handle,
-               &drm_format_modifier,
-               &bytes_per_row, &is_cache_coherent);
-            if (ret != 0) {
-               mesa_logd("anv_gem_get_image_info failed: %d", ret);
-               anv_gem_close(adevice, gem_handle);
-               gem_handle = 0;
-            }
+
+         if (!gem_handle) {
+            mesa_logd("anv_gem_create_image failed");
+            return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+         }
+
+         int ret = anv_gem_get_image_info(adevice,
+            gem_handle,
+            &drm_format_modifier,
+            &bytes_per_row, &is_cache_coherent);
+         if (ret != 0) {
+            mesa_logd("anv_gem_get_image_info failed: %d", ret);
+            anv_gem_close(adevice, gem_handle);
+            return VK_ERROR_OUT_OF_DEVICE_MEMORY;
          }
        }
-       if (gem_handle) {
-          isl_tiling_flags_t tiling_flags = 0;
-          switch (drm_format_modifier) {
-             case DRM_FORMAT_MOD_LINEAR: tiling_flags = ISL_TILING_LINEAR; break;
-             case I915_FORMAT_MOD_X_TILED: tiling_flags = ISL_TILING_X_BIT; break;
-             case I915_FORMAT_MOD_Y_TILED: tiling_flags = ISL_TILING_Y0_BIT; break;
-             case I915_FORMAT_MOD_Yf_TILED: tiling_flags = ISL_TILING_Yf_BIT; break;
-             default: assert(false);
-          }
-          /* TODO(fxbug.dev/73404) - CCS disabled bc sysmem doesn't support it. */
-          const uint32_t kExtraUsageFlags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
-          VkResult result = anv_image_create(device,
-                                  &(struct anv_image_create_info){
-                                      .vk_info = pCreateInfo,
-                                      .isl_tiling_flags = tiling_flags,
-                                      .isl_extra_usage_flags = kExtraUsageFlags,
-                                  },
-                                  pAllocator, pImage);
-          if (result != VK_SUCCESS) {
-             anv_gem_close(adevice, gem_handle);
-             return result;
-          }
-          ANV_FROM_HANDLE(anv_image, image, *pImage);
-          if (bytes_per_row) {
-             assert(image->planes[0].primary_surface.isl.row_pitch_B == bytes_per_row);
-          }
-          image->magma_linux.gem_handle = gem_handle;
-          image->magma_linux.is_cache_coherent = is_cache_coherent;
-          return VK_SUCCESS;
+       assert(drm_format_modifier != DRM_FORMAT_MOD_INVALID);
+
+       /* TODO(fxbug.dev/73404) - CCS disabled bc sysmem doesn't support it. */
+       const uint32_t kExtraUsageFlags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
+
+       /* If there is no explicit info, create a list-of-one to convey the modifier.
+        * Insert at the beginning of the chain to hide any existing list.
+        */
+       VkImageCreateInfo local_create_info = *pCreateInfo;
+       VkImageDrmFormatModifierListCreateInfoEXT local_mod_create_info = {
+             .sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
+             .pNext = local_create_info.pNext,
+             .pDrmFormatModifiers = &drm_format_modifier,
+             .drmFormatModifierCount = 1,
+          };
+
+       if (!mod_explicit_info) {
+          local_create_info.pNext = &local_mod_create_info;
        }
+
+       VkResult result = anv_image_create(device,
+                               &(struct anv_image_create_info){
+                                   .vk_info = &local_create_info,
+                                   .isl_extra_usage_flags = kExtraUsageFlags,
+                               },
+                               pAllocator, pImage);
+       if (result != VK_SUCCESS) {
+          if (gem_handle) {
+             anv_gem_close(adevice, gem_handle);
+          }
+          return result;
+       }
+       ANV_FROM_HANDLE(anv_image, image, *pImage);
+       /* Only handle single plane images for now */
+       assert(image->n_planes == 1);
+       if (bytes_per_row) {
+          assert(image->planes[0].primary_surface.isl.row_pitch_B == bytes_per_row);
+       }
+       image->magma_linux.is_external = true;
+       /* Note: gem_handle is null if we deferred magma image creation */
+       image->magma_linux.gem_handle = gem_handle;
+       image->magma_linux.is_cache_coherent = is_cache_coherent;
+       return VK_SUCCESS;
     }
 #endif
 
@@ -1832,7 +1883,7 @@ void anv_GetImageMemoryRequirements2(
          VkMemoryDedicatedRequirements *requirements = (void *)ext;
          if (image->needs_set_tiling || image->external_format
 #if defined(__linux__) && defined(ANV_MAGMA)
-            || image->magma_linux.gem_handle
+            || image->magma_linux.is_external
 #endif
          ) {
             /* If we need to set the tiling for external consumers, we need a
