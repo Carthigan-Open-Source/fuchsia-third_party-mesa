@@ -192,11 +192,14 @@ void InflightList_AddAndUpdate(struct InflightList* list, magma_connection_t con
    int result = pthread_mutex_lock(&list->mutex_);
    assert(result == 0);
 
+   bool empty = InflightList_size(list) == 0;
+
    for (uint32_t i = 0; i < count; i++) {
       InflightList_add(list, resources[i].buffer_id);
    }
 
-   InflightList_update(list, connection);
+   if (!empty)
+      InflightList_update(list, connection);
 
    pthread_mutex_unlock(&list->mutex_);
 }
