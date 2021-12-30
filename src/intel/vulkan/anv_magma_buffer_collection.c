@@ -31,7 +31,7 @@
 #if VK_USE_PLATFORM_FUCHSIA
 
 #define MAX_FORMAT_INDICES 128
-const uint32_t kMaxFormatIndices = MAX_FORMAT_INDICES;
+static const uint32_t kMaxFormatIndices = MAX_FORMAT_INDICES;
 
 struct anv_buffer_collection {
    struct vk_object_base base;
@@ -205,10 +205,10 @@ static VkResult get_image_format_constraints(
       break;
    case VK_FORMAT_R8_UNORM:
       image_constraints.image_format = MAGMA_FORMAT_R8;
-      if (format_constraints && format_constraints->sysmemFormat) {
-         if (format_constraints->sysmemFormat == MAGMA_FORMAT_L8) {
+      if (format_constraints && format_constraints->sysmemPixelFormat) {
+         if (format_constraints->sysmemPixelFormat == MAGMA_FORMAT_L8) {
             image_constraints.image_format = MAGMA_FORMAT_L8;
-         } else if (format_constraints->sysmemFormat != MAGMA_FORMAT_R8) {
+         } else if (format_constraints->sysmemPixelFormat != MAGMA_FORMAT_R8) {
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
          }
       }
@@ -221,127 +221,6 @@ static VkResult get_image_format_constraints(
    }
 
    *image_constraints_out = image_constraints;
-
-   return VK_SUCCESS;
-}
-
-VkResult anv_SetBufferCollectionConstraintsFUCHSIA(VkDevice vk_device,
-                                                   VkBufferCollectionFUCHSIA vk_collection,
-                                                   const VkImageCreateInfo* pImageInfo)
-{
-   ANV_FROM_HANDLE(anv_device, device, vk_device);
-   ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
-
-   magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
-   if (status != MAGMA_STATUS_OK)
-      return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
-
-   uint32_t slot_count = 0;
-   VkResult result;
-
-   const VkFormat kDefaultFormatList[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM,
-                                          VK_FORMAT_G8_B8R8_2PLANE_420_UNORM,
-                                          VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM};
-   magma_image_format_constraints_t image_constraints[3 * ARRAY_SIZE(kDefaultFormatList)];
-
-   // Sysmem is currently limited to a maximum of 32 image constraints.
-   assert(ARRAY_SIZE(image_constraints) <= 32);
-
-   const VkFormat* format_list_to_try = &pImageInfo->format;
-   uint32_t num_formats_to_try = 1;
-
-   if (pImageInfo->format == VK_FORMAT_UNDEFINED) {
-      format_list_to_try = kDefaultFormatList;
-      num_formats_to_try = ARRAY_SIZE(kDefaultFormatList);
-   }
-
-   for (uint32_t i = 0; i < num_formats_to_try; ++i) {
-      VkFormat format = format_list_to_try[i];
-      assert(slot_count < ARRAY_SIZE(image_constraints));
-#ifndef NDEBUG
-      const struct anv_physical_device* physical_device = device->physical;
-      const struct gen_device_info* devinfo = &physical_device->info;
-      const struct anv_format* anv_format = anv_get_format(format);
-      VkFormatFeatureFlags linear_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);
-      VkFormatFeatureFlags optimal_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL, NULL);
-      // We always include linear even if optimal is requested so that optimal is compatible with
-      // as many sysmem formats as possible. Check that linear formats support everything that
-      // optimal formats do.
-      assert(!(optimal_flags & ~linear_flags));
-#endif
-      result = get_image_format_constraints(vk_device, format, pImageInfo,
-                                            &image_constraints[slot_count], ISL_TILING_LINEAR_BIT,
-                                            /*aux_buffer*/ false, NULL);
-      if (result != VK_SUCCESS) {
-         return result;
-      }
-      slot_count++;
-      // Sysmem can't handle tiled YUV, so don't attempt it.
-      if (pImageInfo->tiling != VK_IMAGE_TILING_LINEAR &&
-          image_constraints[slot_count - 1].image_format != MAGMA_FORMAT_NV12 &&
-          image_constraints[slot_count - 1].image_format != MAGMA_FORMAT_I420) {
-         // We always support X tiled for scanout but there may be a more optimal tiling format.
-         result = get_image_format_constraints(vk_device, format, pImageInfo,
-                                               &image_constraints[slot_count], ISL_TILING_X_BIT,
-                                               /*aux_buffer*/ false, NULL);
-         if (result == VK_SUCCESS) {
-            assert(image_constraints[slot_count].has_format_modifier);
-            slot_count++;
-            assert(slot_count < ARRAY_SIZE(image_constraints));
-            result = get_image_format_constraints(vk_device, format, pImageInfo,
-                                                  &image_constraints[slot_count],
-                                                  ISL_TILING_ANY_MASK, /*aux_buffer*/ false, NULL);
-            if (result == VK_SUCCESS) {
-               assert(image_constraints[slot_count].has_format_modifier);
-               if (image_constraints[slot_count].format_modifier !=
-                   image_constraints[slot_count - 1].format_modifier) {
-                  slot_count++;
-               }
-            }
-         }
-      }
-
-      if (result != VK_SUCCESS)
-         return result;
-   }
-
-   if (slot_count == 0)
-      return ANV_MAGMA_DRET(VK_ERROR_FORMAT_NOT_SUPPORTED);
-
-   magma_buffer_format_constraints_t format_constraints = {.count = 1,
-                                                           .usage = 0,
-                                                           .secure_permitted = false,
-                                                           .secure_required = false,
-                                                           .ram_domain_supported = true,
-                                                           .cpu_domain_supported = true,
-                                                           .min_size_bytes = 0};
-
-   magma_sysmem_buffer_constraints_t constraints;
-   status = magma_buffer_constraints_create(sysmem_connection, &format_constraints, &constraints);
-   if (status != MAGMA_STATUS_OK)
-      return VK_ERROR_OUT_OF_HOST_MEMORY;
-
-   for (uint32_t slot = 0; slot < slot_count; slot++) {
-      assert(slot < sizeof(image_constraints) / sizeof(image_constraints[0]));
-      status = magma_buffer_constraints_set_format(sysmem_connection, constraints, slot,
-                                                   &image_constraints[slot]);
-      if (status != MAGMA_STATUS_OK) {
-         break;
-      }
-   }
-
-   if (status == MAGMA_STATUS_OK) {
-      status = magma_buffer_collection_set_constraints(
-          sysmem_connection, buffer_collection->buffer_collection, constraints);
-   }
-
-   magma_buffer_constraints_release(sysmem_connection, constraints);
-
-   if (status != MAGMA_STATUS_OK)
-      return VK_ERROR_FORMAT_NOT_SUPPORTED;
 
    return VK_SUCCESS;
 }
@@ -360,18 +239,36 @@ anv_SetBufferCollectionBufferConstraintsFUCHSIA(VkDevice vk_device,
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
 
    magma_buffer_format_constraints_t format_constraints = {
-       .count = pConstraints->minCount,
+       .count = pConstraints->bufferCollectionConstraints.minBufferCount,
        .usage = 0,
        .secure_permitted = false,
        .secure_required = false,
        .ram_domain_supported = true,
        .cpu_domain_supported = true,
-       .min_size_bytes = pConstraints->pBufferCreateInfo->size};
+       .min_size_bytes = pConstraints->createInfo.size};
 
    magma_sysmem_buffer_constraints_t constraints;
    status = magma_buffer_constraints_create(sysmem_connection, &format_constraints, &constraints);
    if (status != MAGMA_STATUS_OK)
       return VK_ERROR_OUT_OF_HOST_MEMORY;
+
+   // Add additional constraints.
+   {
+      magma_buffer_format_additional_constraints_t additional = {
+          .min_buffer_count_for_camping =
+              pConstraints->bufferCollectionConstraints.minBufferCountForCamping,
+          .min_buffer_count_for_shared_slack =
+              pConstraints->bufferCollectionConstraints.minBufferCountForSharedSlack,
+          .min_buffer_count_for_dedicated_slack =
+              pConstraints->bufferCollectionConstraints.minBufferCountForDedicatedSlack,
+          .max_buffer_count = pConstraints->bufferCollectionConstraints.maxBufferCount};
+
+      status = magma_buffer_constraints_add_additional(sysmem_connection, constraints, &additional);
+      if (status != MAGMA_STATUS_OK) {
+         magma_buffer_constraints_release(sysmem_connection, constraints);
+         return ANV_MAGMA_DRET(VK_ERROR_OUT_OF_HOST_MEMORY);
+      }
+   }
 
    status = magma_buffer_collection_set_constraints(
        sysmem_connection, buffer_collection->buffer_collection, constraints);
@@ -381,35 +278,6 @@ anv_SetBufferCollectionBufferConstraintsFUCHSIA(VkDevice vk_device,
    if (status != MAGMA_STATUS_OK)
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
 
-   return VK_SUCCESS;
-}
-
-VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
-                                                  VkBufferCollectionFUCHSIA vk_collection,
-                                                  VkBufferCollectionPropertiesFUCHSIA* pProperties)
-{
-   ANV_FROM_HANDLE(anv_device, device, vk_device);
-   ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
-
-   magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
-   if (status != MAGMA_STATUS_OK)
-      return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
-   magma_buffer_format_description_t description;
-   status = magma_sysmem_get_description_from_collection(
-       sysmem_connection, buffer_collection->buffer_collection, &description);
-   if (status != MAGMA_STATUS_OK)
-      return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
-
-   status = magma_get_buffer_count(description, &pProperties->count);
-   magma_buffer_format_description_release(description);
-
-   if (status != MAGMA_STATUS_OK)
-      return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
-
-   struct anv_physical_device* pdevice = device->physical;
-   // All memory types supported.
-   pProperties->memoryTypeBits = (1ull << pdevice->memory.type_count) - 1;
    return VK_SUCCESS;
 }
 
@@ -434,10 +302,9 @@ static VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
    }
 }
 
-VkResult
-anv_GetBufferCollectionProperties2FUCHSIA(VkDevice vk_device,
-                                          VkBufferCollectionFUCHSIA vk_collection,
-                                          VkBufferCollectionProperties2FUCHSIA* pProperties)
+VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
+                                                  VkBufferCollectionFUCHSIA vk_collection,
+                                                  VkBufferCollectionPropertiesFUCHSIA* pProperties)
 {
    ANV_FROM_HANDLE(anv_device, device, vk_device);
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
@@ -467,7 +334,7 @@ anv_GetBufferCollectionProperties2FUCHSIA(VkDevice vk_device,
       return ANV_MAGMA_DRET(VK_ERROR_OUT_OF_HOST_MEMORY);
    }
 
-   pProperties->sysmemFormat = sysmem_format;
+   pProperties->sysmemPixelFormat = sysmem_format;
 
    magma_bool_t has_format_modifier;
    uint64_t format_modifier = 0;
@@ -481,7 +348,7 @@ anv_GetBufferCollectionProperties2FUCHSIA(VkDevice vk_device,
    magma_get_buffer_color_space(description, &color_space);
    // Colorspace may be invalid for non-images, so ignore error.
 
-   pProperties->colorSpace.colorSpace = color_space;
+   pProperties->sysmemColorSpaceIndex.colorSpace = color_space;
    pProperties->samplerYcbcrConversionComponents.r = VK_COMPONENT_SWIZZLE_IDENTITY;
    pProperties->samplerYcbcrConversionComponents.g = VK_COMPONENT_SWIZZLE_IDENTITY;
    pProperties->samplerYcbcrConversionComponents.b = VK_COMPONENT_SWIZZLE_IDENTITY;
@@ -553,11 +420,11 @@ anv_GetBufferCollectionProperties2FUCHSIA(VkDevice vk_device,
       const struct gen_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
       if (has_format_modifier) {
-         pProperties->formatFeatures =
-             anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL, NULL);
+         pProperties->formatFeatures = anv_get_image_format_features(devinfo, format, anv_format,
+                                                                     VK_IMAGE_TILING_OPTIMAL, NULL);
       } else {
-         pProperties->formatFeatures =
-             anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);
+         pProperties->formatFeatures = anv_get_image_format_features(devinfo, format, anv_format,
+                                                                     VK_IMAGE_TILING_LINEAR, NULL);
       }
    }
 
@@ -592,8 +459,8 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
 
-   if (pImageConstraintsInfo->createInfoCount < 1) {
-      assert(!(pImageConstraintsInfo->createInfoCount < 1));
+   if (pImageConstraintsInfo->formatConstraintsCount < 1) {
+      assert(!(pImageConstraintsInfo->formatConstraintsCount < 1));
       return ANV_MAGMA_DRET(VK_ERROR_FORMAT_NOT_SUPPORTED);
    }
 
@@ -606,9 +473,10 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
    }
 
    // Secure formats not supported.
-   for (uint32_t i = 0; i < pImageConstraintsInfo->createInfoCount; ++i) {
+   for (uint32_t i = 0; i < pImageConstraintsInfo->formatConstraintsCount; ++i) {
       bool secure_required =
-          (pImageConstraintsInfo->pCreateInfos[i].flags & VK_IMAGE_CREATE_PROTECTED_BIT);
+          (pImageConstraintsInfo->pFormatConstraints[i].imageCreateInfo.flags &
+           VK_IMAGE_CREATE_PROTECTED_BIT);
 
       if (secure_required) {
          assert(!secure_required);
@@ -621,7 +489,7 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
    // Create the buffer constraints.
    {
       magma_buffer_format_constraints_t format_constraints = {
-          .count = pImageConstraintsInfo->minBufferCount,
+          .count = pImageConstraintsInfo->bufferCollectionConstraints.minBufferCount,
           .usage = 0,
           .secure_permitted = false,
           .secure_required = false,
@@ -639,11 +507,13 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
    // Add additional constraints.
    {
       magma_buffer_format_additional_constraints_t additional = {
-          .min_buffer_count_for_camping = pImageConstraintsInfo->minBufferCountForCamping,
-          .min_buffer_count_for_shared_slack = pImageConstraintsInfo->minBufferCountForSharedSlack,
+          .min_buffer_count_for_camping =
+              pImageConstraintsInfo->bufferCollectionConstraints.minBufferCountForCamping,
+          .min_buffer_count_for_shared_slack =
+              pImageConstraintsInfo->bufferCollectionConstraints.minBufferCountForSharedSlack,
           .min_buffer_count_for_dedicated_slack =
-              pImageConstraintsInfo->minBufferCountForDedicatedSlack,
-          .max_buffer_count = pImageConstraintsInfo->maxBufferCount};
+              pImageConstraintsInfo->bufferCollectionConstraints.minBufferCountForDedicatedSlack,
+          .max_buffer_count = pImageConstraintsInfo->bufferCollectionConstraints.maxBufferCount};
 
       status = magma_buffer_constraints_add_additional(sysmem_connection, constraints, &additional);
       if (status != MAGMA_STATUS_OK) {
@@ -655,8 +525,9 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
    uint32_t format_index = 0;
 
    // Set format slots for each image info.
-   for (uint32_t i = 0; i < pImageConstraintsInfo->createInfoCount; ++i) {
-      const VkImageCreateInfo* pCreateInfo = &pImageConstraintsInfo->pCreateInfos[i];
+   for (uint32_t i = 0; i < pImageConstraintsInfo->formatConstraintsCount; ++i) {
+      const VkImageCreateInfo* pCreateInfo =
+          &pImageConstraintsInfo->pFormatConstraints[i].imageCreateInfo;
       VkFormat format = pCreateInfo->format;
 
       const struct anv_physical_device* physical_device = device->physical;
@@ -751,8 +622,8 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
 
          // Currently every vulkan format maps to only 1 sysmem format, so ensure the client is
          // using the same format.
-         if (format_constraints && format_constraints->sysmemFormat &&
-             (format_constraints->sysmemFormat != image_constraints[slot].image_format)) {
+         if (format_constraints && format_constraints->sysmemPixelFormat &&
+             (format_constraints->sysmemPixelFormat != image_constraints[slot].image_format)) {
             continue;
          }
 
@@ -850,6 +721,7 @@ anv_image_params_from_description(magma_buffer_format_description_t description,
          assert(false);
       }
    }
+
    uint32_t planes = has_aux ? 2 : 1;
    switch (magma_format) {
    case MAGMA_FORMAT_I420:
