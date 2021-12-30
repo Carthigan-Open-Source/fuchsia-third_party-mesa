@@ -599,7 +599,8 @@ anv_ImportSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
    struct anv_magma_semaphore* magma_semaphore = malloc(sizeof(struct anv_magma_semaphore));
 
    magma_status_t status =
-       magma_import_semaphore(magma_connection(device), info->handle, &magma_semaphore->semaphore);
+       magma_import_semaphore(magma_connection(device), info->zirconHandle,
+                              &magma_semaphore->semaphore);
    if (status != MAGMA_STATUS_OK) {
       free(magma_semaphore);
       return vk_error(VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
