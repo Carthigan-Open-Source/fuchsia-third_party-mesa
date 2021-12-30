@@ -3922,8 +3922,6 @@ VkResult anv_AllocateMemory(
          break;
 
 #ifdef VK_USE_PLATFORM_FUCHSIA
-      // TODO(fxbug.dev/73066) - remove TEMP entries
-      case VK_STRUCTURE_TYPE_TEMP_IMPORT_MEMORY_ZIRCON_HANDLE_INFO_FUCHSIA:
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_ZIRCON_HANDLE_INFO_FUCHSIA:
          fuchsia_info = (void *)ext;
          break;
@@ -4063,10 +4061,7 @@ VkResult anv_AllocateMemory(
 
 #if VK_USE_PLATFORM_FUCHSIA
    } else if (fuchsia_info && fuchsia_info->handleType) {
-      // TODO(fxbug.dev/73066) - remove TEMP entries
       assert(fuchsia_info->handleType ==
-             VK_EXTERNAL_MEMORY_HANDLE_TYPE_TEMP_ZIRCON_VMO_BIT_FUCHSIA ||
-             fuchsia_info->handleType ==
              VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
 
       VkDeviceSize aligned_alloc_size =

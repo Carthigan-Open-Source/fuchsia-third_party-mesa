@@ -1280,16 +1280,6 @@ static const VkExternalMemoryPropertiesKHR fuchsia_vmo_props = {
       VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA,
 };
 
-// TODO(fxbug.dev/73066) - remove TEMP entries
-static const VkExternalMemoryPropertiesKHR fuchsiax_vmo_props = {
-   .externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT_KHR |
-                             VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT_KHR,
-   .exportFromImportedHandleTypes =
-      VK_EXTERNAL_MEMORY_HANDLE_TYPE_TEMP_ZIRCON_VMO_BIT_FUCHSIA,
-   .compatibleHandleTypes =
-      VK_EXTERNAL_MEMORY_HANDLE_TYPE_TEMP_ZIRCON_VMO_BIT_FUCHSIA,
-};
-
 VkResult anv_GetPhysicalDeviceImageFormatProperties2(
     VkPhysicalDevice                            physicalDevice,
     const VkPhysicalDeviceImageFormatInfo2*     base_info,
@@ -1411,11 +1401,6 @@ VkResult anv_GetPhysicalDeviceImageFormatProperties2(
        */
       switch (external_info->handleType) {
 #ifdef VK_USE_PLATFORM_FUCHSIA
-      // TODO(fxbug.dev/73066) - remove TEMP entries
-      case VK_EXTERNAL_MEMORY_HANDLE_TYPE_TEMP_ZIRCON_VMO_BIT_FUCHSIA:
-         if (external_props)
-            external_props->externalMemoryProperties = fuchsiax_vmo_props;
-         break;
       case VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA:
          if (external_props)
             external_props->externalMemoryProperties = fuchsia_vmo_props;
@@ -1567,10 +1552,6 @@ void anv_GetPhysicalDeviceExternalBufferProperties(
 
    switch (pExternalBufferInfo->handleType) {
 #ifdef VK_USE_PLATFORM_FUCHSIA
-   // TODO(fxbug.dev/73066) - remove TEMP entries
-   case VK_EXTERNAL_MEMORY_HANDLE_TYPE_TEMP_ZIRCON_VMO_BIT_FUCHSIA:
-      pExternalBufferProperties->externalMemoryProperties = fuchsiax_vmo_props;
-      return;
    case VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA:
       pExternalBufferProperties->externalMemoryProperties = fuchsia_vmo_props;
       return;
