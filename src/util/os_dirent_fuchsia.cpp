@@ -34,7 +34,7 @@
 // Offsets must match struct os_dirent, static_asserts below.
 struct os_dirent_impl {
    ino_t d_ino;
-   char d_name[NAME_MAX];
+   char d_name[NAME_MAX + 1];
 };
 
 static_assert(offsetof(struct os_dirent_impl, d_ino) == offsetof(struct os_dirent, d_ino),
@@ -79,7 +79,11 @@ public:
 
    struct os_dirent_impl* Next()
    {
-      zxio_dirent_t* dirent;
+#ifdef ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
+      zxio_dirent_t dirent = { .name = entry.d_name };
+#else // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
+      zxio_dirent_t* dirent = nullptr;
+#endif // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
       zx_status_t status = zxio_dirent_iterator_next(&iterator, &dirent);
       if (status != ZX_OK) {
          if (status != ZX_ERR_NOT_FOUND)
@@ -87,9 +91,14 @@ public:
          return nullptr;
       }
 
+
+#ifdef ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
+      entry.d_ino = dirent.has.id ? dirent.id : OS_INO_UNKNOWN;
+#else // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
       entry.d_ino = dirent->has.id ? dirent->id : OS_INO_UNKNOWN;
       strncpy(entry.d_name, dirent->name, dirent->name_length);
-      entry.d_name[dirent->name_length] = 0;
+      entry.d_name[dirent->name_length] = '\0';
+#endif // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
 
       return &entry;
    }
