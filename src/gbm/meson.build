@@ -34,7 +34,10 @@ incs_gbm = [
   include_directories('main'), inc_include, inc_src, inc_loader,
 ]
 
-if with_dri2
+if with_backend_magma
+  files_gbm += files('backends/magma/gbm_magma.c')
+  deps_gbm += dep_magma
+elif with_dri2
   files_gbm += files('backends/dri/gbm_dri.c', 'backends/dri/gbm_driint.h')
   deps_gbm += dep_libdrm # TODO: pthread-stubs
 endif
