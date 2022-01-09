@@ -37,7 +37,7 @@ static uint64_t gettime_ns(void)
    return (uint64_t)current.tv_sec * ms_to_ns(1000) + current.tv_nsec;
 }
 
-struct TestConnection : public magma_connection {
+struct TestConnection {
    TestConnection() { zx::channel::create(0, &channel[0], &channel[1]); }
 
    zx::channel channel[2];
@@ -69,12 +69,12 @@ static magma_status_t read_notification_channel(magma_connection_t connection, v
                                                 magma_bool_t* more_data_out)
 {
    uint32_t buffer_actual_size;
-   zx_status_t status = static_cast<TestConnection*>(connection)
+   zx_status_t status = reinterpret_cast<TestConnection*>(connection)
                             ->channel[0]
                             .read(0, buffer, nullptr, buffer_size, 0, &buffer_actual_size, nullptr);
    if (status == ZX_OK) {
       *buffer_size_out = buffer_actual_size;
-      status = static_cast<TestConnection*>(connection)
+      status = reinterpret_cast<TestConnection*>(connection)
                    ->channel[0]
                    .read(0, buffer, nullptr, 0, 0, &buffer_actual_size, nullptr);
       *more_data_out = status == ZX_ERR_BUFFER_TOO_SMALL;
@@ -184,13 +184,15 @@ TEST_F(TestInflightList, AddAndWait)
    resource.push_back({.buffer_id = buffer_id + 1});
    resource.push_back({.buffer_id = buffer_id + 2});
 
-   InflightList_AddAndUpdate(list_, &connection, resource.data(), resource.size());
+   InflightList_AddAndUpdate(list_, reinterpret_cast<magma_connection_t>(&connection),
+                             resource.data(), resource.size());
    EXPECT_TRUE(InflightList_is_inflight(list_, buffer_id));
    EXPECT_TRUE(InflightList_is_inflight(list_, buffer_id + 1));
    EXPECT_TRUE(InflightList_is_inflight(list_, buffer_id + 2));
 
    EXPECT_EQ(MAGMA_STATUS_TIMED_OUT,
-             InflightList_WaitForBuffer(list_, &connection, channel, buffer_id, 0 /*timeout_ns*/));
+             InflightList_WaitForBuffer(list_, reinterpret_cast<magma_connection_t>(&connection),
+                                        channel, buffer_id, 0 /*timeout_ns*/));
    EXPECT_TRUE(InflightList_is_inflight(list_, buffer_id));
    EXPECT_TRUE(InflightList_is_inflight(list_, buffer_id + 1));
    EXPECT_TRUE(InflightList_is_inflight(list_, buffer_id + 2));
@@ -201,7 +203,8 @@ TEST_F(TestInflightList, AddAndWait)
    constexpr uint64_t kTimeoutNs = ms_to_ns(100);
    uint64_t start = gettime_ns();
    EXPECT_EQ(MAGMA_STATUS_TIMED_OUT,
-             InflightList_WaitForBuffer(list_, &connection, channel, buffer_id + 1, kTimeoutNs));
+             InflightList_WaitForBuffer(list_, reinterpret_cast<magma_connection_t>(&connection),
+                                        channel, buffer_id + 1, kTimeoutNs));
    EXPECT_LE(kTimeoutNs - ms_to_ns(1), gettime_ns() - start); // TODO(fxb/49103) remove rounding
 
    EXPECT_FALSE(InflightList_is_inflight(list_, buffer_id));
@@ -209,15 +212,17 @@ TEST_F(TestInflightList, AddAndWait)
    EXPECT_TRUE(InflightList_is_inflight(list_, buffer_id + 2));
 
    EXPECT_EQ(MAGMA_STATUS_OK,
-             InflightList_WaitForBuffer(list_, &connection, channel, buffer_id, 0));
+             InflightList_WaitForBuffer(list_, reinterpret_cast<magma_connection_t>(&connection),
+                                        channel, buffer_id, 0));
 
    value = buffer_id + 1;
    connection.channel[1].write(0, &value, sizeof(value), nullptr, 0);
    value = buffer_id + 2;
    connection.channel[1].write(0, &value, sizeof(value), nullptr, 0);
 
-   EXPECT_EQ(MAGMA_STATUS_OK, InflightList_WaitForBuffer(list_, &connection, channel, buffer_id + 1,
-                                                         0 /*timeout_ns*/));
+   EXPECT_EQ(MAGMA_STATUS_OK,
+             InflightList_WaitForBuffer(list_, reinterpret_cast<magma_connection_t>(&connection),
+                                        channel, buffer_id + 1, 0 /*timeout_ns*/));
 
    EXPECT_FALSE(InflightList_is_inflight(list_, buffer_id));
    EXPECT_FALSE(InflightList_is_inflight(list_, buffer_id + 1));
