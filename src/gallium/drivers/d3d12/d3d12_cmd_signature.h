@@ -29,9 +29,16 @@
 struct d3d12_cmd_signature_key {
    uint8_t compute:1;
    uint8_t indexed:1;
-   /* 30 bits padding */
+   uint8_t draw_params:1;
+   /* 5 bits padding */
+   uint8_t draw_params_root_const_param;
+   uint8_t draw_params_root_const_offset;
+   /* 8 bits padding */
 
    unsigned multi_draw_stride;
+
+   /* Will be zero if no constant/resource updates in the arg buffer */
+   ID3D12RootSignature *root_sig;
 };
 
 void
