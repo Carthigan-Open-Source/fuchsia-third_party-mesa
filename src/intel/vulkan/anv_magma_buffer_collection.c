@@ -465,12 +465,6 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
    }
 
    const bool have_format_constraints = (pImageConstraintsInfo->pFormatConstraints != NULL);
-   bool secure_optional =
-       pImageConstraintsInfo->flags & VK_IMAGE_CONSTRAINTS_INFO_PROTECTED_OPTIONAL_FUCHSIA;
-   if (secure_optional) {
-      assert(!secure_optional);
-      return ANV_MAGMA_DRET(VK_ERROR_FORMAT_NOT_SUPPORTED);
-   }
 
    // Secure formats not supported.
    for (uint32_t i = 0; i < pImageConstraintsInfo->formatConstraintsCount; ++i) {
