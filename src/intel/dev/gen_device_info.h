@@ -352,7 +352,7 @@ gen_device_info_timebase_scale(const struct gen_device_info *devinfo,
 }
 
 #if defined(ANV_MAGMA)
-typedef uintptr_t device_info_handle_t;
+typedef uint64_t device_info_handle_t;
 #else
 typedef int device_info_handle_t;
 #endif

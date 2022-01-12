@@ -206,7 +206,7 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
       });
 
       if (!is_page_aligned(offset))
-         return ANV_MAGMA_DRET_MSG(-1, "offset (0x%lx) not page aligned", offset);
+         return ANV_MAGMA_DRET_MSG(-1, "offset (0x%" PRIx64 ") not page aligned", offset);
 
       uint64_t gpu_addr = intel_48b_address(exec_objects[i].offset);
       uint64_t page_offset = offset / page_size();
@@ -226,7 +226,7 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
       }
 
       if (!has_mapping) {
-         LOG_VERBOSE("mapping to gpu addr 0x%lx: id %lu page_offset %lu page_count %lu", gpu_addr,
+         LOG_VERBOSE("mapping to gpu addr 0x%" PRIx64 ": id %" PRIu64 " page_offset %" PRIu64 " page_count %" PRIu64, gpu_addr,
                      buffer->id, page_offset, page_count);
          constexpr uint64_t kMapFlags =
              MAGMA_GPU_MAP_FLAG_READ | MAGMA_GPU_MAP_FLAG_WRITE | MAGMA_GPU_MAP_FLAG_EXECUTE;

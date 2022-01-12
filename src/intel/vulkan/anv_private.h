@@ -462,9 +462,9 @@ void anv_loge_v(const char *format, va_list va);
 
 #if defined(ANV_MAGMA)
 // magma_semaphore_t
-typedef uintptr_t anv_syncobj_handle_t;
+typedef uint64_t anv_syncobj_handle_t;
 // magma_device_t
-typedef uintptr_t anv_device_handle_t;
+typedef uint64_t anv_device_handle_t;
 #else
 // fds.
 typedef int anv_syncobj_handle_t;

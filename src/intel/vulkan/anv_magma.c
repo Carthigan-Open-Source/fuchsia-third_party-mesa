@@ -135,14 +135,14 @@ void anv_gem_disconnect(struct anv_device* device)
 }
 
 // Return handle, or 0 on failure. Gem handles are never 0.
-uint32_t anv_gem_create(struct anv_device* device, size_t size)
+uint32_t anv_gem_create(struct anv_device* device, uint64_t size)
 {
    magma_buffer_t buffer;
    uint64_t magma_size = size;
    magma_status_t status =
        magma_create_buffer(magma_connection(device), magma_size, &magma_size, &buffer);
    if (status != MAGMA_STATUS_OK) {
-      mesa_logd("magma_create_buffer failed (%d) size 0x%zx", status, magma_size);
+      mesa_logd("magma_create_buffer failed (%d) size 0x%" PRIx64, status, magma_size);
       return 0;
    }
 
@@ -151,7 +151,7 @@ uint32_t anv_gem_create(struct anv_device* device, size_t size)
 
    entry->buffer = AnvMagmaCreateBuffer(device->connection, buffer);
 
-   LOG_VERBOSE("magma_create_buffer size 0x%zx returning buffer %lu gem_handle %u", magma_size,
+   LOG_VERBOSE("magma_create_buffer size 0x%" PRIu64 " returning buffer %" PRIu64 " gem_handle %u", magma_size,
                entry->buffer->id, entry->gem_handle);
 
    return entry->gem_handle;
@@ -227,7 +227,7 @@ void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offs
 
    void* addr = mmap_and_close_handle(handle, offset, size);
 
-   LOG_VERBOSE("anv_gem_mmap gem_handle %u buffer %lu offset %lu size 0x%zx returning %p",
+   LOG_VERBOSE("anv_gem_mmap gem_handle %u buffer %" PRIu64 " offset %" PRIu64 " size 0x%" PRIx64 " returning %p",
                gem_handle, entry->buffer->id, offset, size, addr);
 
    return addr;
@@ -254,7 +254,7 @@ void anv_gem_munmap(struct anv_device* device, void* addr, uint64_t size)
    }
 #endif
 
-   LOG_VERBOSE("anv_gem_munmap addr %p sizee %lu", addr, size);
+   LOG_VERBOSE("anv_gem_munmap addr %p size %" PRIu64, addr, size);
 }
 
 uint32_t anv_gem_userptr(struct anv_device* device, void* mem, size_t size)
@@ -289,7 +289,7 @@ int anv_gem_wait(struct anv_device* device, uint32_t gem_handle, int64_t* timeou
       return -1;
    }
 
-   LOG_VERBOSE("anv_gem_wait gem_handle %u buffer_id %lu timeout_ns %lu", gem_handle,
+   LOG_VERBOSE("anv_gem_wait gem_handle %u buffer_id %" PRIu64 " timeout_ns %" PRIu64, gem_handle,
                entry->buffer->id, *timeout_ns);
 
    magma_status_t status =
@@ -817,7 +817,7 @@ uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
 
    entry->buffer = AnvMagmaCreateBuffer(device->connection, image);
 
-   LOG_VERBOSE("magma_virt_create_image returning image buffer %lu gem_handle %u",
+   LOG_VERBOSE("magma_virt_create_image returning image buffer %" PRIu64 " gem_handle %u",
                entry->buffer->id, entry->gem_handle);
 
    return entry->gem_handle;

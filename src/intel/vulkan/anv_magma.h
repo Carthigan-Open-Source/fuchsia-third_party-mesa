@@ -31,12 +31,13 @@
 #include "magma.h"
 
 #include <stdio.h>
+#include <inttypes.h>
 
 #define ANV_MAGMA_DRET(ret)                                                                        \
-   (ret != 0 ? mesa_loge("%s:%d Returning error %ld", __FILE__, __LINE__, (int64_t)ret), ret : ret)
+   (ret != 0 ? mesa_loge("%s:%d Returning error %" PRId64, __FILE__, __LINE__, (int64_t)ret), ret : ret)
 
 #define ANV_MAGMA_DRET_MSG(ret, format, ...)                                                       \
-   (ret != 0 ? mesa_loge("%s:%d Returning error %ld: " format, __FILE__, __LINE__, (int64_t)ret,  \
+   (ret != 0 ? mesa_loge("%s:%d Returning error %" PRId64 ": " format, __FILE__, __LINE__, (int64_t)ret,  \
                           ##__VA_ARGS__),                                                          \
     ret : ret)
 
