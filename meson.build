@@ -1151,15 +1151,20 @@ endif
 
 # For ICD use in Linux containers on Fuchsia:
 # Static link c++ because container may not provide the required shared library.
-# fxbug.dev/85197: don't use the optimized relocation format set by ChromiumOS as default;
-# otherwise dynamic linking crashes when the Vulkan ICD is initialized by the container's loader.
 if with_backend_magma
   add_project_link_arguments(
     '-static-libstdc++',
     '-lpthread',
-    '-Wl,--pack-dyn-relocs=none',
     language : ['c', 'cpp'],
   )
+  # fxbug.dev/85197: don't use the optimized relocation format set by ChromiumOS as default;
+  # otherwise dynamic linking crashes when the Vulkan ICD is initialized by the container's loader.
+  if meson.get_compiler('c').get_id() == 'clang'
+    add_project_link_arguments(
+      '-Wl,--pack-dyn-relocs=none',
+      language : ['c', 'cpp'],
+  )
+  endif
 endif
 
 if get_option('sse2') and host_machine.system() == 'windows' and host_machine.cpu_family() == 'x86' and cc.get_id() == 'gcc'
