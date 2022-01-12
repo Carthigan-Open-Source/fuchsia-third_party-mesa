@@ -349,10 +349,13 @@ _backend = get_option('driver-backend')
 with_backend_magma = _backend.contains('magma')
 
 if with_backend_magma
-  # Includes should be in the sysroot include path
-  lib_magma = '-lmagma_linux'
-  dep_magma = declare_dependency(compile_args: '-DANV_MAGMA=1',
-    link_args: [ lib_magma ])
+  # If magma not found in the sysroot, assume its a subproject
+  dep_magma = dependency('libmagma_linux', required: false)
+  if not dep_magma.found()
+    fuchsia_proj = subproject('fuchsia')
+    dep_magma = fuchsia_proj.get_variable('dep_magma')
+  endif
+  pre_args += '-DANV_MAGMA=1'
 else
   dep_magma = null_dep
 endif
