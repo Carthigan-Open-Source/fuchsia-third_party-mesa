@@ -112,6 +112,7 @@ config("common_config") {
     "-Wno-unknown-pragmas",
     "-Wno-int-in-bool-context",
     "-Wno-conversion",
+    "-Wno-deprecated-anon-enum-enum-conversion",
   ]
 
   # Present in the meson build
