@@ -355,7 +355,7 @@ if with_backend_magma
     fuchsia_proj = subproject('fuchsia')
     dep_magma = fuchsia_proj.get_variable('dep_magma')
   endif
-  pre_args += '-DANV_MAGMA=1'
+  pre_args += '-DUSE_MAGMA=1'
 else
   dep_magma = null_dep
 endif

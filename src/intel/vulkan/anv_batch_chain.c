@@ -1286,7 +1286,7 @@ anv_execbuf_add_bo(struct anv_device *device,
       obj->alignment = 0;
       obj->offset = bo->offset;
       obj->flags = bo->flags | extra_flags;
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
       obj->rsvd1 = bo->start_offset;
       obj->rsvd2 = bo->size;
 #else

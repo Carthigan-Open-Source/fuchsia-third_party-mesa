@@ -108,7 +108,7 @@ anv_device_perf_init(struct anv_device *device)
    device->perf_fd = -1;
 }
 
-#if !ANV_MAGMA
+#if !USE_MAGMA
 static int
 anv_device_perf_open(struct anv_device *device, uint64_t metric_id)
 {
@@ -217,7 +217,7 @@ VkResult anv_AcquirePerformanceConfigurationINTEL(
     const VkPerformanceConfigurationAcquireInfoINTEL* pAcquireInfo,
     VkPerformanceConfigurationINTEL*            pConfiguration)
 {
-#if ANV_MAGMA
+#if USE_MAGMA
    assert(false);
 #else
    ANV_FROM_HANDLE(anv_device, device, _device);
@@ -259,7 +259,7 @@ VkResult anv_ReleasePerformanceConfigurationINTEL(
     VkDevice                                    _device,
     VkPerformanceConfigurationINTEL             _configuration)
 {
-#if ANV_MAGMA
+#if USE_MAGMA
    assert(false);
 #else
    ANV_FROM_HANDLE(anv_device, device, _device);
@@ -280,7 +280,7 @@ VkResult anv_QueueSetPerformanceConfigurationINTEL(
     VkQueue                                     _queue,
     VkPerformanceConfigurationINTEL             _configuration)
 {
-#if ANV_MAGMA
+#if USE_MAGMA
    assert(false);
 #else
    ANV_FROM_HANDLE(anv_queue, queue, _queue);
@@ -410,7 +410,7 @@ VkResult anv_AcquireProfilingLockKHR(
     VkDevice                                    _device,
     const VkAcquireProfilingLockInfoKHR*        pInfo)
 {
-#if ANV_MAGMA
+#if USE_MAGMA
    assert(false);
 #else
    ANV_FROM_HANDLE(anv_device, device, _device);
@@ -434,7 +434,7 @@ VkResult anv_AcquireProfilingLockKHR(
 void anv_ReleaseProfilingLockKHR(
     VkDevice                                    _device)
 {
-#if ANV_MAGMA
+#if USE_MAGMA
    assert(false);
 #else
    ANV_FROM_HANDLE(anv_device, device, _device);

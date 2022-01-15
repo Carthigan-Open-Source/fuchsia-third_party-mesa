@@ -460,7 +460,7 @@ void anv_loge_v(const char *format, va_list va);
 #define anv_assert(x)
 #endif
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
 // magma_semaphore_t
 typedef uint64_t anv_syncobj_handle_t;
 // magma_device_t
@@ -558,7 +558,7 @@ struct anv_bo {
    /** True if this BO has implicit CCS data attached to it */
    bool has_implicit_ccs:1;
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    /* Since vulkan sub-allocates from large buffer pools, track the offset
     * where this buffer starts within the system buffer.
     */
@@ -664,7 +664,7 @@ struct anv_block_pool {
     * since it will handle the softpin case as well, where this points to NULL.
     */
    void *map;
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    int fd;
 #endif
 
@@ -881,7 +881,7 @@ struct anv_queue_family {
 
 #define ANV_MAX_QUEUE_FAMILIES 3
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
 VkResult anv_magma_open_device_handle(const char* path, anv_device_handle_t* device);
 void anv_magma_release_device_handle(anv_device_handle_t device);
 #endif
@@ -920,7 +920,7 @@ struct anv_physical_device {
     bool                                        no_hw;
     char                                        path[64];
     const char *                                name;
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
     struct {
        uint16_t                                 domain;
        uint8_t                                  bus;
@@ -962,7 +962,7 @@ struct anv_physical_device {
     uint64_t                                    gtt_size;
 
     bool                                        use_softpin;
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
     uint32_t                                    softpin_extra_page_count;
 #endif
     bool                                        always_use_bindless;
@@ -1018,7 +1018,7 @@ struct anv_physical_device {
     struct disk_cache *                         disk_cache;
 
     struct wsi_device                       wsi_device;
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
     anv_device_handle_t                         magma_device;
 #else
     int                                         local_fd;
@@ -1046,7 +1046,7 @@ struct anv_instance {
 
     bool                                        pipeline_cache_enabled;
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
     struct driOptionCache                       dri_options;
     struct driOptionCache                       available_dri_options;
 #endif
@@ -1233,7 +1233,7 @@ struct anv_device {
     struct gen_device_info                      info;
     struct isl_device                           isl_dev;
     int                                         context_id;
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
     anv_device_handle_t                         handle;
 #else
     int                                         fd;
@@ -1556,7 +1556,7 @@ struct drm_i915_query_engine_info *anv_gem_get_engine_info(int fd);
 int anv_gem_count_engines(const struct drm_i915_query_engine_info *info,
                           uint16_t engine_class);
 
-#if ANV_MAGMA
+#if USE_MAGMA
 struct anv_timestamp_query {
   uint64_t monotonic_raw_timestamp[2];   // start and end of sample interval
   uint64_t monotonic_timestamp;
@@ -1567,7 +1567,7 @@ int anv_gem_query_timestamp(anv_device_handle_t device, struct anv_timestamp_que
 #endif
 
 int anv_gem_import_fuchsia_buffer(struct anv_device *device, uint32_t handle, uint32_t* buffer_out, uint64_t* size_out);
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
 /* Returns a GEM handle */
 uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
    const uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags);
@@ -1827,7 +1827,7 @@ struct anv_device_memory {
    /* If set, this memory comes from a host pointer. */
    void *                                       host_ptr;
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
    /* Used to bind memory to a dedicated image. */
    struct {
       struct anv_image*                         image;
@@ -3839,7 +3839,7 @@ struct anv_image {
    /* Image was created with external format. */
    bool external_format;
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
    struct {
       bool is_external;
       /* GEM handle used in the case of external image dedicated allocation */

@@ -1486,7 +1486,7 @@ VkResult anv_CreateFence(
    if (fence == NULL)
       return vk_error(VK_ERROR_OUT_OF_HOST_MEMORY);
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
    // Use BOs for non exportable fences to reduce magma system calls for the
    // common pattern: submit-with-fence, wait-for-fence, reset-fence.
    const VkExportFenceCreateInfo *export =
@@ -2130,7 +2130,7 @@ VkResult anv_GetFenceFdKHR(
    switch (pGetFdInfo->handleType) {
    case VK_EXTERNAL_FENCE_HANDLE_TYPE_OPAQUE_FD_BIT: {
       int fd = anv_gem_syncobj_handle_to_fd(device, impl->syncobj);
-#if ANV_MAGMA
+#if USE_MAGMA
       if (fd == 0) // TODO(fxbug.dev/67565): remove
 #else
       if (fd < 0)
@@ -2646,7 +2646,7 @@ VkResult anv_GetSemaphoreFdKHR(
          assert(pGetFdInfo->handleType == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT);
          fd = anv_gem_syncobj_handle_to_fd(device, impl->syncobj);
       }
-#if ANV_MAGMA
+#if USE_MAGMA
       if (fd == 0) // TODO(fxbug.dev/67565): remove
 #else
       if (fd < 0)

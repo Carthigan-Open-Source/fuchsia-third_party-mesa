@@ -44,7 +44,7 @@ struct backend_desc {
 };
 
 static const struct backend_desc backends[] = {
-#ifdef ANV_MAGMA
+#ifdef USE_MAGMA
    { "magma", &gbm_magma_backend },
 #else
    { "gbm_dri.so", &gbm_dri_backend },

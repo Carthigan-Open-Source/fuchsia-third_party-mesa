@@ -1311,7 +1311,7 @@ static bool getparam_topology(struct gen_device_info* devinfo, device_info_handl
    return update_from_masks(devinfo, slice_mask, subslice_mask, n_eus);
 
  maybe_warn:
-#if !ANV_MAGMA
+#if !USE_MAGMA
    /* Only with Gfx8+ are we starting to see devices with fusing that can only
     * be detected at runtime.
     */
@@ -1372,7 +1372,7 @@ gen_get_aperture_size(int fd, uint64_t *size)
 static bool
 gen_has_get_tiling(int fd)
 {
-#if ANV_MAGMA
+#if USE_MAGMA
    return false;
 #endif
    int ret;

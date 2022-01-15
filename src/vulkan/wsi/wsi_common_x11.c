@@ -101,7 +101,7 @@ static bool
 wsi_x11_check_dri3_compatible(const struct wsi_device *wsi_dev,
                               xcb_connection_t *conn)
 {
-#if ANV_MAGMA
+#if USE_MAGMA
    bool match = true;
 #else
    xcb_screen_iterator_t screen_iter =

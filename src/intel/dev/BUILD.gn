@@ -35,7 +35,7 @@ mesa_source_set("dev") {
   public_configs = [ ":dev_config" ]
   include_dirs = [ "$mesa_build_root/include/drm-uapi" ]
   public_deps = [ "$mesa_build_root/src/util" ]
-  defines = [ "ANV_MAGMA=1" ]
+  defines = [ "USE_MAGMA=1" ]
   configs = [ "//build/config:Wno-conversion" ]
   deps = [ "$mesa_build_root/src:sha1" ]
 }

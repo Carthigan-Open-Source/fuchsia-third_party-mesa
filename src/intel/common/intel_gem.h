@@ -72,7 +72,7 @@ intel_ioctl(int fd, unsigned long request, void *arg)
     return ret;
 }
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
 bool intel_gem_supports_syncobj_wait(uintptr_t handle);
 #else
 bool intel_gem_supports_syncobj_wait(int fd);

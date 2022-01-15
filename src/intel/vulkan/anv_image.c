@@ -265,7 +265,7 @@ choose_isl_tiling_flags(const struct gen_device_info *devinfo,
    const VkImageCreateInfo *base_info = anv_info->vk_info;
    isl_tiling_flags_t flags = 0;
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    if (isl_mod_info) {
       flags = 1 << isl_mod_info->tiling;
    }
@@ -960,7 +960,7 @@ check_drm_format_mod(const struct anv_device *device,
                      const struct anv_image *image)
 {
    /* With Magma we may specify modifiers for any tiling */
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    /* Image must have a modifier if and only if it has modifier tiling. */
    assert((image->drm_format_mod != DRM_FORMAT_MOD_INVALID) ==
           (image->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT));
@@ -1272,7 +1272,7 @@ anv_image_create(VkDevice _device,
    const struct wsi_image_create_info *wsi_info =
       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    mod_explicit_info =
        vk_find_struct_const(pCreateInfo->pNext, IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
    const struct VkImageDrmFormatModifierListCreateInfoEXT *mod_list_info =
@@ -1519,7 +1519,7 @@ anv_CreateImage(VkDevice device,
       return anv_image_from_swapchain(device, pCreateInfo, swapchain_info,
                                       pAllocator, pImage);
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
    /* For external images:
     *  - if format modifier is unspecified (should be export only), create a magma
     *    image to resolve it.
@@ -1746,7 +1746,7 @@ anv_DestroyImage(VkDevice _device, VkImage _image,
       anv_device_release_bo(device, image->bindings[ANV_IMAGE_MEMORY_BINDING_MAIN].address.bo);
    }
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
    if (image->magma_linux.gem_handle) {
      anv_gem_close(device, image->magma_linux.gem_handle);
    }
@@ -1882,7 +1882,7 @@ void anv_GetImageMemoryRequirements2(
       case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS: {
          VkMemoryDedicatedRequirements *requirements = (void *)ext;
          if (image->needs_set_tiling || image->external_format
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
             || image->magma_linux.is_external
 #endif
          ) {
@@ -1961,7 +1961,7 @@ VkResult anv_BindImageMemory2(
       ANV_FROM_HANDLE(anv_image, image, bind_info->image);
       bool did_bind = false;
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
       if (mem->dedicated.image) {
          /* If memory was created as dedicated for image, it must be bound
           * to that image, and the image can only be bound to one memory.

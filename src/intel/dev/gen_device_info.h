@@ -351,7 +351,7 @@ gen_device_info_timebase_scale(const struct gen_device_info *devinfo,
    return (1000000000ull * gpu_timestamp) / devinfo->timestamp_frequency;
 }
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
 typedef uint64_t device_info_handle_t;
 #else
 typedef int device_info_handle_t;

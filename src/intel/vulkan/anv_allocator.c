@@ -422,11 +422,11 @@ anv_block_pool_init(struct anv_block_pool *pool,
 
    if (pool->use_softpin) {
       pool->bo = NULL;
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
       pool->fd = -1;
 #endif      
    } else {
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
       uint32_t gem_handle = anv_gem_create(device, BLOCK_POOL_MEMFD_SIZE);
       if (!gem_handle)
          return vk_error(VK_ERROR_INITIALIZATION_FAILED);
@@ -489,7 +489,7 @@ anv_block_pool_init(struct anv_block_pool *pool,
  fail_mmap_cleanups:
    u_vector_finish(&pool->mmap_cleanups);
  fail_fd:
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    if (pool->fd >= 0)
       close(pool->fd);
 #endif
@@ -511,7 +511,7 @@ anv_block_pool_finish(struct anv_block_pool *pool)
       munmap(cleanup->map, cleanup->size);
    u_vector_finish(&pool->mmap_cleanups);
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    if (pool->fd >= 0)
       close(pool->fd);
 #endif    
@@ -582,7 +582,7 @@ anv_block_pool_expand_range(struct anv_block_pool *pool,
       /* This pointer will always point to the first BO in the list */
       pool->bo = pool->bos[0];
    } else {
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
       /* Code below expects that map points to the start of the new used portion
        * as defined by the new center_bo_offset.  But we only map once for magma
        * so we use math to adjust map appropriately.
@@ -640,7 +640,7 @@ anv_block_pool_expand_range(struct anv_block_pool *pool,
       pool->center_bo_offset = center_bo_offset;
       pool->map = map + center_bo_offset;
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
       pool->bos[pool->nbos++] = new_bo;
       pool->wrapper_bo.map = new_bo;
 #endif

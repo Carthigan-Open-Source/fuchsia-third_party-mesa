@@ -575,7 +575,7 @@ VkResult genX(GetQueryPoolResults)(
       }
 #endif
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
       case VK_QUERY_TYPE_PERFORMANCE_QUERY_INTEL: {
          if (!write_results)
             break;

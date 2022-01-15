@@ -31,7 +31,7 @@ declare_args() {
 }
 
 config("vulkan_internal_config") {
-  defines = [ "ANV_MAGMA=1" ]
+  defines = [ "USE_MAGMA=1" ]
 
   if (!anv_enable_external_sync_fd) {
     defines += [ "DISABLE_EXTERNAL_SYNC_FD=1" ]

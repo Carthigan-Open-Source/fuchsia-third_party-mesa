@@ -27,7 +27,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <fcntl.h>
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
 #include "util/os_dirent.h"
 #else
 #include <xf86drm.h>
@@ -56,7 +56,7 @@
 
 #include "genxml/gen7_pack.h"
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
 static const driOptionDescription anv_dri_options[] = {
    DRI_CONF_SECTION_PERFORMANCE
       DRI_CONF_VK_X11_OVERRIDE_MIN_IMAGE_COUNT(0)
@@ -285,7 +285,7 @@ get_device_extensions(const struct anv_physical_device *device,
 #endif
       .EXT_extended_dynamic_state            = true,
       .EXT_external_memory_dma_buf           = true,
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
       .EXT_external_memory_host              = true,
 #endif
       .EXT_fragment_shader_interlock         = device->info.ver >= 9,
@@ -299,7 +299,7 @@ get_device_extensions(const struct anv_physical_device *device,
       .EXT_inline_uniform_block              = true,
       .EXT_line_rasterization                = true,
       .EXT_memory_budget                     = device->has_mem_available,
-#if !defined(ANV_MAGMA) // TODO(fxbug.dev/13254)      
+#if !defined(USE_MAGMA) // TODO(fxbug.dev/13254)
       .EXT_pci_bus_info                      = true,
 #endif      
       .EXT_pipeline_creation_cache_control   = true,
@@ -670,7 +670,7 @@ anv_physical_device_init_queue_families(struct anv_physical_device *pdevice)
 
 static VkResult
 anv_physical_device_try_create(struct anv_instance *instance,
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
                                const char *primary_path,
                                const char *path,
 #else
@@ -678,7 +678,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
 #endif
                                struct anv_physical_device **device_out)
 {
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    const char *primary_path = drm_device->nodes[DRM_NODE_PRIMARY];
    const char *path = drm_device->nodes[DRM_NODE_RENDER];
 #endif
@@ -687,7 +687,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
 
    brw_process_intel_debug_variable();
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    anv_device_handle_t fd;
    result = anv_magma_open_device_handle(path, &fd);
    if (result != VK_SUCCESS)
@@ -758,7 +758,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
    if (getenv("INTEL_NO_HW") != NULL)
       device->no_hw = true;
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    device->pci_info.domain = drm_device->businfo.pci->domain;
    device->pci_info.bus = drm_device->businfo.pci->bus;
    device->pci_info.device = drm_device->businfo.pci->dev;
@@ -819,7 +819,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
    if (result != VK_SUCCESS)
       goto fail_base;
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    device->softpin_extra_page_count = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_SOFTPIN);
    device->use_softpin = device->softpin_extra_page_count
       && device->supports_48bit_addresses;
@@ -875,7 +875,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
    uint64_t avail_mem;
    device->has_mem_available = os_get_available_system_memory(&avail_mem);
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    device->always_flush_cache = false;
 #else
    device->always_flush_cache =
@@ -936,7 +936,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
    anv_physical_device_init_disk_cache(device);
 
    if (instance->vk.enabled_extensions.KHR_display) {
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
       result = vk_errorfi(device->instance, NULL, VK_ERROR_INITIALIZATION_FAILED,
                          "Unsupported extension");
       goto fail_fd;
@@ -968,7 +968,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
 
    get_device_extensions(device, &device->vk.supported_extensions);
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    device->magma_device = fd;
 #else
    device->local_fd = fd;
@@ -990,7 +990,7 @@ fail_base:
 fail_alloc:
    vk_free(&instance->vk.alloc, device);
 fail_fd:
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    anv_magma_release_device_handle(fd);
 #else
    close(fd);
@@ -1009,7 +1009,7 @@ anv_physical_device_destroy(struct anv_physical_device *device)
    anv_physical_device_free_disk_cache(device);
    ralloc_free(device->compiler);
    ralloc_free(device->perf);
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    anv_magma_release_device_handle(device->magma_device);
 #else
    close(device->local_fd);
@@ -1059,7 +1059,7 @@ VkResult anv_EnumerateInstanceExtensionProperties(
       &instance_extensions, pPropertyCount, pProperties);
 }
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
 static void
 anv_init_dri_options(struct anv_instance *instance)
 {
@@ -1111,7 +1111,7 @@ VkResult anv_CreateInstance(
 
    VG(VALGRIND_CREATE_MEMPOOL(instance, 0, false));
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    anv_init_dri_options(instance);
 #endif
 
@@ -1135,7 +1135,7 @@ void anv_DestroyInstance(
 
    VG(VALGRIND_DESTROY_MEMPOOL(instance));
 
-#if !defined(ANV_MAGMA)
+#if !defined(USE_MAGMA)
    driDestroyOptionCache(&instance->dri_options);
    driDestroyOptionInfo(&instance->available_dri_options);
 #endif
@@ -1152,7 +1152,7 @@ anv_enumerate_physical_devices(struct anv_instance *instance)
 
    instance->physical_devices_enumerated = true;
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    VkResult result = VK_SUCCESS;
 
 #ifdef DEV_GPU_PATH_OVERRIDE
@@ -2400,7 +2400,7 @@ void anv_GetPhysicalDeviceProperties2(
          break;
       }
 
-#if !defined(ANV_MAGMA) // TODO(fxbug.dev/13254)
+#if !defined(USE_MAGMA) // TODO(fxbug.dev/13254)
       case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT: {
          VkPhysicalDevicePCIBusInfoPropertiesEXT *properties =
             (VkPhysicalDevicePCIBusInfoPropertiesEXT *)ext;
@@ -3135,7 +3135,7 @@ VkResult anv_CreateDevice(
    device->no_hw = physical_device->no_hw;
    device->_lost = false;
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    result = anv_magma_open_device_handle(physical_device->path, &device->handle);
    if (result != VK_SUCCESS) {
       goto fail_device;
@@ -3149,7 +3149,7 @@ VkResult anv_CreateDevice(
    }
 #endif
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    if (anv_gem_connect(device) != 0) {
       result = vk_error(VK_ERROR_INITIALIZATION_FAILED);
       goto fail_device;
@@ -3252,7 +3252,7 @@ VkResult anv_CreateDevice(
     * is returned.
     */
    if (physical_device->has_context_priority) {
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
       int err =
           anv_gem_set_context_param(device->handle, device->context_id, I915_CONTEXT_PARAM_PRIORITY,
                                     vk_priority_to_gen(priority));
@@ -3474,7 +3474,7 @@ VkResult anv_CreateDevice(
  fail_context_id:
    anv_gem_destroy_context(device, device->context_id);
  fail_fd:
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
     anv_magma_release_device_handle(device->handle);
 #else
     close(device->fd);
@@ -3547,14 +3547,14 @@ void anv_DestroyDevice(
    vk_free(&device->vk.alloc, device->queues);
 
    anv_gem_destroy_context(device, device->context_id);
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    anv_gem_disconnect(device);
 #endif
 
    if (INTEL_DEBUG & DEBUG_BATCH)
       intel_batch_decode_ctx_finish(&device->decoder_ctx);
 
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    anv_magma_release_device_handle(device->handle);
 #else
    close(device->fd);
@@ -3691,7 +3691,7 @@ anv_device_query_status(struct anv_device *device)
       return VK_ERROR_DEVICE_LOST;
 
    uint32_t active, pending;
-#if ANV_MAGMA
+#if USE_MAGMA
    int ret = anv_gem_context_get_reset_stats(device->handle, device->context_id,
                                              &active, &pending);
 #else
@@ -3779,7 +3779,7 @@ anv_vma_alloc(struct anv_device *device,
               enum anv_bo_alloc_flags alloc_flags,
               uint64_t client_address)
 {
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    const uint32_t page_size = 4096;
    size += device->physical->softpin_extra_page_count * page_size;
 #endif
@@ -3820,7 +3820,7 @@ void
 anv_vma_free(struct anv_device *device,
              uint64_t address, uint64_t size)
 {
-#if defined(ANV_MAGMA)
+#if defined(USE_MAGMA)
    const uint32_t page_size = 4096;
    size += device->physical->softpin_extra_page_count * page_size;
 #endif
@@ -3887,7 +3887,7 @@ VkResult anv_AllocateMemory(
    mem->ahw = NULL;
    mem->host_ptr = NULL;
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
    mem->dedicated.image = NULL;
    mem->dedicated.alloc_flags = 0;
 #endif
@@ -4218,7 +4218,7 @@ VkResult anv_AllocateMemory(
       goto success;
    }
 
-#if defined(__linux__) && defined(ANV_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA)
    /* Dedicated allocation provides access to magma image */
    if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
       ANV_FROM_HANDLE(anv_image, image, dedicated_info->image);
@@ -4998,7 +4998,7 @@ VkResult anv_GetCalibratedTimestampsEXT(
    uint64_t max_clock_period = 0;
    struct anv_timestamp_query* query_ptr = NULL;
 
-#if ANV_MAGMA
+#if USE_MAGMA
    struct anv_timestamp_query query = {};
    ret = anv_gem_query_timestamp(device->handle, &query);
    assert(ret == 0);
@@ -5021,7 +5021,7 @@ VkResult anv_GetCalibratedTimestampsEXT(
          if (query_ptr) {
             pTimestamps[d] = query_ptr->device_timestamp;
          } else {
-#if ANV_MAGMA
+#if USE_MAGMA
             assert(false); // query_ptr should be set
 #else
             ret = anv_gem_reg_read(device->fd, TIMESTAMP | I915_REG_READ_8B_WA,

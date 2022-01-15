@@ -5,7 +5,7 @@
 import("../../mesa.gni")
 
 mesa_source_set("gbm_src") {
-  defines = [ "ANV_MAGMA=1" ]
+  defines = [ "USE_MAGMA=1" ]
 
   sources = [
     "backends/magma/gbm_magma.c",

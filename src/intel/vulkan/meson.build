@@ -126,7 +126,6 @@ anv_flags = [
 
 if with_backend_magma
   anv_flags += [
-    '-DANV_MAGMA=1',
     '-DDEV_GPU_PATH_OVERRIDE="/dev/magma0"'
   ]
   anv_gem_impl = [
