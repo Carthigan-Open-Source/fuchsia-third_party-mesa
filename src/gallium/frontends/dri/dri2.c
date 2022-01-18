@@ -2291,10 +2291,16 @@ dri2_init_screen_extensions(struct dri_screen *screen,
    }
 
    if (pscreen->get_param(pscreen, PIPE_CAP_DMABUF)) {
+      /* Not supported on magma device */
+#define SKIP_DRM_PRIME_CAP_IMPORT_CHECK 1
+#ifdef SKIP_DRM_PRIME_CAP_IMPORT_CHECK
+      {
+#else
       uint64_t cap;
 
       if (drmGetCap(screen->sPriv->fd, DRM_CAP_PRIME, &cap) == 0 &&
           (cap & DRM_PRIME_CAP_IMPORT)) {
+#endif
          screen->image_extension.createImageFromFds = dri2_from_fds;
          screen->image_extension.createImageFromFds2 = dri2_from_fds2;
          screen->image_extension.createImageFromDmaBufs = dri2_from_dma_bufs;
