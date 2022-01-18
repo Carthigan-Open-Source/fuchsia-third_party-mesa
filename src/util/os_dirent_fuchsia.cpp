@@ -94,6 +94,7 @@ public:
 
 #ifdef ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
       entry.d_ino = dirent.has.id ? dirent.id : OS_INO_UNKNOWN;
+      entry.d_name[dirent.name_length] = '\0';
 #else // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
       entry.d_ino = dirent->has.id ? dirent->id : OS_INO_UNKNOWN;
       strncpy(entry.d_name, dirent->name, dirent->name_length);
