@@ -97,11 +97,16 @@ static struct gbm_bo* magma_bo_create(struct gbm_device* device, uint32_t width,
    /* DRM formats match GBM formats */
    uint32_t drm_format = format;
 
+   /* gbm_bo_create_with_modifiers doesn't let the user specify usage, so if modifiers are
+    * provided we assume the user may want their buffer to be presentable.
+    */
+   bool presentable = (usage & GBM_BO_USE_SCANOUT) || (count > 0);
+
    magma_image_create_info_t create_info = {
        .width = width,
        .height = height,
        .drm_format = drm_format,
-       .flags = (usage & GBM_BO_USE_SCANOUT) ? MAGMA_IMAGE_CREATE_FLAGS_PRESENTABLE : 0,
+       .flags = presentable ? MAGMA_IMAGE_CREATE_FLAGS_PRESENTABLE : 0,
    };
 
    if (usage & GBM_BO_USE_LINEAR) {
