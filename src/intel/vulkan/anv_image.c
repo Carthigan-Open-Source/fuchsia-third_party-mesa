@@ -1582,8 +1582,7 @@ anv_CreateImage(VkDevice device,
          }
          modifier_list[modifier_list_size - 1] = DRM_FORMAT_MOD_INVALID;
 
-         const uint64_t kFlags = (pCreateInfo->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ?
-             ANV_CREATE_IMAGE_PRESENTABLE : 0;
+         const uint64_t kFlags = get_create_image_flags_from_usage(pCreateInfo->usage);
          gem_handle = anv_gem_create_image(adevice,
             drm_format,
             modifier_list,

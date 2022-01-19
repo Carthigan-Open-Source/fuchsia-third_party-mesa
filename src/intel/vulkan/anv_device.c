@@ -4241,8 +4241,7 @@ VkResult anv_AllocateMemory(
             /* magma image creation will fail */
             mesa_logd("No DRM format for VkFormat 0x%x", image->vk_format);
          }
-         const uint64_t kFlags = (image->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ?
-             ANV_CREATE_IMAGE_PRESENTABLE : 0;
+         const uint64_t kFlags = get_create_image_flags_from_usage(image->usage);
          uint64_t modifier_list[2] = { image->drm_format_mod, DRM_FORMAT_MOD_INVALID };
 
          image->magma_linux.gem_handle = anv_gem_create_image(device,
