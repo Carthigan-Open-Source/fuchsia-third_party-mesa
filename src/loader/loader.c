@@ -107,7 +107,7 @@ static char *loader_get_kernel_driver_name(int fd)
    drmVersionPtr version = drmGetVersion(fd);
 
    if (!version) {
-      log_(_LOADER_WARNING, "failed to get driver name for fd %d\n", fd);
+      log_(_LOADER_DEBUG, "failed to get driver name for fd %d\n", fd);
       return NULL;
    }
 
@@ -417,7 +417,7 @@ drm_get_pci_id_for_fd(int fd, int *vendor_id, int *chip_id)
    drmDevicePtr device;
 
    if (drmGetDevice2(fd, 0, &device) != 0) {
-      log_(_LOADER_WARNING, "MESA-LOADER: failed to retrieve device information\n");
+      log_(_LOADER_DEBUG, "MESA-LOADER: failed to retrieve device information\n");
       return false;
    }
 
