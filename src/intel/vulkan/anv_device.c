@@ -272,7 +272,12 @@ get_device_extensions(const struct anv_physical_device *device,
       .KHR_zero_initialize_workgroup_memory  = true,
       .EXT_4444_formats                      = true,
       .EXT_buffer_device_address             = device->has_a64_buffer_access,
+      // TODO(fxbug.dev/87391) - remove
+#if defined(__linux__) && defined(USE_MAGMA)
+      .EXT_calibrated_timestamps             = false,
+#else
       .EXT_calibrated_timestamps             = device->has_reg_timestamp,
+#endif
       .EXT_conditional_rendering             = device->info.ver >= 8 ||
                                                device->info.is_haswell,
       .EXT_conservative_rasterization        = device->info.ver >= 9,
