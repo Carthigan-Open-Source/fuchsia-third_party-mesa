@@ -509,3 +509,9 @@ option(
   value : false,
   description : 'Build vulkan drivers with BETA extensions enabled.'
 )
+option(
+  'drm-stubs',
+  type : 'boolean',
+  value : false,
+  description : 'Use stubs in place of linking libdrm.'
+)

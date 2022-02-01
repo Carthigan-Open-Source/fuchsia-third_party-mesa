@@ -2112,6 +2112,17 @@ add_project_arguments(pre_args, language : ['c', 'cpp'])
 add_project_arguments(c_args,   language : ['c'])
 add_project_arguments(cpp_args, language : ['cpp'])
 
+if dep_libdrm.found() and get_option('drm-stubs')
+  dep_libdrm_partial = dep_libdrm.partial_dependency(compile_args: true, includes: true)
+  libdrm_stub_lib = static_library('libdrm_stub',
+    sources: ['src/drm_stubs/drm_stubs.c'],
+    gnu_symbol_visibility : 'hidden',
+    dependencies: [dep_libdrm_partial])
+  dep_libdrm_stub = declare_dependency(link_with: libdrm_stub_lib,
+    dependencies: dep_libdrm_partial)
+  dep_libdrm = dep_libdrm_stub
+endif
+
 gl_priv_reqs = []
 
 if with_glx == 'xlib' or with_glx == 'gallium-xlib'
