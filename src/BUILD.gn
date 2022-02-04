@@ -137,5 +137,10 @@ mesa_python_action("sha1") {
     rebase_path("$target_gen_dir/$output_name"),
   ]
 
+  # Ensure that this action reruns when git HEAD moves
+  inputs += [ ".git/HEAD" ]
+  # The above makes it safe to ignore other .git/* accesses.
+  hermetic_action_ignored_prefixes = [ ".git/" ]
+
   public_configs = [ ":sha1_config" ]
 }
