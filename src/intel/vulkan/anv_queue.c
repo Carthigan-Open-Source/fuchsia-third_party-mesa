@@ -27,6 +27,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <unistd.h>
 
 #include "util/os_file.h"
@@ -2737,6 +2738,9 @@ anv_timeline_wait_locked(struct anv_device *device,
          return VK_TIMEOUT;
    }
 
+   /* FUCHSIA fix */
+   struct anv_timeline_point* point_waited = NULL;
+
    while (1) {
       VkResult result = anv_timeline_gc_locked(device, timeline);
       if (result != VK_SUCCESS)
@@ -2749,6 +2753,19 @@ anv_timeline_wait_locked(struct anv_device *device,
       struct anv_timeline_point *point =
          list_first_entry(&timeline->points,
                           struct anv_timeline_point, link);
+
+      if (point == point_waited) {
+         /* We already waited successfully for this point, otherwise we'd
+          * have broken out of the loop below.  Skip waiting again because
+          * if another thread is in this loop at the same time, the wait count
+          * can result in both threads getting stuck in the loop (see
+          * anv_timeline_gc_locked early out if point->waiting).
+          */
+         pthread_mutex_unlock(&device->mutex);
+         sched_yield();
+         pthread_mutex_lock(&device->mutex);
+         continue;
+      }
 
       /* Drop the lock while we wait. */
       point->waiting++;
@@ -2764,6 +2781,8 @@ anv_timeline_wait_locked(struct anv_device *device,
       /* This covers both VK_TIMEOUT and VK_ERROR_DEVICE_LOST */
       if (result != VK_SUCCESS)
          return result;
+
+      point_waited = point;
    }
 }
 
