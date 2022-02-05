@@ -138,7 +138,7 @@ mesa_python_action("sha1") {
   ]
 
   # Ensure that this action reruns when git HEAD moves
-  inputs = [ ".git/HEAD" ]
+  inputs = [ "../.git/HEAD" ]
 
   public_configs = [ ":sha1_config" ]
 }
