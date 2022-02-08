@@ -511,7 +511,10 @@ anv_block_pool_finish(struct anv_block_pool *pool)
       munmap(cleanup->map, cleanup->size);
    u_vector_finish(&pool->mmap_cleanups);
 
-#if !defined(USE_MAGMA)
+#if defined(USE_MAGMA)
+   if (!pool->use_softpin)
+      anv_gem_close(pool->device, pool->bo->gem_handle);
+#else
    if (pool->fd >= 0)
       close(pool->fd);
 #endif    
