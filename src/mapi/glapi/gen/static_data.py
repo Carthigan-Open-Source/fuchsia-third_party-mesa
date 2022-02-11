@@ -1762,6 +1762,8 @@ functions = [
     "BlitFramebuffer",
     "BufferData",
     "BufferDataARB",
+    # BufferParameteriAPPLE added for some games that link it but don't call it
+    "BufferParameteriAPPLE",
     "BufferStorage",
     "BufferSubData",
     "BufferSubDataARB",
