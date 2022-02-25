@@ -67,7 +67,7 @@ mesa_python_action("spirv_info") {
 
   args = [
     rebase_path(".") + "/spirv.core.grammar.json",
-    rebase_path(target_gen_dir) + "/$output_name",
+    rebase_path(target_gen_dir, root_build_dir) + "/$output_name",
   ]
 }
 
@@ -79,7 +79,7 @@ mesa_python_action("vtn_gather_types") {
   inputs = [ "spirv.core.grammar.json" ] + third_party_mako_srcs
   args = [
     rebase_path(".") + "/spirv.core.grammar.json",
-    rebase_path(target_gen_dir) + "/$output_name",
+    rebase_path(target_gen_dir, root_build_dir) + "/$output_name",
   ]
 }
 
@@ -91,6 +91,6 @@ mesa_python_action("vtn_generator_ids_h") {
   inputs = [ "spir-v.xml" ] + third_party_mako_srcs
   args = [
     rebase_path(".") + "/spir-v.xml",
-    rebase_path(target_gen_dir) + "/$output_name",
+    rebase_path(target_gen_dir, root_build_dir) + "/$output_name",
   ]
 }

@@ -243,6 +243,6 @@ mesa_python_action("gen_format_layout") {
     "--csv",
     rebase_path("isl/isl_format_layout.csv", root_build_dir),
     "--out",
-    rebase_path("$target_gen_dir") + "/$output_name",
+    rebase_path("$target_gen_dir", root_build_dir) + "/$output_name",
   ]
 }

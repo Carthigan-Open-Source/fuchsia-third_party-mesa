@@ -134,7 +134,7 @@ mesa_python_action("sha1") {
   script = "$mesa_build_root/bin/git_sha1_gen.py"
   args = [
     "--output",
-    rebase_path("$target_gen_dir/$output_name"),
+    rebase_path("$target_gen_dir/$output_name", root_build_dir),
   ]
 
   # Ensure that this action reruns when git HEAD moves

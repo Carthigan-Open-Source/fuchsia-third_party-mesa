@@ -242,7 +242,7 @@ mesa_python_action("nir_intrinsics_h") {
 
   args = [
     "--outdir",
-    rebase_path(target_gen_dir),
+    rebase_path(target_gen_dir, root_build_dir),
   ]
 }
 
@@ -256,7 +256,7 @@ mesa_python_action("nir_intrinsics_c") {
 
   args = [
     "--outdir",
-    rebase_path(target_gen_dir),
+    rebase_path(target_gen_dir, root_build_dir),
   ]
 }
 
@@ -270,7 +270,7 @@ mesa_python_action("nir_intrinsics_indices_h") {
 
   args = [
     "--outdir",
-    rebase_path(target_gen_dir),
+    rebase_path(target_gen_dir, root_build_dir),
   ]
 }
 
