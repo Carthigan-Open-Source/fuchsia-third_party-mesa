@@ -92,9 +92,9 @@ mesa_python_action("gen_enum_to_str") {
 
   args = [
     "--xml",
-    rebase_path("$mesa_build_root") + "/src/vulkan/registry/vk.xml",
+    rebase_path("$mesa_build_root", root_build_dir) + "/src/vulkan/registry/vk.xml",
     "--outdir",
-    rebase_path("$target_gen_dir"),
+    rebase_path("$target_gen_dir", root_build_dir),
   ]
 }
 
@@ -111,11 +111,11 @@ mesa_python_action("vk_dispatch_table") {
 
   args = [
     "--xml",
-    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml"),
+    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml", root_build_dir),
     "--out-c",
-    rebase_path("$target_gen_dir/vk_dispatch_table.c"),
+    rebase_path("$target_gen_dir/vk_dispatch_table.c", root_build_dir),
     "--out-h",
-    rebase_path("$target_gen_dir/vk_dispatch_table.h"),
+    rebase_path("$target_gen_dir/vk_dispatch_table.h", root_build_dir),
   ]
 }
 
@@ -132,11 +132,11 @@ mesa_python_action("vk_extensions") {
 
   args = [
     "--xml",
-    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml"),
+    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml", root_build_dir),
     "--out-c",
-    rebase_path("$target_gen_dir/vk_extensions.c"),
+    rebase_path("$target_gen_dir/vk_extensions.c", root_build_dir),
     "--out-h",
-    rebase_path("$target_gen_dir/vk_extensions.h"),
+    rebase_path("$target_gen_dir/vk_extensions.h", root_build_dir),
   ]
 }
 
@@ -156,13 +156,13 @@ mesa_python_action("vk_common_entrypoints") {
 
   args = [
     "--xml",
-    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml"),
+    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml", root_build_dir),
     "--proto",
     "--weak",
     "--out-c",
-    rebase_path("$target_gen_dir/vk_common_entrypoints.c"),
+    rebase_path("$target_gen_dir/vk_common_entrypoints.c", root_build_dir),
     "--out-h",
-    rebase_path("$target_gen_dir/vk_common_entrypoints.h"),
+    rebase_path("$target_gen_dir/vk_common_entrypoints.h", root_build_dir),
     "--prefix",
     "vk_common",
   ]
