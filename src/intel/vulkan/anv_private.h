@@ -1437,12 +1437,14 @@ enum anv_bo_alloc_flags {
 
 enum anv_create_image_flags {
    ANV_CREATE_IMAGE_PRESENTABLE = (1 << 0),
+   ANV_CREATE_IMAGE_VULKAN_USAGE = (1 << 1),
 };
 
-static inline uint64_t get_create_image_flags_from_usage(uint32_t usage) {
+static inline uint64_t get_create_image_flags_from_usage(VkImageUsageFlags usage) {
+   uint64_t flags = ANV_CREATE_IMAGE_VULKAN_USAGE | (((uint64_t)usage) << 32);
    if (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT))
-      return ANV_CREATE_IMAGE_PRESENTABLE;
-   return 0;
+      flags |= ANV_CREATE_IMAGE_PRESENTABLE;
+   return flags;
 }
 
 VkResult anv_device_alloc_bo(struct anv_device *device,
