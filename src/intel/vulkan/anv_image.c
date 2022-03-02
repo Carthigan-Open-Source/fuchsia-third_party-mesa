@@ -1607,9 +1607,6 @@ anv_CreateImage(VkDevice device,
        }
        assert(drm_format_modifier != DRM_FORMAT_MOD_INVALID);
 
-       /* TODO(fxbug.dev/73404) - CCS disabled bc sysmem doesn't support it. */
-       const uint32_t kExtraUsageFlags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
-
        /* If there is no explicit info, create a list-of-one to convey the modifier.
         * Insert at the beginning of the chain to hide any existing list.
         */
@@ -1628,7 +1625,7 @@ anv_CreateImage(VkDevice device,
        VkResult result = anv_image_create(device,
                                &(struct anv_image_create_info){
                                    .vk_info = &local_create_info,
-                                   .isl_extra_usage_flags = kExtraUsageFlags,
+                                   .isl_extra_usage_flags = 0,
                                },
                                pAllocator, pImage);
        if (result != VK_SUCCESS) {
