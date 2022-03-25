@@ -45,6 +45,7 @@ config("warnings") {
     "-Wno-conversion",
     "-Wno-strict-prototypes",
     "-Wno-write-strings",
+    "-Wno-unused-but-set-variable",
   ]
 }
 
