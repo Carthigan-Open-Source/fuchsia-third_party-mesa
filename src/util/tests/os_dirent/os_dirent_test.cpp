@@ -59,8 +59,8 @@ static bool fuchsia_create_files(String files[kFileCount])
       zx_status_t status = zx::channel::create(0, &channel0, &channel1);
 
       status = fdio_open(files[i].ptr,
-                         static_cast<uint32_t>(fuchsia_io::wire::kOpenFlagCreate |
-                                               fuchsia_io::wire::kOpenRightWritable),
+                         static_cast<uint32_t>(fuchsia_io::wire::OpenFlags::kCreate |
+                                               fuchsia_io::wire::OpenFlags::kRightWritable),
                          channel0.release());
       if (status != ZX_OK) {
          printf("fdio_open(%s) failed: %d\n", files[i].ptr, status);
