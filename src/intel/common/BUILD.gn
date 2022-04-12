@@ -29,6 +29,7 @@ config("common_config") {
   # Suppress warnings the mesa code doesn't comply with.
   cflags = [ "-Wno-conversion" ]
   cflags += [ "-Wno-unused-but-set-variable" ]
+  cflags += [ "-Wno-strict-prototypes" ]
 }
 
 mesa_source_set("common") {

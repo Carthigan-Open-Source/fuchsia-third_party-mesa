@@ -141,7 +141,10 @@ mesa_source_set("util") {
   } else {
     sources += [ "anon_file.c" ]
   }
-  configs = [ "//build/config:Wno-conversion" ]
+  configs = [
+    "//build/config:Wno-conversion",
+    "//build/config:Wno-strict-prototypes",
+  ]
 }
 
 mesa_python_stdout_to_file_action("format_srgb") {
