@@ -338,7 +338,7 @@ int anv_gem_get_context_param(anv_device_handle_t handle, int context, uint32_t 
    magma_status_t status;
    switch (param) {
    case I915_CONTEXT_PARAM_GTT_SIZE:
-      status = magma_query2((magma_device_t)handle, kMagmaIntelGenQueryGttSize, value);
+      status = magma_query((magma_device_t)handle, kMagmaIntelGenQueryGttSize, NULL, value);
       if (status != MAGMA_STATUS_OK) {
          mesa_logd("magma_query failed: %d", status);
          return -1;
@@ -854,8 +854,8 @@ int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
 int anv_gem_query_timestamp(anv_device_handle_t device, struct anv_timestamp_query* query_out)
 {
    magma_handle_t handle;
-   magma_status_t status = magma_query_returns_buffer2((magma_device_t)device,
-      kMagmaIntelGenQueryTimestamp, &handle);
+   magma_status_t status = magma_query((magma_device_t)device,
+      kMagmaIntelGenQueryTimestamp, &handle, NULL);
    if (status != MAGMA_STATUS_OK) {
       mesa_logd("magma_query_returns_buffer2 failed: %d", status);
       return -1;
