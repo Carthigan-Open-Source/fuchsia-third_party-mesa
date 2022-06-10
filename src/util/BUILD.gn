@@ -134,8 +134,8 @@ mesa_source_set("util") {
     ]
     deps += [
       "$mesa_build_root/src/os",
+      "//sdk/lib/zxio",
       "//zircon/public/lib/zx",
-      "//zircon/system/ulib/zxio",
       "//zircon/system/ulib/syslog:syslog-static",
     ]
   } else {
