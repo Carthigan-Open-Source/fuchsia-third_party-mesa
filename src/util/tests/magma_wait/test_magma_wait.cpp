@@ -28,7 +28,7 @@
 #include <lib/fdio/directory.h>
 #include <lib/zx/channel.h>
 
-#include "util/magma_wait.h"
+#include "util/magma/magma_wait.h"
 #include "gtest/gtest.h"
 
 inline constexpr int64_t ms_to_ns(int64_t ms) { return ms * 1000000ull; }

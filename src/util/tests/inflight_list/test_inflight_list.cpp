@@ -25,7 +25,7 @@
 #include <lib/zx/channel.h>
 #include <time.h>
 
-#include "util/inflight_list.h"
+#include "util/magma/inflight_list.h"
 #include "gtest/gtest.h"
 
 inline constexpr int64_t ms_to_ns(int64_t ms) { return ms * 1000000ull; }

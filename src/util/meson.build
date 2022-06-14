@@ -139,8 +139,10 @@ files_mesa_util = files(
 
 if with_backend_magma
   files_mesa_util += [
-    'magma_wait.c',
-    'inflight_list.c'
+    'magma/magma_wait.c',
+    'magma/inflight_list.c',
+    'magma/u_magma.c',
+    'magma/u_magma_map.c',
   ]
 endif
 

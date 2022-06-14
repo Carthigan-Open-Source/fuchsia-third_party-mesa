@@ -463,12 +463,9 @@ void anv_loge_v(const char *format, va_list va);
 #if defined(USE_MAGMA)
 // magma_semaphore_t
 typedef uint64_t anv_syncobj_handle_t;
-// magma_device_t
-typedef uint64_t anv_device_handle_t;
 #else
 // fds.
 typedef int anv_syncobj_handle_t;
-typedef int anv_device_handle_t;
 #endif
 
 /* Extra ANV-defined BO flags which won't be passed to the kernel */
@@ -881,11 +878,6 @@ struct anv_queue_family {
 
 #define ANV_MAX_QUEUE_FAMILIES 3
 
-#if defined(USE_MAGMA)
-VkResult anv_magma_open_device_handle(const char* path, anv_device_handle_t* device);
-void anv_magma_release_device_handle(anv_device_handle_t device);
-#endif
-
 struct anv_memory_type {
    /* Standard bits passed on to the client */
    VkMemoryPropertyFlags   propertyFlags;
@@ -1018,11 +1010,7 @@ struct anv_physical_device {
     struct disk_cache *                         disk_cache;
 
     struct wsi_device                       wsi_device;
-#if defined(USE_MAGMA)
-    anv_device_handle_t                         magma_device;
-#else
     int                                         local_fd;
-#endif
     int                                         master_fd;
     struct drm_i915_query_engine_info *         engine_info;
 
@@ -1233,11 +1221,7 @@ struct anv_device {
     struct gen_device_info                      info;
     struct isl_device                           isl_dev;
     int                                         context_id;
-#if defined(USE_MAGMA)
-    anv_device_handle_t                         handle;
-#else
     int                                         fd;
-#endif
     bool                                        can_chain_batches;
     bool                                        robust_buffer_access;
     bool                                        has_thread_submit;
@@ -1516,20 +1500,20 @@ int anv_gem_create_context_engines(struct anv_device *device,
                                    const struct drm_i915_query_engine_info *info,
                                    int num_engines,
                                    uint16_t *engine_classes);
-bool anv_gem_has_context_priority(anv_device_handle_t fd);
+bool anv_gem_has_context_priority(int fd);
 int anv_gem_destroy_context(struct anv_device *device, int context);
-int anv_gem_set_context_param(anv_device_handle_t handle, int context, uint32_t param,
+int anv_gem_set_context_param(int fd, int context, uint32_t param,
                               uint64_t value);
-int anv_gem_get_context_param(anv_device_handle_t handle, int context, uint32_t param,
+int anv_gem_get_context_param(int fd, int context, uint32_t param,
                               uint64_t* value);
-int anv_gem_get_param(anv_device_handle_t fd, uint32_t param);
-uint64_t anv_gem_get_drm_cap(anv_device_handle_t fd, uint32_t capability);
+int anv_gem_get_param(int fd, uint32_t param);
+uint64_t anv_gem_get_drm_cap(int fd, uint32_t capability);
 int anv_gem_get_tiling(struct anv_device *device, uint32_t gem_handle);
-bool anv_gem_get_bit6_swizzle(anv_device_handle_t fd, uint32_t tiling);
-int anv_gem_context_get_reset_stats(anv_device_handle_t fd, int context,
+bool anv_gem_get_bit6_swizzle(int fd, uint32_t tiling);
+int anv_gem_context_get_reset_stats(int fd, int context,
                                     uint32_t *active, uint32_t *pending);
 int anv_gem_handle_to_fd(struct anv_device *device, uint32_t gem_handle);
-int anv_gem_reg_read(anv_device_handle_t fd, uint32_t offset, uint64_t *result);
+int anv_gem_reg_read(int fd, uint32_t offset, uint64_t *result);
 uint32_t anv_gem_fd_to_handle(struct anv_device *device, int fd);
 int anv_gem_set_caching(struct anv_device *device, uint32_t gem_handle, uint32_t caching);
 int anv_gem_set_domain(struct anv_device *device, uint32_t gem_handle,
@@ -1544,7 +1528,7 @@ int anv_gem_syncobj_export_sync_file(struct anv_device *device,
 int anv_gem_syncobj_import_sync_file(struct anv_device *device,
                                      anv_syncobj_handle_t handle, int fd);
 void anv_gem_syncobj_reset(struct anv_device *device, anv_syncobj_handle_t handle);
-bool anv_gem_supports_syncobj_wait(anv_device_handle_t fd);
+bool anv_gem_supports_syncobj_wait(int fd);
 int anv_gem_syncobj_wait(struct anv_device *device,
                          anv_syncobj_handle_t *handles, uint32_t num_handles,
                          int64_t abs_timeout_ns, bool wait_all);
@@ -1571,7 +1555,7 @@ struct anv_timestamp_query {
   uint64_t device_timestamp;
 };
 
-int anv_gem_query_timestamp(anv_device_handle_t device, struct anv_timestamp_query* query_out);
+int anv_gem_query_timestamp(int fd, struct anv_timestamp_query* query_out);
 #endif
 
 int anv_gem_import_fuchsia_buffer(struct anv_device *device, uint32_t handle, uint32_t* buffer_out, uint64_t* size_out);

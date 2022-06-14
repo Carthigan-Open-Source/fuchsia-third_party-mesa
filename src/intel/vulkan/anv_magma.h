@@ -41,9 +41,11 @@
                           ##__VA_ARGS__),                                                          \
     ret : ret)
 
+struct u_magma_map;
+
 struct anv_connection {
    magma_connection_t connection;
-   struct BufferMap* buffer_map;
+   struct u_magma_map* buffer_map;
    magma_handle_t notification_channel;
 };
 

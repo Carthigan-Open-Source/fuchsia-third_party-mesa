@@ -61,6 +61,9 @@ intel_48b_address(uint64_t v)
 /**
  * Call ioctl, restarting if it is interupted
  */
+#if defined(USE_MAGMA)
+int intel_ioctl(int fd, unsigned long request, void *arg);
+#else
 static inline int
 intel_ioctl(int fd, unsigned long request, void *arg)
 {
@@ -71,13 +74,8 @@ intel_ioctl(int fd, unsigned long request, void *arg)
     } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
     return ret;
 }
+#endif /* USE_MAGMA */
 
-#if defined(USE_MAGMA)
-bool intel_gem_supports_syncobj_wait(uintptr_t handle);
-#else
 bool intel_gem_supports_syncobj_wait(int fd);
-#endif
-
-bool intel_getparam(uintptr_t handle, uint32_t param, int* value_out);
 
 #endif /* INTEL_GEM_H */

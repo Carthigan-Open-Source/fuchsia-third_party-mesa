@@ -29,6 +29,7 @@
 #include <fcntl.h>
 #if defined(USE_MAGMA)
 #include "util/os_dirent.h"
+#include "util/magma/u_magma.h"
 #else
 #include <xf86drm.h>
 #endif
@@ -115,7 +116,7 @@ compiler_perf_log(void *data, const char *fmt, ...)
    va_end(args);
 }
 
-static uint64_t anv_compute_heap_size(anv_device_handle_t fd, uint64_t gtt_size)
+static uint64_t anv_compute_heap_size(int fd, uint64_t gtt_size)
 {
    /* Query the total ram from the system */
    uint64_t total_ram;
@@ -364,7 +365,7 @@ anv_init_meminfo(struct anv_physical_device *device, int fd)
 }
 
 static VkResult
-anv_physical_device_init_heaps(struct anv_physical_device *device, anv_device_handle_t fd)
+anv_physical_device_init_heaps(struct anv_physical_device *device, int fd)
 {
    if (anv_gem_get_context_param(fd, 0, I915_CONTEXT_PARAM_GTT_SIZE,
                                  &device->gtt_size) == -1) {
@@ -688,10 +689,10 @@ anv_physical_device_try_create(struct anv_instance *instance,
    brw_process_intel_debug_variable();
 
 #if defined(USE_MAGMA)
-   anv_device_handle_t fd;
-   result = anv_magma_open_device_handle(path, &fd);
-   if (result != VK_SUCCESS)
-      return vk_error(VK_ERROR_INCOMPATIBLE_DRIVER);
+   int fd = u_magma_open(path);
+   if (fd < 0)
+      return vk_errorfi(instance, NULL, VK_ERROR_INCOMPATIBLE_DRIVER,
+                        "Unable to open device %s", path);
 #else
    int fd;
    fd = open(path, O_RDWR | O_CLOEXEC);
@@ -968,11 +969,7 @@ anv_physical_device_try_create(struct anv_instance *instance,
 
    get_device_extensions(device, &device->vk.supported_extensions);
 
-#if defined(USE_MAGMA)
-   device->magma_device = fd;
-#else
    device->local_fd = fd;
-#endif
 
    anv_genX(&device->info, init_physical_device_state)(device);
 
@@ -991,7 +988,7 @@ fail_alloc:
    vk_free(&instance->vk.alloc, device);
 fail_fd:
 #if defined(USE_MAGMA)
-   anv_magma_release_device_handle(fd);
+   u_magma_close(fd);
 #else
    close(fd);
 #endif
@@ -1010,7 +1007,7 @@ anv_physical_device_destroy(struct anv_physical_device *device)
    ralloc_free(device->compiler);
    ralloc_free(device->perf);
 #if defined(USE_MAGMA)
-   anv_magma_release_device_handle(device->magma_device);
+   u_magma_close(device->local_fd);
 #else
    close(device->local_fd);
 #endif
@@ -3136,18 +3133,15 @@ VkResult anv_CreateDevice(
    device->_lost = false;
 
 #if defined(USE_MAGMA)
-   result = anv_magma_open_device_handle(physical_device->path, &device->handle);
-   if (result != VK_SUCCESS) {
-      goto fail_device;
-   }
+   device->fd = u_magma_open(physical_device->path);
 #else
    /* XXX(chadv): Can we dup() physicalDevice->fd here? */
    device->fd = open(physical_device->path, O_RDWR | O_CLOEXEC);
+#endif
    if (device->fd == -1) {
       result = vk_error(VK_ERROR_INITIALIZATION_FAILED);
       goto fail_device;
    }
-#endif
 
 #if defined(USE_MAGMA)
    if (anv_gem_connect(device) != 0) {
@@ -3252,15 +3246,9 @@ VkResult anv_CreateDevice(
     * is returned.
     */
    if (physical_device->has_context_priority) {
-#if defined(USE_MAGMA)
-      int err =
-          anv_gem_set_context_param(device->handle, device->context_id, I915_CONTEXT_PARAM_PRIORITY,
-                                    vk_priority_to_gen(priority));
-#else
       int err = anv_gem_set_context_param(device->fd, device->context_id,
                                           I915_CONTEXT_PARAM_PRIORITY,
                                           vk_priority_to_gen(priority));
-#endif
       if (err != 0 && priority > VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT) {
          result = vk_error(VK_ERROR_NOT_PERMITTED_EXT);
          goto fail_vmas;
@@ -3475,7 +3463,7 @@ VkResult anv_CreateDevice(
    anv_gem_destroy_context(device, device->context_id);
  fail_fd:
 #if defined(USE_MAGMA)
-    anv_magma_release_device_handle(device->handle);
+    u_magma_close(device->fd);
 #else
     close(device->fd);
 #endif
@@ -3555,7 +3543,7 @@ void anv_DestroyDevice(
       intel_batch_decode_ctx_finish(&device->decoder_ctx);
 
 #if defined(USE_MAGMA)
-   anv_magma_release_device_handle(device->handle);
+   u_magma_close(device->fd);
 #else
    close(device->fd);
 #endif
@@ -3691,13 +3679,8 @@ anv_device_query_status(struct anv_device *device)
       return VK_ERROR_DEVICE_LOST;
 
    uint32_t active, pending;
-#if USE_MAGMA
-   int ret = anv_gem_context_get_reset_stats(device->handle, device->context_id,
-                                             &active, &pending);
-#else
    int ret = anv_gem_context_get_reset_stats(device->fd, device->context_id,
                                              &active, &pending);
-#endif
    if (ret == -1) {
       /* We don't know the real error. */
       return anv_device_set_lost(device, "get_reset_stats failed: %m");
@@ -4999,7 +4982,7 @@ VkResult anv_GetCalibratedTimestampsEXT(
 
 #if USE_MAGMA
    struct anv_timestamp_query query = {};
-   ret = anv_gem_query_timestamp(device->handle, &query);
+   ret = anv_gem_query_timestamp(device->fd, &query);
    assert(ret == 0);
    query_ptr = &query;
 #endif

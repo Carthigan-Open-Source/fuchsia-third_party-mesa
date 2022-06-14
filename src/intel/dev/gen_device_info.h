@@ -351,13 +351,7 @@ gen_device_info_timebase_scale(const struct gen_device_info *devinfo,
    return (1000000000ull * gpu_timestamp) / devinfo->timestamp_frequency;
 }
 
-#if defined(USE_MAGMA)
-typedef uint64_t device_info_handle_t;
-#else
-typedef int device_info_handle_t;
-#endif
-
-bool gen_get_device_info_from_fd(device_info_handle_t fd, struct gen_device_info* devinfo);
+bool gen_get_device_info_from_fd(int fh, struct gen_device_info *devinfo);
 bool gen_get_device_info_from_pci_id(int pci_id,
                                      struct gen_device_info *devinfo);
 int gen_get_aperture_size(int fd, uint64_t *size);

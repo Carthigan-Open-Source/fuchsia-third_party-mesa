@@ -23,7 +23,7 @@
 
 #include "anv_magma.h"
 #include "common/intel_gem.h"
-#include "util/inflight_list.h"
+#include "util/magma/inflight_list.h"
 #include "util/log.h"
 #include <assert.h>
 #include <chrono>

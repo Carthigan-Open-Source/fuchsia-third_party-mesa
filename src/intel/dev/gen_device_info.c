@@ -1209,9 +1209,22 @@ update_from_masks(struct gen_device_info *devinfo, uint32_t slice_mask,
    return true;
 }
 
-static bool getparam(device_info_handle_t fd, uint32_t param, int* value)
+static bool
+getparam(int fd, uint32_t param, int *value)
 {
-   return intel_getparam(fd, param, value);
+   int tmp;
+
+   struct drm_i915_getparam gp = {
+      .param = param,
+      .value = &tmp,
+   };
+
+   int ret = intel_ioctl(fd, DRM_IOCTL_I915_GETPARAM, &gp);
+   if (ret != 0)
+      return false;
+
+   *value = tmp;
+   return true;
 }
 
 bool
@@ -1294,7 +1307,8 @@ gen_get_device_name(int devid)
  * for gfx8/gfx9, SLICE_MASK/SUBSLICE_MASK can be used to compute the topology
  * (kernel 4.13+)
  */
-static bool getparam_topology(struct gen_device_info* devinfo, device_info_handle_t fd)
+static bool
+getparam_topology(struct gen_device_info *devinfo, int fd)
 {
    int slice_mask = 0;
    if (!getparam(fd, I915_PARAM_SLICE_MASK, &slice_mask))
@@ -1311,7 +1325,7 @@ static bool getparam_topology(struct gen_device_info* devinfo, device_info_handl
    return update_from_masks(devinfo, slice_mask, subslice_mask, n_eus);
 
  maybe_warn:
-#if !USE_MAGMA
+#if !defined(USE_MAGMA)
    /* Only with Gfx8+ are we starting to see devices with fusing that can only
     * be detected at runtime.
     */
@@ -1325,7 +1339,8 @@ static bool getparam_topology(struct gen_device_info* devinfo, device_info_handl
 /**
  * preferred API for updating the topology in devinfo (kernel 4.17+)
  */
-static bool query_topology(struct gen_device_info* devinfo, device_info_handle_t fd)
+static bool
+query_topology(struct gen_device_info *devinfo, int fd)
 {
    struct drm_i915_query_item item = {
       .query_id = DRM_I915_QUERY_TOPOLOGY_INFO,
@@ -1372,7 +1387,7 @@ gen_get_aperture_size(int fd, uint64_t *size)
 static bool
 gen_has_get_tiling(int fd)
 {
-#if USE_MAGMA
+#if defined(USE_MAGMA)
    return false;
 #endif
    int ret;
@@ -1400,7 +1415,7 @@ gen_has_get_tiling(int fd)
 }
 
 bool
-gen_get_device_info_from_fd(device_info_handle_t fd, struct gen_device_info *devinfo)
+gen_get_device_info_from_fd(int fd, struct gen_device_info *devinfo)
 {
    int devid = 0;
 

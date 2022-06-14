@@ -24,6 +24,7 @@ import("../../mesa.gni")
 config("util_public_config") {
   include_dirs = [
     "$mesa_build_root/src",
+    "$mesa_build_root/src/util",
     "$mesa_build_root/src/gallium/auxiliary/",
     "$mesa_build_root/src/gallium/include/",
   ]
@@ -43,11 +44,13 @@ mesa_source_set("headers") {
     "futex.h",
     "half_float.h",
     "hash_table.h",
-    "inflight_list.h",
     "list.h",
     "log.h",
     "macros.h",
-    "magma_wait.h",
+    "magma/inflight_list.h",
+    "magma/magma_wait.h",
+    "magma/u_magma.h",
+    "magma/u_magma_map.h",
     "memstream.h",
     "mesa-sha1.h",
     "os_dirent.h",
@@ -78,7 +81,6 @@ mesa_source_set("headers") {
 
 mesa_source_set("util") {
   include_dirs = [
-    "$mesa_build_root/src/util",
     "$mesa_build_root/src/mesa/",
     "$mesa_build_root/src/mapi/",
     "$mesa_build_root/src/gallium/auxiliary/",
@@ -102,9 +104,11 @@ mesa_source_set("util") {
     "fast_idiv_by_const.c",
     "half_float.c",
     "hash_table.c",
-    "inflight_list.c",
     "log.c",
-    "magma_wait.c",
+    "magma/inflight_list.c",
+    "magma/magma_wait.c",
+    "magma/u_magma.c",
+    "magma/u_magma_map.c",
     "memstream.c",
     "mesa-sha1.c",
     "os_file.c",

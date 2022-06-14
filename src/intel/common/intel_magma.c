@@ -23,14 +23,16 @@
 
 #include "intel_gem.h"
 #include "drm-uapi/i915_drm.h"
+#include "magma/u_magma.h"
 #include <assert.h>
-#include <magma.h>
 #include <magma_intel_gen_defs.h>
 
-bool intel_getparam(uintptr_t handle, uint32_t param, int* value_out)
+static bool intel_getparam(int fd, uint32_t param, int* value_out)
 {
    magma_status_t status = MAGMA_STATUS_OK;
    uint64_t value;
+
+   magma_device_t handle = u_magma_device_from_fd(fd);
 
    switch (param) {
      case I915_PARAM_CHIPSET_ID:
@@ -69,3 +71,18 @@ bool intel_getparam(uintptr_t handle, uint32_t param, int* value_out)
    assert(*value_out == value);
    return true;
 }
+
+int intel_ioctl(int fd, unsigned long request, void *arg)
+{
+   int ret = -1;
+
+   if (request == DRM_IOCTL_I915_GETPARAM) {
+      struct drm_i915_getparam* getparam = (struct drm_i915_getparam*)arg;
+
+      ret = intel_getparam(fd, getparam->param, getparam->value) ? 0 : -1;
+   }
+
+   return ret;
+}
+
+bool intel_gem_supports_syncobj_wait(int fd) { return true; }

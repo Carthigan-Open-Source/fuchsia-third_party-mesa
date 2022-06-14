@@ -1,5 +1,5 @@
 /*
- * Copyright © 2020 Google, LLC
+ * Copyright © 2022 Google, LLC
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -21,29 +21,32 @@
  * IN THE SOFTWARE.
  */
 
-#ifndef ANV_MAGMA_MAP_H
-#define ANV_MAGMA_MAP_H
+#ifndef U_MAGMA_MAP_H
+#define U_MAGMA_MAP_H
 
 #include "util/sparse_array.h"
 #include <stdatomic.h>
 
-struct BufferMapEntry {
-   struct anv_magma_buffer* buffer;
-   uint32_t gem_handle;
+/* Maps 32bit handles to 64bit objects.
+ * Thread-safe because it uses util_sparse_array.
+ */
+
+struct u_magma_map_entry {
+   uintptr_t object;
+   uint32_t handle;
    uint32_t free_index;
 };
 
-/* This is used to assign 32 bit gem handles to magma buffers. */
-struct BufferMap {
+struct u_magma_map {
    struct util_sparse_array array;
    struct util_sparse_array_free_list free_list;
    atomic_uint next_index;
 };
 
-void BufferMap_Init(struct BufferMap* map);
-void BufferMap_Release(struct BufferMap* map);
-void BufferMap_Get(struct BufferMap* map, struct BufferMapEntry** entry_out);
-void BufferMap_Put(struct BufferMap* map, uint32_t gem_handle);
-void BufferMap_Query(struct BufferMap* map, uint32_t gem_handle, struct BufferMapEntry** entry_out);
+void u_magma_map_init(struct u_magma_map* map);
+void u_magma_map_release(struct u_magma_map* map);
+void u_magma_map_put(struct u_magma_map* map, uint32_t handle);
+struct u_magma_map_entry* u_magma_map_get(struct u_magma_map* map);
+struct u_magma_map_entry* u_magma_map_query(struct u_magma_map* map, uint32_t handle);
 
-#endif /* ANV_MAGMA_MAP_H */
+#endif /* U_MAGMA_MAP_H */
