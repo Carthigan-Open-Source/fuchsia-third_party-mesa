@@ -25,6 +25,7 @@
 
 #include "u_magma_map.h"
 
+#include <assert.h>
 #include <pthread.h>
 
 #if defined(__linux__)
@@ -69,19 +70,28 @@ int u_magma_open(const char* path)
       }
    }
 #endif
-   struct u_magma_map_entry* entry_ptr = u_magma_map_get(&s_device_map);
 
-   entry_ptr->object = device;
-
-   return entry_ptr->handle;
+   return u_magma_map_get(&s_device_map, device);
 }
 
 void u_magma_close(int fd) {
+   assert(fd >= 0);
+
+   uint64_t object;
+   if (!u_magma_map_query(&s_device_map, fd, &object))
+      return;
+
+   magma_device_release((magma_device_t)object);
+
    u_magma_map_put(&s_device_map, fd);
 }
 
 magma_device_t u_magma_device_from_fd(int fd) {
-   struct u_magma_map_entry* entry_ptr = u_magma_map_query(&s_device_map, fd);
+   assert(fd >= 0);
 
-   return entry_ptr->object;
+   uint64_t object;
+   if (!u_magma_map_query(&s_device_map, fd, &object))
+      return 0;
+
+   return (magma_device_t) object;
 }

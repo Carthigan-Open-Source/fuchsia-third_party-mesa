@@ -22,18 +22,28 @@
  */
 
 #include "u_magma_map.h"
+#include "util/u_atomic.h"
 #include <stddef.h>
+
+static const uint32_t kInvalidHandle = 0;
+
+struct u_magma_map_entry {
+   uint64_t object;
+   uint32_t handle;
+   uint32_t free_index;
+   bool     valid;
+};
 
 void u_magma_map_init(struct u_magma_map* map)
 {
    size_t node_size = 8;  /* grows as necessary */
-   uint32_t sentinel = 0; /* invalid handle */
+   uint32_t sentinel = kInvalidHandle;
 
    util_sparse_array_init(&map->array, sizeof(struct u_magma_map_entry), node_size);
    util_sparse_array_free_list_init(&map->free_list, &map->array, sentinel,
                                     offsetof(struct u_magma_map_entry, free_index));
 
-   map->next_index = 1;
+   map->current_handle = kInvalidHandle;
 }
 
 void u_magma_map_release(struct u_magma_map* map)
@@ -44,30 +54,55 @@ void u_magma_map_release(struct u_magma_map* map)
    util_sparse_array_finish(&map->array);
 }
 
-struct u_magma_map_entry* u_magma_map_get(struct u_magma_map* map)
+uint32_t u_magma_map_get(struct u_magma_map* map, uint64_t object)
 {
    struct u_magma_map_entry* entry;
    entry = util_sparse_array_free_list_pop_elem(&map->free_list);
-   if (entry)
-      return entry;
 
-   uint32_t handle = atomic_fetch_add(&map->next_index, 1);
+   if (!entry) {
+      uint32_t handle = p_atomic_inc_return(&map->current_handle);
 
-   entry = util_sparse_array_get(&map->array, handle);
+      entry = util_sparse_array_get(&map->array, handle);
 
-   entry->handle = handle;
+      entry->handle = handle;
+   }
 
-   return entry;
+   entry->object = object;
+   entry->valid = true;
+
+   return entry->handle;
 }
 
-struct u_magma_map_entry* u_magma_map_query(struct u_magma_map* map, uint32_t handle)
-{
+static struct u_magma_map_entry* query(struct u_magma_map* map, uint32_t handle) {
+   if (handle == kInvalidHandle)
+      return NULL;
+
    struct u_magma_map_entry* entry = util_sparse_array_get(&map->array, handle);
-   assert(entry->handle == handle);
-   return entry;
+   if (entry->valid)
+      return entry;
+
+   // We may have just allocated a node;
+   // it will be reused when current_handle reaches handle.
+   return NULL;
+}
+
+bool u_magma_map_query(struct u_magma_map* map, uint32_t handle, uint64_t* object_out)
+{
+   struct u_magma_map_entry* entry = query(map, handle);
+   if (!entry)
+      return false;
+
+   *object_out = entry->object;
+   return true;
 }
 
 void u_magma_map_put(struct u_magma_map* map, uint32_t handle)
 {
+   struct u_magma_map_entry* entry = query(map, handle);
+   assert(entry);
+   assert(entry->valid);
+
+   entry->valid = false;
+
    util_sparse_array_free_list_push(&map->free_list, &handle, 1);
 }

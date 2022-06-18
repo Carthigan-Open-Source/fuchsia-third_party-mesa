@@ -56,12 +56,18 @@ static magma_connection_t magma_connection(struct anv_device* device)
    return device->connection->connection;
 }
 
-static inline struct anv_magma_buffer* get_buffer_object(struct u_magma_map_entry* entry) {
-   return (struct anv_magma_buffer*) entry->object;
+static inline struct anv_magma_buffer* get_buffer_object(struct u_magma_map* map, uint32_t handle)
+{
+   uint64_t object;
+   if (!u_magma_map_query(map, handle, &object))
+      return NULL;
+   return (struct anv_magma_buffer*) object;
 }
 
-static inline void set_buffer_object(struct u_magma_map_entry* entry, struct anv_magma_buffer* buffer_object) {
-   entry->object = (uintptr_t) buffer_object;
+static inline uint32_t new_buffer_handle(struct u_magma_map* map,
+   struct anv_magma_buffer* buffer_object)
+{
+   return u_magma_map_get(map, (uintptr_t) buffer_object);
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -107,30 +113,28 @@ uint32_t anv_gem_create(struct anv_device* device, uint64_t size)
       return 0;
    }
 
-   struct u_magma_map_entry* entry = u_magma_map_get(device->connection->buffer_map);
-
    struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(device->connection, buffer);
 
-   set_buffer_object(entry, buffer_object);
+   uint32_t gem_handle = new_buffer_handle(device->connection->buffer_map, buffer_object);
 
    LOG_VERBOSE("magma_create_buffer size 0x%" PRIu64 " returning buffer %" PRIu64 " gem_handle %u", magma_size,
-               buffer_object->id, entry->handle);
+               buffer_object->id, gem_handle);
 
-   return entry->handle;
+   return gem_handle;
 }
 
 void anv_gem_close(struct anv_device* device, uint32_t gem_handle)
 {
    LOG_VERBOSE("anv_gem_close gem_handle %u", gem_handle);
 
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-   if (!entry) {
+   struct anv_magma_buffer* buffer = get_buffer_object(
+      device->connection->buffer_map, gem_handle);
+   if (!buffer) {
       mesa_logd("Unknown gem handle: %u", gem_handle);
       return;
    }
 
-   AnvMagmaReleaseBuffer(device->connection, get_buffer_object(entry));
+   AnvMagmaReleaseBuffer(device->connection, buffer);
 
    u_magma_map_put(device->connection->buffer_map, gem_handle);
 }
@@ -171,14 +175,13 @@ void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offs
 {
    assert(flags == 0);
 
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-   if (!entry) {
+   struct anv_magma_buffer* buffer_object = get_buffer_object(
+      device->connection->buffer_map, gem_handle);
+   if (!buffer_object) {
       mesa_logd("Unknown gem handle: %u", gem_handle);
       return MAP_FAILED;
    }
 
-   struct anv_magma_buffer* buffer_object = get_buffer_object(entry);
    magma_buffer_t buffer = buffer_object->buffer;
 
    magma_handle_t handle;
@@ -192,7 +195,6 @@ void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offs
 
    LOG_VERBOSE("anv_gem_mmap gem_handle %u buffer %" PRIu64 " offset %" PRIu64 " size 0x%" PRIx64 " returning %p",
                gem_handle, buffer_object->id, offset, size, addr);
-
    return addr;
 }
 
@@ -245,14 +247,12 @@ int anv_gem_set_domain(struct anv_device* device, uint32_t gem_handle, uint32_t 
  */
 int anv_gem_wait(struct anv_device* device, uint32_t gem_handle, int64_t* timeout_ns)
 {
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-   if (!entry) {
-      mesa_logd("Unknown gem handle: %u", gem_handle);
+   struct anv_magma_buffer* buffer_object = get_buffer_object(
+      device->connection->buffer_map, gem_handle);
+   if (!buffer_object) {
+      mesa_logi("Unknown gem handle: %u", gem_handle);
       return -1;
    }
-
-   struct anv_magma_buffer* buffer_object = get_buffer_object(entry);
 
    LOG_VERBOSE("anv_gem_wait gem_handle %u buffer_id %" PRIu64 " timeout_ns %" PRIu64, gem_handle,
                buffer_object->id, *timeout_ns);
@@ -278,15 +278,15 @@ int anv_gem_busy(struct anv_device* device, uint32_t gem_handle)
 {
    LOG_VERBOSE("anv_gem_busy gem_handle %u", gem_handle);
 
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-   if (!entry) {
-      mesa_logd("Unknown gem handle: %u", gem_handle);
+   struct anv_magma_buffer* buffer_object = get_buffer_object(
+      device->connection->buffer_map, gem_handle);
+   if (!buffer_object) {
+      mesa_logi("Unknown gem handle: %u", gem_handle);
       return -1;
    }
 
    magma_status_t status =
-       AnvMagmaConnectionWait(device->connection, get_buffer_object(entry)->id, 0 /*timeout_ns*/);
+       AnvMagmaConnectionWait(device->connection, buffer_object->id, 0 /*timeout_ns*/);
    switch (status) {
    case MAGMA_STATUS_TIMED_OUT:
       return 1;
@@ -325,14 +325,14 @@ int anv_gem_execbuffer(struct anv_device* device, struct drm_i915_gem_execbuffer
    for (uint32_t i = 0; i < execbuf->buffer_count; i++) {
       uint32_t gem_handle = exec_objects[i].handle;
 
-      struct u_magma_map_entry* entry;
-      entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-      if (!entry) {
-         mesa_logd("Unknown gem handle: %u", gem_handle);
+      struct anv_magma_buffer* buffer_object = get_buffer_object(
+         device->connection->buffer_map, gem_handle);
+      if (!buffer_object) {
+         mesa_logi("Unknown gem handle: %u", gem_handle);
          return -1;
       }
 
-      buffers[i] = get_buffer_object(entry);
+      buffers[i] = buffer_object;
    }
 
    return AnvMagmaConnectionExec(device->connection, device->context_id, execbuf, buffers);
@@ -396,16 +396,16 @@ int anv_gem_destroy_context(struct anv_device* device, int context_id)
 
 int anv_gem_handle_to_fd(struct anv_device* device, uint32_t gem_handle)
 {
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-   if (!entry) {
-      mesa_logd("Unknown gem handle: %u", gem_handle);
+   struct anv_magma_buffer* buffer_object = get_buffer_object(
+      device->connection->buffer_map, gem_handle);
+   if (!buffer_object) {
+      mesa_logi("Unknown gem handle: %u", gem_handle);
       return -1;
    }
 
    uint32_t handle = 0;
    magma_status_t result = magma_export(magma_connection(device),
-      get_buffer_object(entry)->buffer, &handle);
+      buffer_object->buffer, &handle);
 
    assert(result == MAGMA_STATUS_OK);
 
@@ -419,14 +419,11 @@ uint32_t anv_gem_fd_to_handle(struct anv_device* device, int fd)
    magma_status_t result = magma_import(magma_connection(device), handle, &buffer);
    assert(result == MAGMA_STATUS_OK);
 
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_get(device->connection->buffer_map);
-
    struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(device->connection, buffer);
 
-   set_buffer_object(entry, buffer_object);
+   uint32_t gem_handle = new_buffer_handle(device->connection->buffer_map, buffer_object);
 
-   return entry->handle;
+   return gem_handle;
 }
 
 int anv_gem_context_get_reset_stats(int fd, int context, uint32_t* active, uint32_t* pending)
@@ -447,15 +444,12 @@ int anv_gem_import_fuchsia_buffer(struct anv_device* device, uint32_t handle,
       return -EINVAL;
    }
 
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_get(device->connection->buffer_map);
-
    struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(device->connection, buffer);
 
-   set_buffer_object(entry, buffer_object);
+   uint32_t gem_handle = new_buffer_handle(device->connection->buffer_map, buffer_object);
 
    *size_out = magma_get_buffer_size(buffer);
-   *gem_handle_out = entry->handle;
+   *gem_handle_out = gem_handle;
 
    return 0;
 }
@@ -476,12 +470,12 @@ anv_GetMemoryZirconHandleFUCHSIA(VkDevice vk_device,
 
    uint32_t gem_handle = memory->bo->gem_handle;
 
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-   assert(entry);
+   struct anv_magma_buffer* buffer_object = get_buffer_object(
+      device->connection->buffer_map, gem_handle);
+   assert(buffer_object);
 
    magma_status_t result = magma_export(magma_connection(device),
-      get_buffer_object(entry)->buffer, pHandle);
+      buffer_object->buffer, pHandle);
    assert(result == MAGMA_STATUS_OK);
 
    return VK_SUCCESS;
@@ -764,30 +758,27 @@ uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
       return 0;
    }
 
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_get(device->connection->buffer_map);
-
    struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(device->connection, image);
 
-   set_buffer_object(entry, buffer_object);
+   uint32_t gem_handle = new_buffer_handle(device->connection->buffer_map, buffer_object);
 
    LOG_VERBOSE("magma_virt_create_image returning image buffer %" PRIu64 " gem_handle %u",
-               buffer_object->id, entry->handle);
+               buffer_object->id, gem_handle);
 
-   return entry->handle;
+   return gem_handle;
 }
 
 int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
    uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out, bool* is_cache_coherent_out)
 {
-   struct u_magma_map_entry* entry;
-   entry = u_magma_map_query(device->connection->buffer_map, gem_handle);
-   if (!entry) {
-      mesa_logd("Unknown gem handle: %u", gem_handle);
+   struct anv_magma_buffer* buffer_object = get_buffer_object(
+      device->connection->buffer_map, gem_handle);
+   if (!buffer_object) {
+      mesa_logi("Unknown gem handle: %u", gem_handle);
       return -EINVAL;
    }
 
-   magma_buffer_t image = get_buffer_object(entry)->buffer;
+   magma_buffer_t image = buffer_object->buffer;
    magma_image_info_t info;
 
    magma_status_t status = magma_virt_get_image_info(magma_connection(device), image, &info);

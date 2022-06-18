@@ -25,28 +25,33 @@
 #define U_MAGMA_MAP_H
 
 #include "util/sparse_array.h"
-#include <stdatomic.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Maps 32bit handles to 64bit objects.
  * Thread-safe because it uses util_sparse_array.
  */
 
-struct u_magma_map_entry {
-   uintptr_t object;
-   uint32_t handle;
-   uint32_t free_index;
-};
-
 struct u_magma_map {
    struct util_sparse_array array;
    struct util_sparse_array_free_list free_list;
-   atomic_uint next_index;
+   uint32_t current_handle;
 };
 
 void u_magma_map_init(struct u_magma_map* map);
 void u_magma_map_release(struct u_magma_map* map);
 void u_magma_map_put(struct u_magma_map* map, uint32_t handle);
-struct u_magma_map_entry* u_magma_map_get(struct u_magma_map* map);
-struct u_magma_map_entry* u_magma_map_query(struct u_magma_map* map, uint32_t handle);
+
+/* Returns the handle. */
+uint32_t u_magma_map_get(struct u_magma_map* map, uint64_t object);
+
+/* If found returns true and sets |object_out|. */
+bool u_magma_map_query(struct u_magma_map* map, uint32_t handle, uint64_t* object_out);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* U_MAGMA_MAP_H */
