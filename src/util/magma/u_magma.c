@@ -39,9 +39,18 @@
 #endif
 
 static struct u_magma_map s_device_map;
-
 static pthread_once_t s_once;
-static void s_map_init(void) { u_magma_map_init(&s_device_map); }
+
+static void s_map_release(void)
+{
+   u_magma_map_release(&s_device_map);
+}
+
+static void s_map_init(void)
+{
+   u_magma_map_init(&s_device_map);
+   atexit(s_map_release);
+}
 
 int u_magma_open(const char* path)
 {
