@@ -63,6 +63,10 @@ static bool intel_getparam(int fd, uint32_t param, int* value_out)
      case I915_PARAM_REVISION:
         value = 1;
         break;
+      case I915_PARAM_HAS_CONTEXT_ISOLATION:
+        status = magma_query(handle, kMagmaIntelGenQueryHasContextIsolation, NULL, &value);
+        value = (uint32_t) value;
+        break;
      }
      default:
         status = MAGMA_STATUS_INVALID_ARGS;
