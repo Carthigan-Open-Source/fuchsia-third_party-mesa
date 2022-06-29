@@ -28,13 +28,13 @@
 
 uint32_t PVR_DEBUG = 0;
 
+/* clang-format off */
 static const struct debug_named_value debug_control[] = {
-   /* Define debug values here in the same order as in "pvr_debug.h". Example:
-   { "some_option", PVR_DEBUG_SOME_OPTION,
-     "This is a description for some option" },
-    */
+   { "cs", PVR_DEBUG_DUMP_CONTROL_STREAM,
+     "Dump the contents of the control stream buffer on every job submit." },
    DEBUG_NAMED_VALUE_END
 };
+/* clang-format on */
 
 DEBUG_GET_ONCE_FLAGS_OPTION(pvr_debug, "PVR_DEBUG", debug_control, 0)
 
