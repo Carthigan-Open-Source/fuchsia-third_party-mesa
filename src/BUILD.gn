@@ -113,6 +113,9 @@ config("common_config") {
     "-Wno-int-in-bool-context",
     "-Wno-conversion",
     "-Wno-deprecated-anon-enum-enum-conversion",
+    # TODO(fxbug.dev/104339): Fix the warning below and remove -Wno-deprecated-builtins:
+    # src/compiler/glsl/list.h:58:4: error: builtin __has_trivial_destructor is deprecated.
+    "-Wno-deprecated-builtins",
   ]
 
   # Present in the meson build
