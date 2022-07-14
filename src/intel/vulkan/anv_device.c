@@ -1156,6 +1156,11 @@ anv_enumerate_physical_devices(struct anv_instance *instance)
    struct anv_physical_device *pdevice;
    result = anv_physical_device_try_create(instance,
       DEV_GPU_PATH_OVERRIDE, DEV_GPU_PATH_OVERRIDE, &pdevice);
+   if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
+      const char DEV_GPU[] = "/dev/dri/renderD128";
+      result = anv_physical_device_try_create(instance,
+         DEV_GPU, DEV_GPU, &pdevice);
+   }
    if (result == VK_SUCCESS) {
       list_addtail(&pdevice->link, &instance->physical_devices);
    } else if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
