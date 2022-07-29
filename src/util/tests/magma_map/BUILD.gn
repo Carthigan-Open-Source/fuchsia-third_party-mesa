@@ -28,9 +28,9 @@ mesa_source_set("magma_map") {
 
   deps = [
     "$mesa_build_root/src/util",
-    "//zircon/public/lib/zx",
     "//sdk/lib/fdio",
     "//third_party/googletest:gtest",
+    "//zircon/system/ulib/zx",
   ]
   configs = [ "//build/config:Wno-conversion" ]
 }
