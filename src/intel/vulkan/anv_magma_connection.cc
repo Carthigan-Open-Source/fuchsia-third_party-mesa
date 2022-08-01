@@ -70,14 +70,14 @@ public:
       anv_magma_buffer::buffer = 0;
    }
 
-   void AddMapping(uint64_t page_offset, uint64_t page_count, uint64_t addr)
+   void AddMapping(uint64_t offset, uint64_t length, uint64_t addr)
    {
-      mappings_[addr] = {page_offset, page_count};
+      mappings_[addr] = {.offset = offset, .length = length};
    }
 
    struct Segment {
-      uint64_t page_offset = 0;
-      uint64_t page_count = 0;
+      uint64_t offset = 0;
+      uint64_t length = 0;
    };
 
    bool HasMapping(uint64_t addr, Segment* segment_out) const
@@ -210,32 +210,31 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
          return ANV_MAGMA_DRET_MSG(-1, "offset (0x%" PRIx64 ") not page aligned", offset);
 
       uint64_t gpu_addr = intel_48b_address(exec_objects[i].offset);
-      uint64_t page_offset = offset / page_size();
-      uint64_t page_count = round_up(length, page_size()) / page_size();
+      length = round_up(length, page_size());
 
       Buffer::Segment segment;
       bool has_mapping = buffer->HasMapping(gpu_addr, &segment);
       if (has_mapping) {
-         assert(page_offset == segment.page_offset);
-         if (page_count > segment.page_count) {
+         assert(offset == segment.offset);
+         if (length > segment.length) {
             // Growing an existing mapping.
             buffer->RemoveMapping(gpu_addr);
             has_mapping = false;
          } else {
-            assert(page_count == segment.page_count);
+            assert(length == segment.length);
          }
       }
 
       if (!has_mapping) {
-         LOG_VERBOSE("mapping to gpu addr 0x%" PRIx64 ": id %" PRIu64 " page_offset %" PRIu64
-                     " page_count %" PRIu64,
-                     gpu_addr, buffer->id, page_offset, page_count);
+         LOG_VERBOSE("mapping to gpu addr 0x%" PRIx64 ": id %" PRIu64 " offset %" PRIu64
+                     " length %" PRIu64,
+                     gpu_addr, buffer->id, offset, length);
          constexpr uint64_t kMapFlags =
-             MAGMA_GPU_MAP_FLAG_READ | MAGMA_GPU_MAP_FLAG_WRITE | MAGMA_GPU_MAP_FLAG_EXECUTE;
-         magma_map_buffer_gpu(Connection::cast(connection)->magma_connection(), buffer->get(),
-                              page_offset, page_count, gpu_addr, kMapFlags);
+             MAGMA_MAP_FLAG_READ | MAGMA_MAP_FLAG_WRITE | MAGMA_MAP_FLAG_EXECUTE;
+         magma_map_buffer(Connection::cast(connection)->magma_connection(), gpu_addr, buffer->get(),
+                              offset, length, kMapFlags);
 
-         buffer->AddMapping(page_offset, page_count, gpu_addr);
+         buffer->AddMapping(offset, length, gpu_addr);
       }
    }
 
