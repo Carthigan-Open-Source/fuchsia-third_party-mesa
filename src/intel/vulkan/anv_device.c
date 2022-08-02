@@ -337,7 +337,6 @@ get_device_extensions(const struct anv_physical_device *device,
       .NV_compute_shader_derivatives         = true,
 #if defined(__Fuchsia__)
       .FUCHSIA_buffer_collection             = true,
-      .FUCHSIA_buffer_collection_x           = true,
       .FUCHSIA_external_memory               = true,
       .FUCHSIA_external_semaphore            = true,
 #endif
@@ -3888,7 +3887,6 @@ VkResult anv_AllocateMemory(
 #ifdef VK_USE_PLATFORM_FUCHSIA
    const VkImportMemoryZirconHandleInfoFUCHSIA *fuchsia_info = NULL;
    const VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection = NULL;
-   const VkImportMemoryBufferCollectionFUCHSIAX* fuchsia_buffer_collection_x = NULL;
 #endif
    const VkImportMemoryHostPointerInfoEXT *host_ptr_info = NULL;
    const VkMemoryDedicatedAllocateInfo *dedicated_info = NULL;
@@ -3916,10 +3914,6 @@ VkResult anv_AllocateMemory(
 
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA:
          fuchsia_buffer_collection = (void *)ext;
-         break;
-
-      case VK_STRUCTURE_TYPE_IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIAX:
-         fuchsia_buffer_collection_x = (void *)ext;
          break;
 #endif
 
@@ -4101,52 +4095,6 @@ VkResult anv_AllocateMemory(
       VkResult result =
           anv_get_buffer_collection_handle(device, fuchsia_buffer_collection->collection,
                                            fuchsia_buffer_collection->index, &handle, &offset);
-      if (result != VK_SUCCESS)
-         goto fail;
-
-      // The uint32_t isn't a unique handle per object, so the cache
-      // lookup in the import will always fail.
-      // TODO(fxbug.dev/12937) - get a unique id for this object and use that as the cache key;
-      // then clients will be able to import a buffer more than once.
-      uint32_t buffer;
-      uint64_t import_size;
-      int status = anv_gem_import_fuchsia_buffer(device, handle, &buffer, &import_size);
-      if (status != 0)
-         return vk_error(VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
-      if (import_size < aligned_alloc_size) {
-         result = vk_errorf(device, &device->vk.base, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR,
-                            "aligned allocationSize too large for "
-                            "VK_EXTERNAL_MEMORY_HANDLE_TYPE_FUCHSIA_BIT_KHR: "
-                            "%" PRIu64 "B > %" PRIu64 "B",
-                            aligned_alloc_size, import_size);
-         anv_gem_close(device, buffer);
-         goto fail;
-      }
-
-      if (!is_cache_coherent)
-         alloc_flags |= ANV_BO_UNCACHED;
-
-      result = anv_device_import_buffer_handle(device, buffer, aligned_alloc_size,
-                                                 alloc_flags | ANV_BO_EXTERNAL,
-                                                 0, /*client_address*/
-                                                 &mem->bo);
-      if (result != VK_SUCCESS)
-         goto fail;
-      goto success;
-} else if (fuchsia_buffer_collection_x) {
-      VkDeviceSize aligned_alloc_size = align_u64(pAllocateInfo->allocationSize, 4096);
-
-      bool is_cache_coherent;
-      result = anv_memory_params_from_buffer_collection_x(
-          _device, fuchsia_buffer_collection_x->collection, &is_cache_coherent);
-      if (result != VK_SUCCESS)
-         goto fail;
-
-      uint32_t handle;
-      uint32_t offset;
-      VkResult result =
-          anv_get_buffer_collection_handle_x(device, fuchsia_buffer_collection_x->collection,
-                                             fuchsia_buffer_collection_x->index, &handle, &offset);
       if (result != VK_SUCCESS)
          goto fail;
 

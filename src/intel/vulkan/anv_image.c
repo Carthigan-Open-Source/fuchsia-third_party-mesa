@@ -1681,37 +1681,6 @@ anv_CreateImage(VkDevice device,
       return VK_SUCCESS;
    }
 
-   const struct VkBufferCollectionImageCreateInfoFUCHSIAX* buffer_collection_fuchsia_x =
-       vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIAX);
-   if (buffer_collection_fuchsia_x) {
-      VkImageDrmFormatModifierExplicitCreateInfoEXT modifier_info;
-      VkSubresourceLayout subresource_layout[4] = {};
-      VkResult result = anv_image_params_from_buffer_collection_x(
-          device, buffer_collection_fuchsia_x->collection, &pCreateInfo->extent, &modifier_info,
-          subresource_layout);
-      if (result != VK_SUCCESS)
-         return result;
-
-      VkImageCreateInfo local_create_info = *pCreateInfo;
-
-      // Add modifier_info to beginning of structure chain.
-      modifier_info.pNext = pCreateInfo->pNext;
-      local_create_info.pNext = &modifier_info;
-      local_create_info.tiling = modifier_info.drmFormatModifier == DRM_FORMAT_MOD_LINEAR
-                                     ? VK_IMAGE_TILING_LINEAR
-                                     : VK_IMAGE_TILING_OPTIMAL;
-
-      result = anv_image_create(device,
-                                &(struct anv_image_create_info){
-                                    .vk_info = &local_create_info,
-                                },
-                                pAllocator, pImage);
-      if (result != VK_SUCCESS)
-        return result;
-
-      ANV_FROM_HANDLE(anv_image, image, *pImage);
-      return VK_SUCCESS;
-   }
 #endif
 
    return anv_image_create(device,
