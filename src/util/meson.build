@@ -143,6 +143,7 @@ if with_backend_magma
     'magma/inflight_list.c',
     'magma/u_magma.c',
     'magma/u_magma_map.c',
+    'magma/u_magma_mmap.c',
   ]
 endif
 

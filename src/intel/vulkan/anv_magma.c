@@ -23,9 +23,9 @@
 
 #include "anv_private.h"
 #include "anv_magma.h"
+#include <sys/mman.h>
 #include "dev/gen_device_info.h" // for gen_getparam
 #include <magma_intel_gen_defs.h>
-#include <sys/mman.h> // for MAP_FAILED
 #include <drm_fourcc.h>
 
 #if defined(__linux__)
@@ -41,6 +41,7 @@
 
 #include <util/magma/u_magma.h>
 #include <util/magma/u_magma_map.h>
+#include <util/magma/u_magma_mmap.h>
 #include <util/magma/magma_wait.h>
 
 #define LOG_VERBOSE(...)                                                                           \
@@ -139,37 +140,6 @@ void anv_gem_close(struct anv_device* device, uint32_t gem_handle)
    u_magma_map_put(device->connection->buffer_map, gem_handle);
 }
 
-static void* mmap_and_close_handle(magma_handle_t handle, uint64_t offset, uint64_t size) {
-#if defined(__Fuchsia__)
-   zx_handle_t vmo_handle = handle;
-
-   zx_vaddr_t zx_vaddr;
-   zx_status_t zx_status = zx_vmar_map(zx_vmar_root_self(), ZX_VM_PERM_READ | ZX_VM_PERM_WRITE,
-                                       0 /*vmar_offset*/, vmo_handle, offset, size, &zx_vaddr);
-
-   zx_handle_close(vmo_handle);
-
-   if (zx_status != ZX_OK) {
-      mesa_logd("zx_vmar_map failed: status %d", zx_status);
-      return MAP_FAILED;
-   }
-
-   void* addr = (void*) zx_vaddr;
-
-#elif defined(__linux__)
-   int fd = handle;
-
-   void* addr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset);
-
-   close(fd);
-
-#else
-#error Unsupported
-#endif
-
-   return addr;
-}
-
 void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offset, uint64_t size,
                    uint32_t flags)
 {
@@ -191,7 +161,9 @@ void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offs
       return MAP_FAILED;
    }
 
-   void* addr = mmap_and_close_handle(handle, offset, size);
+   void* addr = u_magma_mmap_handle(handle, offset, size);
+
+   u_magma_close_handle(handle);
 
    LOG_VERBOSE("anv_gem_mmap gem_handle %u buffer %" PRIu64 " offset %" PRIu64 " size 0x%" PRIx64 " returning %p",
                gem_handle, buffer_object->id, offset, size, addr);
@@ -203,21 +175,7 @@ void anv_gem_munmap(struct anv_device* device, void* addr, uint64_t size)
    if (!addr)
       return;
 
-#ifdef __Fuchsia__
-   zx_status_t status = zx_vmar_unmap(zx_vmar_root_self(), (zx_vaddr_t) addr, size);
-   if (status != ZX_OK) {
-      mesa_logd("zx_vmar_unmap failed: %d", status);
-      return;
-   }
-#endif
-
-#ifdef __linux__
-   int status = munmap(addr, size);
-   if (status) {
-      mesa_logd("munmap failed: %d", status);
-      return;
-   }
-#endif
+   u_magma_munmap(addr, size);
 
    LOG_VERBOSE("anv_gem_munmap addr %p size %" PRIu64, addr, size);
 }
@@ -806,8 +764,10 @@ int anv_gem_query_timestamp(int fd, struct anv_timestamp_query* query_out)
       return -1;
    }
 
-   struct magma_intel_gen_timestamp_query* magma_timestamp_query = mmap_and_close_handle(
+   struct magma_intel_gen_timestamp_query* magma_timestamp_query = u_magma_mmap_handle(
       handle, 0 /*offset*/, sizeof(struct magma_intel_gen_timestamp_query));
+
+   u_magma_close_handle(handle);
 
    if (!magma_timestamp_query) {
       mesa_logd("failed to map timestamp query");
