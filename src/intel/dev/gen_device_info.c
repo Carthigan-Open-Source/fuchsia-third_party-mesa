@@ -1467,8 +1467,13 @@ gen_get_device_info_from_fd(int fd, struct gen_device_info *devinfo)
                 &timestamp_frequency))
       devinfo->timestamp_frequency = timestamp_frequency;
    else if (devinfo->ver >= 10) {
+#if USE_MAGMA
+      // TODO(fxbug.dev/109056)
+      devinfo->timestamp_frequency = 1;
+#else
       mesa_loge("Kernel 4.15 required to read the CS timestamp frequency.");
       return false;
+#endif
    }
 
    if (!getparam(fd, I915_PARAM_REVISION, &devinfo->revision))
