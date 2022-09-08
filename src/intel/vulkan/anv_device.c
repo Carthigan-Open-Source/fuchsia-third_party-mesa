@@ -3953,7 +3953,12 @@ VkResult anv_AllocateMemory(
 
    if ((export_info && export_info->handleTypes) ||
        (fd_info && fd_info->handleType) ||
-       (host_ptr_info && host_ptr_info->handleType)) {
+       (host_ptr_info && host_ptr_info->handleType)
+#ifdef VK_USE_PLATFORM_FUCHSIA
+       || (fuchsia_info && fuchsia_info->handleType)
+       || fuchsia_buffer_collection
+#endif
+       ) {
       /* Anything imported or exported is EXTERNAL */
       alloc_flags |= ANV_BO_ALLOC_EXTERNAL;
 
