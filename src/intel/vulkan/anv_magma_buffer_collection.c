@@ -163,6 +163,8 @@ static VkResult get_image_format_constraints(
    case ISL_TILING_Y0:
       image_constraints.has_format_modifier = true;
       if (aux_buffer) {
+         if (isl_drm_modifier_get_score(&device->info, I915_FORMAT_MOD_Y_TILED_CCS) == 0)
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
          image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED_CCS;
       } else {
          image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED;
@@ -171,6 +173,8 @@ static VkResult get_image_format_constraints(
    case ISL_TILING_Yf:
       image_constraints.has_format_modifier = true;
       if (aux_buffer) {
+         if (isl_drm_modifier_get_score(&device->info, I915_FORMAT_MOD_Yf_TILED_CCS) == 0)
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
          image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED_CCS;
       } else {
          image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED;
