@@ -727,6 +727,13 @@ anv_physical_device_try_create(struct anv_instance *instance,
       goto fail_fd;
    }
 
+#ifdef USE_MAGMA
+   if (devinfo.ver == 12) {
+      // TODO(fxbug.dev/109134) - enable compression
+      intel_debug |= DEBUG_NO_RBC;
+   }
+#endif
+
    struct anv_physical_device *device =
       vk_zalloc(&instance->vk.alloc, sizeof(*device), 8,
                 VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
