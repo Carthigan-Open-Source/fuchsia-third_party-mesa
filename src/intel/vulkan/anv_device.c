@@ -729,8 +729,8 @@ anv_physical_device_try_create(struct anv_instance *instance,
 
 #ifdef USE_MAGMA
    if (devinfo.ver == 12) {
-      // TODO(fxbug.dev/109134) - enable compression
-      intel_debug |= DEBUG_NO_RBC;
+      // TODO(fxbug.dev/109134) - enable use of aux table
+      intel_debug |= DEBUG_NO_RBC | DEBUG_NO_HIZ;
    }
 #endif
 
