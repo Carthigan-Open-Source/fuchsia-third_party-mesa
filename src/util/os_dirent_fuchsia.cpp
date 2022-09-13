@@ -79,11 +79,7 @@ public:
 
    struct os_dirent_impl* Next()
    {
-#ifdef ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
       zxio_dirent_t dirent = { .name = entry.d_name };
-#else // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
-      zxio_dirent_t* dirent = nullptr;
-#endif // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
       zx_status_t status = zxio_dirent_iterator_next(&iterator, &dirent);
       if (status != ZX_OK) {
          if (status != ZX_ERR_NOT_FOUND)
@@ -92,14 +88,8 @@ public:
       }
 
 
-#ifdef ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
       entry.d_ino = dirent.has.id ? dirent.id : OS_INO_UNKNOWN;
       entry.d_name[dirent.name_length] = '\0';
-#else // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
-      entry.d_ino = dirent->has.id ? dirent->id : OS_INO_UNKNOWN;
-      strncpy(entry.d_name, dirent->name, dirent->name_length);
-      entry.d_name[dirent->name_length] = '\0';
-#endif // ZXIO_HAS_NEW_DIRENT_ITERATOR_NEXT
 
       return &entry;
    }
