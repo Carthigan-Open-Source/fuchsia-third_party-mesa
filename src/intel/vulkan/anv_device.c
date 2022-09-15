@@ -2698,6 +2698,10 @@ anv_get_memory_budget(VkPhysicalDevice physicalDevice,
                       VkPhysicalDeviceMemoryBudgetPropertiesEXT *memoryBudget)
 {
    ANV_FROM_HANDLE(anv_physical_device, device, physicalDevice);
+
+   if (!device->vk.supported_extensions.EXT_memory_budget)
+      return;
+
    uint64_t sys_available;
    ASSERTED bool has_available_memory =
       os_get_available_system_memory(&sys_available);
