@@ -1044,7 +1044,11 @@ struct drm_i915_gem_exec_fence {
 	/**
 	 * User's handle for a drm_syncobj to wait on or signal.
 	 */
-	__u64 handle; // magma uses 64bit buffer 'handles'
+#if USE_MAGMA
+	__u64 handle;
+#else
+	__u32 handle;
+#endif
 
 #define I915_EXEC_FENCE_WAIT            (1<<0)
 #define I915_EXEC_FENCE_SIGNAL          (1<<1)

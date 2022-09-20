@@ -574,7 +574,7 @@ anv_gem_sync_file_merge(struct anv_device *device, int fd1, int fd2)
    return args.fence;
 }
 
-uint32_t
+anv_syncobj_handle_t
 anv_gem_syncobj_create(struct anv_device *device, uint32_t flags)
 {
    struct drm_syncobj_create args = {
@@ -589,7 +589,7 @@ anv_gem_syncobj_create(struct anv_device *device, uint32_t flags)
 }
 
 void
-anv_gem_syncobj_destroy(struct anv_device *device, uint32_t handle)
+anv_gem_syncobj_destroy(struct anv_device *device, anv_syncobj_handle_t handle)
 {
    struct drm_syncobj_destroy args = {
       .handle = handle,
@@ -599,7 +599,7 @@ anv_gem_syncobj_destroy(struct anv_device *device, uint32_t handle)
 }
 
 int
-anv_gem_syncobj_handle_to_fd(struct anv_device *device, uint32_t handle)
+anv_gem_syncobj_handle_to_fd(struct anv_device *device, anv_syncobj_handle_t handle)
 {
    struct drm_syncobj_handle args = {
       .handle = handle,
@@ -612,7 +612,7 @@ anv_gem_syncobj_handle_to_fd(struct anv_device *device, uint32_t handle)
    return args.fd;
 }
 
-uint32_t
+anv_syncobj_handle_t
 anv_gem_syncobj_fd_to_handle(struct anv_device *device, int fd)
 {
    struct drm_syncobj_handle args = {
@@ -627,7 +627,7 @@ anv_gem_syncobj_fd_to_handle(struct anv_device *device, int fd)
 }
 
 int
-anv_gem_syncobj_export_sync_file(struct anv_device *device, uint32_t handle)
+anv_gem_syncobj_export_sync_file(struct anv_device *device, anv_syncobj_handle_t handle)
 {
    struct drm_syncobj_handle args = {
       .handle = handle,
@@ -643,7 +643,7 @@ anv_gem_syncobj_export_sync_file(struct anv_device *device, uint32_t handle)
 
 int
 anv_gem_syncobj_import_sync_file(struct anv_device *device,
-                                 uint32_t handle, int fd)
+                                 anv_syncobj_handle_t handle, int fd)
 {
    struct drm_syncobj_handle args = {
       .handle = handle,
@@ -655,7 +655,7 @@ anv_gem_syncobj_import_sync_file(struct anv_device *device,
 }
 
 void
-anv_gem_syncobj_reset(struct anv_device *device, uint32_t handle)
+anv_gem_syncobj_reset(struct anv_device *device, anv_syncobj_handle_t handle)
 {
    struct drm_syncobj_array args = {
       .handles = (uint64_t)(uintptr_t)&handle,
@@ -673,7 +673,7 @@ anv_gem_supports_syncobj_wait(int fd)
 
 int
 anv_gem_syncobj_wait(struct anv_device *device,
-                     const uint32_t *handles, uint32_t num_handles,
+                     const anv_syncobj_handle_t *handles, uint32_t num_handles,
                      int64_t abs_timeout_ns, bool wait_all)
 {
    struct drm_syncobj_wait args = {
@@ -691,7 +691,7 @@ anv_gem_syncobj_wait(struct anv_device *device,
 
 int
 anv_gem_syncobj_timeline_wait(struct anv_device *device,
-                              const uint32_t *handles, const uint64_t *points,
+                              const anv_syncobj_handle_t *handles, const uint64_t *points,
                               uint32_t num_items, int64_t abs_timeout_ns,
                               bool wait_all, bool wait_materialize)
 {

@@ -464,8 +464,7 @@ void anv_loge_v(const char *format, va_list va);
 // magma_semaphore_t
 typedef uint64_t anv_syncobj_handle_t;
 #else
-// fds.
-typedef int anv_syncobj_handle_t;
+typedef uint32_t anv_syncobj_handle_t;
 #endif
 
 /* Extra ANV-defined BO flags which won't be passed to the kernel */
@@ -1530,7 +1529,7 @@ int anv_gem_syncobj_import_sync_file(struct anv_device *device,
 void anv_gem_syncobj_reset(struct anv_device *device, anv_syncobj_handle_t handle);
 bool anv_gem_supports_syncobj_wait(int fd);
 int anv_gem_syncobj_wait(struct anv_device *device,
-                         anv_syncobj_handle_t *handles, uint32_t num_handles,
+                         const anv_syncobj_handle_t *handles, uint32_t num_handles,
                          int64_t abs_timeout_ns, bool wait_all);
 int anv_gem_syncobj_timeline_wait(struct anv_device *device,
                                   const anv_syncobj_handle_t *handles, const uint64_t *points,
@@ -1548,13 +1547,13 @@ struct drm_i915_query_engine_info *anv_gem_get_engine_info(int fd);
 int anv_gem_count_engines(const struct drm_i915_query_engine_info *info,
                           uint16_t engine_class);
 
-#if USE_MAGMA
 struct anv_timestamp_query {
   uint64_t monotonic_raw_timestamp[2];   // start and end of sample interval
   uint64_t monotonic_timestamp;
   uint64_t device_timestamp;
 };
 
+#if USE_MAGMA
 int anv_gem_query_timestamp(int fd, struct anv_timestamp_query* query_out);
 #endif
 

@@ -43,7 +43,10 @@ mesa_source_set("wsi") {
       "wsi_common_wayland.c",
       "wsi_common_wayland.h",
     ]
-    defines = [ "VK_USE_PLATFORM_WAYLAND_KHR=1" ]
+    defines = [
+      "VK_USE_PLATFORM_WAYLAND_KHR=1",
+      "USE_MAGMA=1"
+    ]
   }
   configs = [ "//build/config:Wno-conversion" ]
 }

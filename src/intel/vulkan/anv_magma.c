@@ -593,8 +593,8 @@ static void notification_callback(void* context)
    AnvMagmaConnectionServiceNotifications(((struct anv_device*)context)->connection);
 }
 
-int anv_gem_syncobj_wait(struct anv_device* device, anv_syncobj_handle_t* sync_objs, uint32_t count,
-                         int64_t abs_timeout_ns, bool wait_all)
+int anv_gem_syncobj_wait(struct anv_device* device, const anv_syncobj_handle_t* sync_objs,
+                         uint32_t count, int64_t abs_timeout_ns, bool wait_all)
 {
    magma_semaphore_t semaphores[count];
 
