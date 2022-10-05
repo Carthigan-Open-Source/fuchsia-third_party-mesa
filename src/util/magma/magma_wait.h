@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#include "magma.h"
+#include "magma/magma.h"
 #include <stdbool.h>
 
 /* Wait for one (or all) |semaphores| to be signalled, while invoking the given

@@ -32,7 +32,7 @@
 #include <vector>
 
 #if VK_USE_PLATFORM_FUCHSIA
-#include "magma_sysmem.h"
+#include "magma/magma_sysmem.h"
 #include "os/fuchsia.h"
 #endif
 

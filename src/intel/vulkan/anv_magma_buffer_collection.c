@@ -24,7 +24,7 @@
 #include "anv_private.h"
 #include "anv_magma.h"
 #include "drm-uapi/drm_fourcc.h"
-#include "magma_sysmem.h"
+#include "magma/magma_sysmem.h"
 #include "vk_util.h"
 #include "isl/isl.h"
 

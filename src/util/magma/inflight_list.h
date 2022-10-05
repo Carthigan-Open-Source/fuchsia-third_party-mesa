@@ -27,7 +27,7 @@
 #include "u_vector.h"
 
 #include <assert.h>
-#include <magma.h>
+#include <magma/magma.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>

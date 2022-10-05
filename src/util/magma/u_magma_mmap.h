@@ -25,7 +25,7 @@
 #define U_MAGMA_MMAP_H
 
 #include <stdbool.h>
-#include <magma.h>
+#include <magma/magma.h>
 #include <sys/mman.h>
 
 // offset must be page aligned. Returns MAP_FAILED on error.
