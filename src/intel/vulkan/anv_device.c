@@ -1177,6 +1177,9 @@ anv_enumerate_physical_devices(struct anv_instance *instance)
    }
 
    while ((de = os_readdir(dir)) != NULL) {
+      if (strcmp(de->d_name, ".") == 0) {
+         continue;
+      }
       // extra +1 ensures space for null termination
       char name[sizeof(DEV_GPU) + sizeof('/') + (NAME_MAX + 1) + 1];
       snprintf(name, sizeof(name), "%s/%s", DEV_GPU, de->d_name);
