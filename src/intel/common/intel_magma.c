@@ -27,6 +27,7 @@
 #include "magma/u_magma_mmap.h"
 #include "util/log.h"
 #include <assert.h>
+#include <inttypes.h>
 #include <string.h>
 #include <magma_intel_gen_defs.h>
 
@@ -125,7 +126,7 @@ static int query_topology(magma_device_t device, struct drm_i915_query_item* ite
    u_magma_close_handle(handle);
 
    if (magma_top == MAP_FAILED) {
-      mesa_logd("failed to map topology size %lu", map_size);
+      mesa_logd("failed to map topology size %" PRIu64, map_size);
       u_magma_munmap(magma_top, map_size);
       return -1;
    }
