@@ -1622,10 +1622,19 @@ anv_CreateImage(VkDevice device,
           local_create_info.pNext = &local_mod_create_info;
        }
 
+       // While gen12 CCS formats not supported, we need to set ISL_SURF_USAGE_DISABLE_AUX_BIT
+       // to prevent mesa from defaulting to a surface pitch alignment of 512 - see
+       // isl_calc_row_pitch_alignment().
+       // TODO(fxbug.dev/109075) - remove
+       isl_surf_usage_flags_t extra_usage_flags = 0;
+       if (adevice->info.ver >= 12) {
+         extra_usage_flags = ISL_SURF_USAGE_DISABLE_AUX_BIT;
+       }
+
        VkResult result = anv_image_create(device,
                                &(struct anv_image_create_info){
                                    .vk_info = &local_create_info,
-                                   .isl_extra_usage_flags = 0,
+                                   .isl_extra_usage_flags = extra_usage_flags,
                                },
                                pAllocator, pImage);
        if (result != VK_SUCCESS) {
