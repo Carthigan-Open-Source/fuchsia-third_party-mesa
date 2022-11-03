@@ -799,7 +799,12 @@ anv_physical_device_try_create(struct anv_instance *instance,
       goto fail_base;
    }
 
+#if defined(USE_MAGMA)
+   device->softpin_extra_page_count = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_SOFTPIN);
+   device->has_softpin = device->softpin_extra_page_count != 0;
+#else
    device->has_softpin = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_SOFTPIN);
+#endif
    device->has_exec_async = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_ASYNC);
    device->has_exec_capture = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_CAPTURE);
    device->has_exec_fence = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_FENCE);
@@ -819,14 +824,8 @@ anv_physical_device_try_create(struct anv_instance *instance,
    if (result != VK_SUCCESS)
       goto fail_base;
 
-#if defined(USE_MAGMA)
-   device->softpin_extra_page_count = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_SOFTPIN);
-   device->use_softpin = device->softpin_extra_page_count
-      && device->supports_48bit_addresses;
-#else
    device->use_softpin = device->has_softpin &&
                          device->supports_48bit_addresses;
-#endif
 
    device->has_context_isolation =
       anv_gem_get_param(fd, I915_PARAM_HAS_CONTEXT_ISOLATION);
