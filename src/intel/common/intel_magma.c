@@ -64,9 +64,12 @@ static bool intel_getparam(int fd, uint32_t param, int* value_out)
      case I915_PARAM_REVISION:
         value = 1;
         break;
-      case I915_PARAM_HAS_CONTEXT_ISOLATION:
+     case I915_PARAM_HAS_CONTEXT_ISOLATION:
         status = magma_query(handle, kMagmaIntelGenQueryHasContextIsolation, NULL, &value);
         value = (uint32_t) value;
+        break;
+     case I915_PARAM_CS_TIMESTAMP_FREQUENCY:
+        status = magma_query(handle, kMagmaIntelGenQueryTimestampFrequency, NULL, &value);
         break;
      }
      default:
