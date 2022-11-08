@@ -228,6 +228,7 @@ group("genxml") {
     "genxml:gen_pack7_header",
     "genxml:gen_pack8_header",
     "genxml:gen_pack9_header",
+    "genxml:gen_rt_pack_header",
   ]
 }
 

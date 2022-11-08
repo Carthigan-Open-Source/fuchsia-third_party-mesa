@@ -45,6 +45,7 @@ mesa_source_set("util") {
     "$target_gen_dir/vk_common_entrypoints.h",
     "$target_gen_dir/vk_common_entrypoints.c",
     "vk_alloc.h",
+    "vk_alloc.c",
     "vk_cmd_copy.c",
     "vk_debug_report.c",
     "vk_debug_report.h",

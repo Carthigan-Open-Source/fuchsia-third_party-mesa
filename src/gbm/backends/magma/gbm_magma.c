@@ -143,13 +143,13 @@ static struct gbm_bo* magma_bo_create(struct gbm_device* device, uint32_t width,
    bo->info = info;
 
    bo->base.gbm = device;
-   bo->base.width = width;
-   bo->base.height = height;
-   bo->base.format = format;
-   bo->base.stride = info.plane_strides[0];
-   bo->base.handle.u64 = image;
-   bo->base.user_data = NULL;
-   bo->base.destroy_user_data = NULL;
+   bo->base.v0.width = width;
+   bo->base.v0.height = height;
+   bo->base.v0.format = format;
+   bo->base.v0.stride = info.plane_strides[0];
+   bo->base.v0.handle.u64 = image;
+   bo->base.v0.user_data = NULL;
+   bo->base.v0.destroy_user_data = NULL;
 
    return &bo->base;
 }
@@ -217,21 +217,21 @@ static struct gbm_bo* magma_bo_import(struct gbm_device* device, uint32_t type, 
    bo->info = info;
 
    bo->base.gbm = device;
-   bo->base.width = import_data.width;
-   bo->base.height = import_data.height;
-   bo->base.format = import_data.format;
+   bo->base.v0.width = import_data.width;
+   bo->base.v0.height = import_data.height;
+   bo->base.v0.format = import_data.format;
    // don't use the given stride
-   bo->base.stride = info.plane_strides[0];
-   bo->base.handle.u64 = image;
-   bo->base.user_data = NULL;
-   bo->base.destroy_user_data = NULL;
+   bo->base.v0.stride = info.plane_strides[0];
+   bo->base.v0.handle.u64 = image;
+   bo->base.v0.user_data = NULL;
+   bo->base.v0.destroy_user_data = NULL;
 
    return &bo->base;
 }
 
 static int magma_bo_get_planes(struct gbm_bo* bo)
 {
-   return magma_get_format_modifier_plane_count(bo->gbm, magma_bo(bo)->base.format,
+   return magma_get_format_modifier_plane_count(bo->gbm, magma_bo(bo)->base.v0.format,
                                                 magma_bo(bo)->info.drm_format_modifier);
 }
 
@@ -245,7 +245,7 @@ static union gbm_bo_handle magma_bo_get_handle_for_plane(struct gbm_bo* bo, int 
       return handle;
    }
 
-   return magma_bo(bo)->base.handle;
+   return magma_bo(bo)->base.v0.handle;
 }
 
 static uint64_t magma_bo_get_modifier(struct gbm_bo* bo)
@@ -338,8 +338,8 @@ static void* magma_bo_map(struct gbm_bo* bo, uint32_t x, uint32_t y, uint32_t wi
    if (flags & GBM_BO_TRANSFER_WRITE)
       map_flags |= PROT_WRITE;
 
-   size_t offset = y * bo->stride + x * bytes_per_pixel();
-   size_t length = (height - 1) * bo->stride + width * bytes_per_pixel();
+   size_t offset = y * bo->v0.stride + x * bytes_per_pixel();
+   size_t length = (height - 1) * bo->v0.stride + width * bytes_per_pixel();
 
    /* Don't pass offset to mmap because it must be page aligned */
    void* addr = mmap(NULL, offset + length, map_flags, MAP_SHARED, fd, 0 /*offset*/);
@@ -367,7 +367,7 @@ static void* magma_bo_map(struct gbm_bo* bo, uint32_t x, uint32_t y, uint32_t wi
       }
    }
 
-   *stride = bo->stride;
+   *stride = bo->v0.stride;
    *map_data = vma;
 
    return (uint8_t*)addr + offset;
@@ -397,7 +397,7 @@ static int magma_bo_write(struct gbm_bo* bo, const void* buf, size_t data)
    void* map_data;
 
    void* addr =
-       magma_bo_map(bo, 0, 0, bo->width, bo->height, GBM_BO_TRANSFER_WRITE, &stride, &map_data);
+       magma_bo_map(bo, 0, 0, bo->v0.width, bo->v0.height, GBM_BO_TRANSFER_WRITE, &stride, &map_data);
    if (addr == MAP_FAILED)
       return -1;
 
@@ -449,7 +449,7 @@ static void magma_device_destroy(struct gbm_device* device)
    free(magma_device(device));
 }
 
-static struct gbm_device* magma_device_create(int fd)
+static struct gbm_device* magma_device_create(int fd, uint32_t gbm_backend_version)
 {
    struct gbm_magma_device* device = calloc(1, sizeof(struct gbm_magma_device));
    if (!device)
@@ -470,31 +470,31 @@ static struct gbm_device* magma_device_create(int fd)
       return NULL;
    }
 
-   device->base.fd = fd;
-   device->base.name = "magma";
-   device->base.bo_create = magma_bo_create;
-   device->base.bo_import = magma_bo_import;
-   device->base.bo_map = magma_bo_map;
-   device->base.bo_unmap = magma_bo_unmap;
-   device->base.is_format_supported = magma_is_format_supported;
-   device->base.get_format_modifier_plane_count = magma_get_format_modifier_plane_count;
-   device->base.bo_write = magma_bo_write;
-   device->base.bo_get_fd = magma_bo_get_fd;
-   device->base.bo_get_planes = magma_bo_get_planes;
-   device->base.bo_get_handle = magma_bo_get_handle_for_plane;
-   device->base.bo_get_plane_fd = magma_bo_get_plane_fd;
-   device->base.bo_get_stride = magma_bo_get_stride;
-   device->base.bo_get_offset = magma_bo_get_offset;
-   device->base.bo_get_modifier = magma_bo_get_modifier;
-   device->base.bo_destroy = magma_bo_destroy;
-   device->base.destroy = magma_device_destroy;
-   device->base.surface_create = magma_surface_create;
-   device->base.surface_destroy = magma_surface_destroy;
+   device->base.v0.fd = fd;
+   device->base.v0.name = "magma";
+   device->base.v0.bo_create = magma_bo_create;
+   device->base.v0.bo_import = magma_bo_import;
+   device->base.v0.bo_map = magma_bo_map;
+   device->base.v0.bo_unmap = magma_bo_unmap;
+   device->base.v0.is_format_supported = magma_is_format_supported;
+   device->base.v0.get_format_modifier_plane_count = magma_get_format_modifier_plane_count;
+   device->base.v0.bo_write = magma_bo_write;
+   device->base.v0.bo_get_fd = magma_bo_get_fd;
+   device->base.v0.bo_get_planes = magma_bo_get_planes;
+   device->base.v0.bo_get_handle = magma_bo_get_handle_for_plane;
+   device->base.v0.bo_get_plane_fd = magma_bo_get_plane_fd;
+   device->base.v0.bo_get_stride = magma_bo_get_stride;
+   device->base.v0.bo_get_offset = magma_bo_get_offset;
+   device->base.v0.bo_get_modifier = magma_bo_get_modifier;
+   device->base.v0.bo_destroy = magma_bo_destroy;
+   device->base.v0.destroy = magma_device_destroy;
+   device->base.v0.surface_create = magma_surface_create;
+   device->base.v0.surface_destroy = magma_surface_destroy;
 
    return &device->base;
 }
 
-const struct gbm_backend gbm_magma_backend = {
+const struct gbm_backend gbm_magma_backend = {.v0={
     .backend_name = "magma",
     .create_device = magma_device_create,
-};
+}};

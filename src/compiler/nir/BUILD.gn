@@ -101,6 +101,7 @@ mesa_source_set("nir") {
     "nir_lower_regs_to_ssa.c",
     "nir_lower_returns.c",
     "nir_lower_scratch.c",
+    "nir_lower_shader_calls.c",
     "nir_lower_subgroups.c",
     "nir_lower_system_values.c",
     "nir_lower_tex.c",

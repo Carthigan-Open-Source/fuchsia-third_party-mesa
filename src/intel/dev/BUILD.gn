@@ -27,10 +27,10 @@ config("dev_config") {
 
 mesa_source_set("dev") {
   sources = [
-    "gen_debug.c",
-    "gen_debug.h",
-    "gen_device_info.c",
-    "gen_device_info.h",
+    "intel_debug.c",
+    "intel_debug.h",
+    "intel_device_info.c",
+    "intel_device_info.h",
   ]
   public_configs = [ ":dev_config" ]
   include_dirs = [ "$mesa_build_root/include/drm-uapi" ]

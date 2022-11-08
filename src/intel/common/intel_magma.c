@@ -220,11 +220,13 @@ int intel_ioctl(int fd, unsigned long request, void *arg)
          if (query->num_items == 1 && item->query_id == DRM_I915_QUERY_TOPOLOGY_INFO) {
             return query_topology(device, item);
          }
-         return -1;
+         break;
       }
       default:
-         return -1;
+         break;
    }
+   errno = ENOTSUP;
+   return -1;
 }
 
 bool intel_gem_supports_syncobj_wait(int fd) { return true; }

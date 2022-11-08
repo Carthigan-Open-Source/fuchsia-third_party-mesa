@@ -24,7 +24,6 @@
 #include "anv_private.h"
 #include "anv_magma.h"
 #include <sys/mman.h>
-#include "dev/gen_device_info.h" // for gen_getparam
 #include <magma_intel_gen_defs.h>
 #include <drm_fourcc.h>
 
@@ -684,6 +683,9 @@ int anv_gem_sync_file_merge(struct anv_device* device, int fd1, int fd2)
 
 int anv_gem_set_context_param(int handle, int context, uint32_t param, uint64_t value)
 {
+   if (param == I915_CONTEXT_PARAM_RECOVERABLE && !value)
+      return 0;
+
    assert(false);
    return -1;
 }
@@ -841,5 +843,12 @@ int anv_gem_create_context_engines(struct anv_device *device,
 {
    LOG_VERBOSE("anv_gem_create_context_engines - STUB");
    assert(false);
+   return 0;
+}
+
+uint32_t anv_gem_create_regions(struct anv_device *device, uint64_t anv_bo_size,
+   uint32_t num_regions, struct drm_i915_gem_memory_class_instance *regions)
+{
+   LOG_VERBOSE("anv_gem_create_regions - STUB");
    return 0;
 }

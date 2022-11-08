@@ -27,7 +27,7 @@ config("perf_config") {
 
 mesa_source_set("perf") {
   sources = [
-    "gen_perf_stubs.c",
+    "intel_perf_stubs.c",
   ]
   public_configs = [ ":perf_config" ]
   public_deps = [ "$mesa_build_root/src/util" ]

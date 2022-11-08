@@ -421,7 +421,7 @@ VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
    {
       VkFormat format = sysmem_to_vk_format(sysmem_format);
       const struct anv_physical_device* physical_device = device->physical;
-      const struct gen_device_info* devinfo = &physical_device->info;
+      const struct intel_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
       if (has_format_modifier) {
          pProperties->formatFeatures = anv_get_image_format_features(devinfo, format, anv_format,
@@ -529,7 +529,7 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
       VkFormat format = pCreateInfo->format;
 
       const struct anv_physical_device* physical_device = device->physical;
-      const struct gen_device_info* devinfo = &physical_device->info;
+      const struct intel_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
       const VkFormatFeatureFlags linear_flags =
           anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);

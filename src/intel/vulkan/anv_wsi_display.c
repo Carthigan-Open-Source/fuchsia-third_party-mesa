@@ -254,8 +254,8 @@ anv_RegisterDeviceEventEXT(VkDevice _device,
    struct anv_fence *fence;
    VkResult ret;
 
-   fence = vk_zalloc2(&device->vk.alloc, allocator, sizeof (*fence), 8,
-                      VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+   fence = vk_object_zalloc(&device->vk, allocator, sizeof (*fence),
+                            VK_OBJECT_TYPE_FENCE);
    if (!fence)
       return vk_error(VK_ERROR_OUT_OF_HOST_MEMORY);
 
@@ -285,8 +285,8 @@ anv_RegisterDisplayEventEXT(VkDevice _device,
    struct anv_fence *fence;
    VkResult ret;
 
-   fence = vk_zalloc2(&device->vk.alloc, allocator, sizeof (*fence), 8,
-                      VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+   fence = vk_object_zalloc(&device->vk, allocator, sizeof (*fence),
+                            VK_OBJECT_TYPE_FENCE);
    if (!fence)
       return VK_ERROR_OUT_OF_HOST_MEMORY;
 
@@ -314,4 +314,25 @@ anv_GetSwapchainCounterEXT(VkDevice _device,
    return wsi_get_swapchain_counter(
       _device, &device->physical->wsi_device,
       swapchain, flag_bits, value);
+}
+
+VkResult
+anv_AcquireDrmDisplayEXT(VkPhysicalDevice physical_device,
+                         int32_t drm_fd,
+                         VkDisplayKHR display)
+{
+   ANV_FROM_HANDLE(anv_physical_device, pdevice, physical_device);
+
+   return wsi_acquire_drm_display(physical_device, &pdevice->wsi_device, drm_fd, display);
+}
+
+VkResult
+anv_GetDrmDisplayEXT(VkPhysicalDevice physical_device,
+                     int32_t drm_fd,
+                     uint32_t connector_id,
+                     VkDisplayKHR *display)
+{
+   ANV_FROM_HANDLE(anv_physical_device, pdevice, physical_device);
+
+   return wsi_get_drm_display(physical_device, &pdevice->wsi_device, drm_fd, connector_id, display);
 }
