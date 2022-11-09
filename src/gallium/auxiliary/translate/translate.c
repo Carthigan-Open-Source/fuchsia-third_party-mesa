@@ -30,7 +30,7 @@
   *   Keith Whitwell <keithw@vmware.com>
   */
 
-#include "pipe/p_config.h"
+#include "util/detect.h"
 #include "pipe/p_state.h"
 #include "translate.h"
 
