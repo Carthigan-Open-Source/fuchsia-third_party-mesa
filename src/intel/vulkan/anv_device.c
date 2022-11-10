@@ -1969,7 +1969,8 @@ void anv_GetPhysicalDeviceFeatures2(
          VkPhysicalDeviceExtendedDynamicState2FeaturesEXT *features =
             (VkPhysicalDeviceExtendedDynamicState2FeaturesEXT *)ext;
          features->extendedDynamicState2 = true;
-         features->extendedDynamicState2LogicOp = true;
+         /* TODO(fxbug.dev/114848) - renable in mesa 22.1 */
+         features->extendedDynamicState2LogicOp = false;
          features->extendedDynamicState2PatchControlPoints = false;
          break;
       }
