@@ -150,40 +150,7 @@ static VkResult get_image_format_constraints(
                                                          .bytes_per_row_divisor = 1,
                                                          .min_bytes_per_row = isl_surf.row_pitch_B};
 
-   switch (isl_surf.tiling) {
-   case ISL_TILING_LINEAR:
-      image_constraints.has_format_modifier = false;
-      assert(!aux_buffer);
-      break;
-   case ISL_TILING_X:
-      image_constraints.has_format_modifier = true;
-      image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_X_TILED;
-      assert(!aux_buffer);
-      break;
-   case ISL_TILING_Y0:
-      image_constraints.has_format_modifier = true;
-      if (aux_buffer) {
-         if (isl_drm_modifier_get_score(&device->info, I915_FORMAT_MOD_Y_TILED_CCS) == 0)
-            return VK_ERROR_FORMAT_NOT_SUPPORTED;
-         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED_CCS;
-      } else {
-         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED;
-      }
-      break;
-   case ISL_TILING_Yf:
-      image_constraints.has_format_modifier = true;
-      if (aux_buffer) {
-         if (isl_drm_modifier_get_score(&device->info, I915_FORMAT_MOD_Yf_TILED_CCS) == 0)
-            return VK_ERROR_FORMAT_NOT_SUPPORTED;
-         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED_CCS;
-      } else {
-         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_YF_TILED;
-      }
-      break;
-   default:
-      return VK_ERROR_FORMAT_NOT_SUPPORTED;
-   }
-
+   bool is_yuv_format = false;
    switch (format) {
    case VK_FORMAT_B8G8R8A8_SINT:
    case VK_FORMAT_B8G8R8A8_UNORM:
@@ -203,9 +170,11 @@ static VkResult get_image_format_constraints(
       break;
    case VK_FORMAT_G8_B8R8_2PLANE_420_UNORM:
       image_constraints.image_format = MAGMA_FORMAT_NV12;
+      is_yuv_format = true;
       break;
    case VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM:
       image_constraints.image_format = MAGMA_FORMAT_I420;
+      is_yuv_format = true;
       break;
    case VK_FORMAT_R8_UNORM:
       image_constraints.image_format = MAGMA_FORMAT_R8;
@@ -223,6 +192,41 @@ static VkResult get_image_format_constraints(
    default:
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
    }
+
+   switch (isl_surf.tiling) {
+   case ISL_TILING_LINEAR:
+      image_constraints.has_format_modifier = false;
+      assert(!aux_buffer);
+      break;
+   case ISL_TILING_X:
+      image_constraints.has_format_modifier = true;
+      image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_X_TILED;
+      assert(!aux_buffer);
+      break;
+   case ISL_TILING_Y0:
+      image_constraints.has_format_modifier = true;
+      if (aux_buffer) {
+         if (isl_drm_modifier_get_score(&device->info, I915_FORMAT_MOD_Y_TILED_CCS) == 0)
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED_CCS;
+      } else {
+         image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED;
+      }
+      if (device->info.ver >= 12 && !is_yuv_format) {
+         // On Gen12, images need to be a multiple of 4 tiles wide to be usable
+         // with RC CCS. Only do this size increase on non-YUV images, since YUV
+         // images won't take advantage of RC CCS.
+         image_constraints.bytes_per_row_divisor = 512;
+      }
+      break;
+   case ISL_TILING_Yf:
+      // According to isl_gfx6_filter_tiling, anvil doesn't support YF tiling.
+      assert(false);
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+   default:
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+   }
+
 
    *image_constraints_out = image_constraints;
 
