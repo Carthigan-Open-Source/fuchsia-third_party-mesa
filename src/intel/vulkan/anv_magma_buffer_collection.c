@@ -103,8 +103,9 @@ static VkResult get_image_format_constraints(
 {
    ANV_FROM_HANDLE(anv_device, device, vk_device);
 
+   const uint32_t kPlane = 0;
    const struct anv_format_plane plane_format =
-       anv_get_format_plane(&device->info, format, VK_IMAGE_ASPECT_COLOR_BIT, pImageInfo->tiling);
+       anv_get_format_plane(&device->info, format, kPlane, pImageInfo->tiling);
 
    const isl_surf_usage_flags_t isl_surf_usage =
        choose_isl_surf_usage(pImageInfo->flags, // vk_create_flags
@@ -227,7 +228,6 @@ static VkResult get_image_format_constraints(
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
    }
 
-
    *image_constraints_out = image_constraints;
 
    return VK_SUCCESS;
@@ -308,6 +308,18 @@ static VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
    default:
       return VK_FORMAT_UNDEFINED;
    }
+}
+
+static VkFormatFeatureFlags
+get_image_format_features(const struct intel_device_info *devinfo,
+                               VkFormat vk_format,
+                               const struct anv_format *anv_format,
+                               VkImageTiling vk_tiling,
+                               const struct isl_drm_modifier_info *isl_mod_info) {
+   VkFormatFeatureFlags2KHR flags = anv_get_image_format_features2(devinfo,
+      vk_format, anv_format, vk_tiling, isl_mod_info);
+   // Drops any of the higher feature flag bits.
+   return (VkFormatFeatureFlags) flags;
 }
 
 VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
@@ -428,10 +440,10 @@ VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
       const struct intel_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
       if (has_format_modifier) {
-         pProperties->formatFeatures = anv_get_image_format_features(devinfo, format, anv_format,
+         pProperties->formatFeatures = get_image_format_features(devinfo, format, anv_format,
                                                                      VK_IMAGE_TILING_OPTIMAL, NULL);
       } else {
-         pProperties->formatFeatures = anv_get_image_format_features(devinfo, format, anv_format,
+         pProperties->formatFeatures = get_image_format_features(devinfo, format, anv_format,
                                                                      VK_IMAGE_TILING_LINEAR, NULL);
       }
    }
@@ -536,9 +548,9 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
       const struct intel_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
       const VkFormatFeatureFlags linear_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);
+          get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_LINEAR, NULL);
       const VkFormatFeatureFlags optimal_flags =
-          anv_get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL, NULL);
+          get_image_format_features(devinfo, format, anv_format, VK_IMAGE_TILING_OPTIMAL, NULL);
 
       const VkImageFormatConstraintsInfoFUCHSIA* format_constraints =
           have_format_constraints ? &pImageConstraintsInfo->pFormatConstraints[i] : NULL;
@@ -761,11 +773,10 @@ anv_image_params_from_description(magma_buffer_format_description_t description,
 }
 
 VkResult anv_image_params_from_buffer_collection(
-    VkDevice vk_device, VkBufferCollectionFUCHSIA vk_collection, const VkExtent3D* extent,
+    struct anv_device* device, VkBufferCollectionFUCHSIA vk_collection, const VkExtent3D* extent,
     VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
     VkSubresourceLayout* subresource_layout_out)
 {
-   ANV_FROM_HANDLE(anv_device, device, vk_device);
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
 
    magma_sysmem_connection_t sysmem_connection;

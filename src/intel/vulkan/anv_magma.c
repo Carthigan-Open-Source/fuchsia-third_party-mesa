@@ -491,7 +491,7 @@ anv_ImportSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
                               &magma_semaphore->semaphore);
    if (status != MAGMA_STATUS_OK) {
       free(magma_semaphore);
-      return vk_error(VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
+      return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
    }
 
    magma_semaphore->id = magma_get_semaphore_id(magma_semaphore->semaphore);
@@ -533,7 +533,7 @@ VkResult anv_GetSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
    magma_status_t status =
        magma_export_semaphore(magma_connection(device), magma_semaphore->semaphore, &handle);
    if (status != MAGMA_STATUS_OK)
-      return vk_error(VK_ERROR_TOO_MANY_OBJECTS);
+      return vk_error(device, VK_ERROR_TOO_MANY_OBJECTS);
 
    /* From the Vulkan 1.0.53 spec:
     *

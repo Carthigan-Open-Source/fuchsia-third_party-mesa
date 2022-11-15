@@ -23,7 +23,10 @@ import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
 config("nir_public_config") {
-  include_dirs = [ "." ]
+  include_dirs = [
+    ".",
+    "$target_gen_dir",
+  ]
   cflags = [ "-Wno-conversion" ]
 }
 
@@ -82,6 +85,7 @@ mesa_source_set("nir") {
     "nir_lower_goto_ifs.c",
     "nir_lower_gs_intrinsics.c",
     "nir_lower_idiv.c",
+    "nir_lower_image.c",
     "nir_lower_indirect_derefs.c",
     "nir_lower_input_attachments.c",
     "nir_lower_int64.c",
@@ -104,6 +108,7 @@ mesa_source_set("nir") {
     "nir_lower_shader_calls.c",
     "nir_lower_subgroups.c",
     "nir_lower_system_values.c",
+    "nir_lower_sysvals_to_varyings.c",
     "nir_lower_tex.c",
     "nir_lower_to_source_mods.c",
     "nir_lower_two_sided_color.c",
@@ -115,6 +120,7 @@ mesa_source_set("nir") {
     "nir_metadata.c",
     "nir_move_vec_src_uses_to_dest.c",
     "nir_normalize_cubemap_coords.c",
+    "nir_opt_access.c",
     "nir_opt_barriers.c",
     "nir_opt_combine_stores.c",
     "nir_opt_comparison_pre.c",

@@ -20,6 +20,7 @@
 # IN THE SOFTWARE.
 
 import("../../../mesa.gni")
+import("//third_party/mako/py_srcs.gni")
 
 config("wsi_config") {
   include_dirs = [
@@ -28,14 +29,51 @@ config("wsi_config") {
   ]
 }
 
+mesa_python_action("wsi_entrypoints") {
+  outputs = [
+    "$target_gen_dir/wsi_common_entrypoints.h",
+    "$target_gen_dir/wsi_common_entrypoints.c",
+  ]
+
+  script = "$mesa_build_root/src/vulkan/util/vk_entrypoints_gen.py"
+
+  inputs = [
+             "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
+             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
+             "$mesa_build_root/src/vulkan/registry/vk.xml",
+           ] + third_party_mako_srcs
+
+  args = [
+    "--xml",
+    rebase_path("$mesa_build_root", root_build_dir) +
+        "/src/vulkan/registry/vk.xml",
+    "--proto",
+    "--weak",
+    "--out-h",
+    rebase_path("$target_gen_dir/wsi_common_entrypoints.h", root_build_dir),
+    "--out-c",
+    rebase_path("$target_gen_dir/wsi_common_entrypoints.c", root_build_dir),
+    "--prefix",
+    "wsi",
+  ]
+}
+
 mesa_source_set("wsi") {
   public_configs = [ ":wsi_config" ]
   public_deps = [ "$mesa_build_root/src/vulkan/util" ]
-  deps = [ "$mesa_build_root/src/util:headers" ]
+  deps = [
+    ":wsi_entrypoints",
+    "$mesa_build_root/src/util:headers",
+  ]
   sources = [
+    "$target_gen_dir/wsi_common_entrypoints.c",
+    "$target_gen_dir/wsi_common_entrypoints.h",
     "wsi_common.c",
     "wsi_common.h",
   ]
+
+  include_dirs = [ "$target_gen_dir" ]
+
   if (is_linux) {
     public_deps += [ "wayland" ]
     sources += [

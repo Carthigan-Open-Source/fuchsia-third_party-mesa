@@ -35,7 +35,10 @@ mesa_source_set("util") {
     "$mesa_build_root/include:vulkan",
     "$mesa_build_root/include:c_compat"
   ]
-  deps = [ "$mesa_build_root/src/util" ]
+  deps = [
+    "$mesa_build_root/src/util",
+    "$mesa_build_root/src/compiler/nir",
+  ]
   sources = [
     "$target_gen_dir/vk_enum_to_str.c",
     "$target_gen_dir/vk_dispatch_table.c",
@@ -44,27 +47,41 @@ mesa_source_set("util") {
     "$target_gen_dir/vk_extensions.c",
     "$target_gen_dir/vk_common_entrypoints.h",
     "$target_gen_dir/vk_common_entrypoints.c",
+    "$target_gen_dir/vk_physical_device_features.c",
     "vk_alloc.h",
     "vk_alloc.c",
     "vk_cmd_copy.c",
+    "vk_command_buffer.c",
+    "vk_command_buffer.h",
     "vk_debug_report.c",
     "vk_debug_report.h",
+    "vk_debug_utils.c",
+    "vk_debug_utils.h",
     "vk_deferred_operation.c",
     "vk_deferred_operation.h",
+    "vk_descriptors.c",
+    "vk_descriptors.h",
     "vk_device.c",
     "vk_device.h",
     "vk_enum_to_str.h",
     "vk_format.c",
     "vk_format.h",
+    "vk_image.c",
+    "vk_image.h",
     "vk_instance.c",
     "vk_instance.h",
+    "vk_log.c",
+    "vk_log.h",
     "vk_object.c",
     "vk_object.h",
     "vk_physical_device.c",
     "vk_physical_device.h",
+    "vk_queue.c",
+    "vk_queue.h",
     "vk_render_pass.c",
     "vk_shader_module.c",
     "vk_shader_module.h",
+    "vk_synchronization2.c",
     "vk_util.c",
     "vk_util.h",
   ]
@@ -73,6 +90,7 @@ mesa_source_set("util") {
     ":vk_dispatch_table",
     ":vk_extensions",
     ":vk_common_entrypoints",
+    ":vk_physical_device_features",
   ]
   configs = [
     "//build/config:Wno-conversion",
@@ -84,6 +102,7 @@ mesa_python_action("gen_enum_to_str") {
   outputs = [
     "$target_gen_dir/vk_enum_to_str.h",
     "$target_gen_dir/vk_enum_to_str.c",
+    "$target_gen_dir/vk_enum_defines.h",
   ]
 
   script = "gen_enum_to_str.py"
@@ -169,3 +188,20 @@ mesa_python_action("vk_common_entrypoints") {
   ]
 }
 
+mesa_python_action("vk_physical_device_features") {
+  outputs = [
+    "$target_gen_dir/vk_physical_device_features.c",
+  ]
+
+  script = "vk_physical_device_features.py"
+
+  inputs =
+      [ "vk_extensions.py", "$mesa_build_root/src/vulkan/registry/vk.xml" ] + third_party_mako_srcs
+
+  args = [
+    "--xml",
+    rebase_path("$mesa_build_root/src/vulkan/registry/vk.xml", root_build_dir),
+    "--out-c",
+    rebase_path("$target_gen_dir/vk_physical_device_features.c", root_build_dir),
+  ]
+}

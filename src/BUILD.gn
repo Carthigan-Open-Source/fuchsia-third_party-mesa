@@ -77,7 +77,6 @@ config("common_config") {
   if (current_os == "linux") {
     defines += [
       "HAVE_LINUX_FUTEX_H",
-      "HAVE_MEMFD_CREATE",
     ]
   }
 
@@ -117,13 +116,13 @@ config("common_config") {
     # src/compiler/glsl/list.h:58:4: error: builtin __has_trivial_destructor is deprecated.
     "-Wno-unknown-warning-option",
     "-Wno-deprecated-builtins",
+    "-Wno-ignored-qualifiers",
   ]
 
   # Present in the meson build
   cflags_c = [
     "-Werror=missing-prototypes",
     "-Werror=int-conversion",
-    "-Werror=incompatible-pointer-types-discards-qualifiers"
   ]
 }
 

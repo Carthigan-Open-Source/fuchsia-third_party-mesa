@@ -163,9 +163,6 @@ mesa_source_set("vulkan_internal") {
     "vk_format_info.h",
   ]
 
-  if (is_linux) {
-    sources += [ "anv_wsi_wayland.c" ]
-  }
   configs = [
     "//build/config:Wno-conversion",
     "//build/config:Wno-strict-prototypes",
