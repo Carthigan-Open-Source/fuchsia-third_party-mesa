@@ -24,14 +24,30 @@ import("../../../../mesa.gni")
 group("tests") {
   public_deps = [
     ":block_pool_no_free",
+    ":block_pool_grow_first",
     ":state_pool",
     ":state_pool_free_list_only",
     ":state_pool_no_free",
+    ":state_pool_padding",
   ]
 }
 
 executable("block_pool_no_free") {
   sources = [ "block_pool_no_free.c" ]
+
+  configs += [ "$mesa_build_root/src:common_config" ]
+
+  deps = [
+    "$magma_build_root/include:magma",
+    "$magma_build_root/tests/mock:magma_system",
+    "$mesa_build_root/include:c_compat",
+    "$mesa_build_root/include:vulkan",
+    "..:vulkan_internal",
+  ]
+}
+
+executable("block_pool_grow_first") {
+  sources = [ "block_pool_grow_first.c" ]
 
   configs += [ "$mesa_build_root/src:common_config" ]
 
@@ -74,6 +90,20 @@ executable("state_pool_free_list_only") {
 
 executable("state_pool_no_free") {
   sources = [ "state_pool_no_free.c" ]
+
+  configs += [ "$mesa_build_root/src:common_config" ]
+
+  deps = [
+    "$magma_build_root/include:magma",
+    "$magma_build_root/tests/mock:magma_system",
+    "$mesa_build_root/include:c_compat",
+    "$mesa_build_root/include:vulkan",
+    "..:vulkan_internal",
+  ]
+}
+
+executable("state_pool_padding") {
+  sources = [ "state_pool_padding.c" ]
 
   configs += [ "$mesa_build_root/src:common_config" ]
 

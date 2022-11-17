@@ -55,7 +55,7 @@ static void *alloc_states(void *_job)
 
 static void run_test()
 {
-   struct anv_physical_device physical_device = { };
+   struct anv_physical_device physical_device = { .use_softpin = true};
    struct anv_device device = {
       .physical = &physical_device,
    };

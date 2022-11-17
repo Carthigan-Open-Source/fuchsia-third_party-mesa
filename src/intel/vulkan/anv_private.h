@@ -523,13 +523,6 @@ struct anv_bo {
 
    /** True if this BO has implicit CCS data attached to it */
    bool has_implicit_ccs:1;
-
-#if defined(USE_MAGMA)
-   /* Since vulkan sub-allocates from large buffer pools, track the offset
-    * where this buffer starts within the system buffer.
-    */
-   uint64_t start_offset;
-#endif
 };
 
 static inline struct anv_bo *

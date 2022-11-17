@@ -197,7 +197,7 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
    for (uint32_t i = 0; i < execbuf->buffer_count; i++) {
       auto buffer = static_cast<Buffer*>(buffers[i]);
 
-      uint64_t offset = exec_objects[i].rsvd1;
+      uint64_t offset = 0;
       uint64_t length = exec_objects[i].rsvd2;
 
       resources.push_back({

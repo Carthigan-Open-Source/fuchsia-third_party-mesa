@@ -426,27 +426,11 @@ anv_block_pool_init(struct anv_block_pool *pool,
       pool->bo = NULL;
 #if !defined(USE_MAGMA)
       pool->fd = -1;
-#endif      
+#endif
    } else {
 #if defined(USE_MAGMA)
-      uint32_t gem_handle = anv_gem_create(device, BLOCK_POOL_MEMFD_SIZE);
-      if (!gem_handle)
-         return vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
-
-      /* This is the one and only buffer object */
-      pool->wrapper_bo = (struct anv_bo) {
-         .gem_handle = gem_handle,
-         .refcount = 1,
-         .offset = 0,
-         .is_wrapper = false,
-         .size = BLOCK_POOL_MEMFD_SIZE,
-         .map = NULL,
-         .flags = 0,
-         .is_external = false,
-         .from_host_ptr = false,
-         .has_client_visible_address = false,
-      };
-#else   
+      assert(false); // Only softpin is supported
+#else
       /* Just make it 2GB up-front.  The Linux kernel won't actually back it
        * with pages until we either map and fault on one of them or we use
        * userptr and send a chunk of it off to the GPU.
@@ -460,9 +444,9 @@ anv_block_pool_init(struct anv_block_pool *pool,
          .offset = -1,
          .is_wrapper = true,
       };
-#endif
 
       pool->bo = &pool->wrapper_bo;
+#endif
    }
 
    if (!u_vector_init(&pool->mmap_cleanups, 8,
@@ -512,13 +496,12 @@ anv_block_pool_finish(struct anv_block_pool *pool)
       munmap(cleanup->map, cleanup->size);
    u_vector_finish(&pool->mmap_cleanups);
 
-#if defined(USE_MAGMA)
    if (!pool->use_softpin)
       anv_gem_close(pool->device, pool->bo->gem_handle);
-#else
+#if !defined(USE_MAGMA)
    if (pool->fd >= 0)
       close(pool->fd);
-#endif    
+#endif
 }
 
 static VkResult
@@ -588,23 +571,7 @@ anv_block_pool_expand_range(struct anv_block_pool *pool,
       pool->bo = pool->bos[0];
    } else {
 #if defined(USE_MAGMA)
-      /* Code below expects that map points to the start of the new used portion
-       * as defined by the new center_bo_offset.  But we only map once for magma
-       * so we use math to adjust map appropriately.
-       */
-      void* map;
-      if (pool->bo->map) {
-         map = (uint8_t*)pool->bo->map + pool->center_bo_offset - center_bo_offset;
-      } else {
-         /* We let this map leak, it'll be released when the gem handle is closed */
-         map = anv_gem_mmap(pool->device, pool->bo->gem_handle, 0, BLOCK_POOL_MEMFD_SIZE, 0);
-         if (map == MAP_FAILED) {
-            return vk_errorf(pool->device, VK_ERROR_MEMORY_MAP_FAILED, "mmap failed: %m");
-         }
-
-         /* Pretend we mapped only the used portion */
-         map = (uint8_t*)map + BLOCK_POOL_MEMFD_CENTER - center_bo_offset;
-      }
+      assert(false); // Softpin always used
 #else
       /* Just leak the old map until we destroy the pool.  We can't munmap it
        * without races or imposing locking on the block allocate fast path. On
@@ -638,13 +605,12 @@ anv_block_pool_expand_range(struct anv_block_pool *pool,
       }
       cleanup->map = map;
       cleanup->size = size;
-#endif
+
       /* Now that we mapped the new memory, we can write the new
        * center_bo_offset back into pool and update pool->map. */
       pool->center_bo_offset = center_bo_offset;
       pool->map = map + center_bo_offset;
 
-#if !defined(USE_MAGMA)
       pool->bos[pool->nbos++] = new_bo;
       pool->wrapper_bo.map = new_bo;
 #endif
