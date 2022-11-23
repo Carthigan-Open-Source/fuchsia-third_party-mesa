@@ -1488,13 +1488,16 @@ anv_image_init_from_create_info(struct anv_device *device,
 #endif
 
 #if defined(__linux__) && defined(USE_MAGMA)
+   const VkExternalMemoryImageCreateInfo *external_create_info =
+      vk_find_struct_const(pCreateInfo->pNext, EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
+
    /* For external images:
     *  - if format modifier is unspecified (should be export only), create a magma
     *    image to resolve it.
     *  - if format modifier is specified, defer creating a magma image because
     *    it's not needed for import.
     */
-   if (pCreateInfo) {
+   if (external_create_info) {
       uint64_t drm_format = 0;
       switch (pCreateInfo->format) {
          /* TODO(fxbug.dev/71878) - proper SRGB handling */
