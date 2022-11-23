@@ -469,7 +469,7 @@ if with_xlib_lease
   #add this once aco and other places can build with it
   #cpp_args += '-DVK_USE_PLATFORM_XLIB_XRANDR_EXT'
 endif
-if system_has_kms_drm and not with_platform_android
+if system_has_kms_drm and not with_platform_android and not with_backend_magma
   c_args += '-DVK_USE_PLATFORM_DISPLAY_KHR'
   cpp_args += '-DVK_USE_PLATFORM_DISPLAY_KHR'
 endif
