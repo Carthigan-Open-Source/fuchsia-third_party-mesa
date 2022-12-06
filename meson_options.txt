@@ -309,9 +309,8 @@ option(
 )
 option(
   'glvnd',
-  type : 'combo',
-  value : 'auto',
-  choices : ['auto', 'true', 'false', 'enabled', 'disabled'],
+  type : 'boolean',
+  value : false,
   description : 'Enable GLVND support.'
 )
 option(
@@ -329,7 +328,7 @@ option(
 option(
   'glvnd-vendor-name',
   type : 'string',
-  value : 'auto',
+  value : 'mesa',
   description : 'Vendor name string to use for glvnd libraries'
 )
 option(
