@@ -83,6 +83,24 @@ static bool intel_getparam(int fd, uint32_t param, int* value_out)
    return true;
 }
 
+static bool intel_context_getparam(int fd, uint32_t param, uint64_t* value)
+{
+   magma_status_t status;
+   switch (param) {
+   case I915_CONTEXT_PARAM_GTT_SIZE:
+      status = magma_query(u_magma_device_from_fd(fd), kMagmaIntelGenQueryGttSize, NULL, value);
+      if (status != MAGMA_STATUS_OK) {
+         mesa_logd("magma_query failed: %d", status);
+         return false;
+      }
+      return true;
+
+   default:
+      mesa_logd("intel_context_getparam: unhandled param 0x%x", param);
+      return false;
+   }
+}
+
 static uint32_t bitmask_size(uint32_t max) {
    if (max <= 8)
       return 1;
@@ -213,6 +231,14 @@ int intel_ioctl(int fd, unsigned long request, void *arg)
 
          return intel_getparam(fd, getparam->param, getparam->value) ? 0 : -1;
       }
+      case DRM_IOCTL_I915_GEM_CONTEXT_GETPARAM: {
+         struct drm_i915_gem_context_param* context_param = (struct drm_i915_gem_context_param*)arg;
+
+         uint64_t value;
+         bool success = intel_context_getparam(fd, context_param->param, &value);
+         context_param->value = value;
+         return success ? 0 : -1;
+      }
       case DRM_IOCTL_I915_QUERY: {
          struct drm_i915_query* query = (struct drm_i915_query*)arg;
          struct drm_i915_query_item* item = (struct drm_i915_query_item*) query->items_ptr;
@@ -230,3 +256,21 @@ int intel_ioctl(int fd, unsigned long request, void *arg)
 }
 
 bool intel_gem_supports_syncobj_wait(int fd) { return true; }
+
+int intel_gem_count_engines(const struct drm_i915_query_engine_info *info,
+                            enum drm_i915_gem_engine_class engine_class)
+{
+   mesa_logd("anv_gem_count_engines - STUB");
+   assert(false);
+   return 0;
+}
+
+int
+intel_gem_create_context_engines(int fd,
+                                 const struct drm_i915_query_engine_info *info,
+                                 int num_engines, uint16_t *engine_classes)
+{
+   mesa_logd("intel_gem_create_context_engines - STUB");
+   assert(false);
+   return 0;
+}

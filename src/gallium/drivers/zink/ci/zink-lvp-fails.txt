@@ -1,3 +1,42 @@
+KHR-GL46.compute_shader.conditional-dispatching,Fail
+KHR-GL46.cull_distance.functional,Fail
+KHR-GL46.direct_state_access.vertex_arrays_attribute_format,Fail
+KHR-GL46.get_texture_sub_image.errors_test,Fail
+KHR-GL46.get_texture_sub_image.functional_test,Fail
+KHR-GL46.gpu_shader_fp64.builtin.mod_dvec2,Fail
+KHR-GL46.gpu_shader_fp64.builtin.mod_dvec3,Fail
+KHR-GL46.gpu_shader_fp64.builtin.mod_dvec4,Fail
+KHR-GL46.multi_bind.dispatch_bind_buffers_base,Crash
+KHR-GL46.pipeline_statistics_query_tests_ARB.functional_primitives_vertices_submitted_and_clipping_input_output_primitives,Fail
+KHR-GL46.sample_shading.render.rgba32f.full,Fail
+KHR-GL46.sample_shading.render.rgba32f.half,Fail
+KHR-GL46.sample_shading.render.rgba8.full,Fail
+KHR-GL46.sample_shading.render.rgba8.half,Fail
+KHR-GL46.sample_shading.render.rgba8i.full,Fail
+KHR-GL46.sample_shading.render.rgba8i.half,Fail
+KHR-GL46.sample_shading.render.rgba8ui.full,Fail
+KHR-GL46.sample_shading.render.rgba8ui.half,Fail
+KHR-GL46.shader_ballot_tests.ShaderBallotAvailability,Crash
+KHR-GL46.shader_ballot_tests.ShaderBallotFunctionRead,Crash
+KHR-GL46.shading_language_420pack.binding_uniform_block_array,Crash
+KHR-GL46.tessellation_shader.single.isolines_tessellation,Fail
+KHR-GL46.tessellation_shader.tessellation_control_to_tessellation_evaluation.data_pass_through,Fail
+KHR-GL46.tessellation_shader.tessellation_control_to_tessellation_evaluation.gl_PatchVerticesIn,Fail
+KHR-GL46.tessellation_shader.tessellation_invariance.invariance_rule3,Fail
+KHR-GL46.tessellation_shader.tessellation_shader_point_mode.points_verification,Fail
+KHR-GL46.tessellation_shader.tessellation_shader_quads_tessellation.degenerate_case,Fail
+KHR-GL46.tessellation_shader.tessellation_shader_quads_tessellation.inner_tessellation_level_rounding,Fail
+KHR-GL46.tessellation_shader.tessellation_shader_tessellation.gl_InvocationID_PatchVerticesIn_PrimitiveID,Fail
+KHR-GL46.tessellation_shader.vertex.vertex_spacing,Fail
+KHR-GL46.texture_view.view_sampling,Fail
+KHR-GL46.transform_feedback.capture_vertex_interleaved_test,Fail
+KHR-GL46.transform_feedback.capture_vertex_separate_test,Fail
+KHR-GL46.transform_feedback.discard_vertex_test,Fail
+KHR-GL46.transform_feedback.draw_xfb_instanced_test,Crash
+KHR-GL46.transform_feedback.draw_xfb_stream_instanced_test,Crash
+KHR-GL46.transform_feedback.query_vertex_interleaved_test,Fail
+KHR-GL46.transform_feedback.query_vertex_separate_test,Fail
+
 dEQP-GLES2.functional.clipping.point.wide_point_clip,Fail
 dEQP-GLES2.functional.clipping.point.wide_point_clip_viewport_center,Fail
 dEQP-GLES2.functional.clipping.point.wide_point_clip_viewport_corner,Fail
@@ -36,7 +75,6 @@ glx@glx-visuals-depth,Crash
 glx@glx-visuals-depth -pixmap,Crash
 glx@glx-visuals-stencil,Crash
 glx@glx-visuals-stencil -pixmap,Crash
-glx@glx-query-drawable-glx_fbconfig_id-window,Fail
 glx@glx_arb_create_context_es2_profile@invalid opengl es version,Fail
 glx@glx_arb_create_context_no_error@no error,Fail
 glx@glx_ext_import_context@free context,Fail
@@ -65,7 +103,6 @@ spec@!opengl 1.1@linestipple@Factor 2x,Fail
 spec@!opengl 1.1@linestipple@Factor 3x,Fail
 spec@!opengl 1.1@linestipple@Line loop,Fail
 spec@!opengl 1.1@linestipple@Line strip,Fail
-spec@!opengl 1.1@polygon-offset,Fail
 spec@!opengl 1.1@polygon-mode,Fail
 spec@!opengl 1.1@polygon-mode-facing,Fail
 spec@!opengl 1.1@polygon-mode-offset,Fail
@@ -173,11 +210,6 @@ spec@arb_texture_view@rendering-formats@clear GL_R16I as GL_R16F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R16I as GL_RG8,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R16I as GL_RG8I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R16I as GL_RG8_SNORM,Fail
-spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_R16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_R16I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_R16_SNORM,Fail
-spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_RG8I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_RG8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R16_SNORM as GL_R16,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R16_SNORM as GL_R16F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R16_SNORM as GL_R16I,Fail
@@ -214,8 +246,6 @@ spec@arb_texture_view@rendering-formats@clear GL_R8 as GL_R8I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R8 as GL_R8UI,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R8 as GL_R8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R8I as GL_R8,Fail
-spec@arb_texture_view@rendering-formats@clear GL_R8UI as GL_R8I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_R8UI as GL_R8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R8_SNORM as GL_R8,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R8_SNORM as GL_R8I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_R8_SNORM as GL_R8UI,Fail
@@ -246,11 +276,6 @@ spec@arb_texture_view@rendering-formats@clear GL_RG16I as GL_RGBA8I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG16I as GL_RGBA8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_R32F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_R32I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16_SNORM,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG16_SNORM as GL_R32F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG16_SNORM as GL_R32I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG16_SNORM as GL_R32UI,Fail
@@ -288,11 +313,6 @@ spec@arb_texture_view@rendering-formats@clear GL_RG8I as GL_R16F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG8I as GL_R16I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG8I as GL_R16_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG8I as GL_RG8,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_R16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_R16I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_R16_SNORM,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG8_SNORM as GL_R16,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG8_SNORM as GL_R16F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RG8_SNORM as GL_R16I,Fail
@@ -314,11 +334,6 @@ spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2 as GL_RGBA8UI,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2 as GL_RGBA8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_R32F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_R32I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16_SNORM,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16 as GL_RGB16F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16 as GL_RGB16I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16 as GL_RGB16UI,Fail
@@ -327,9 +342,6 @@ spec@arb_texture_view@rendering-formats@clear GL_RGB16F as GL_RGB16,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16F as GL_RGB16_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16I as GL_RGB16,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16I as GL_RGB16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16_SNORM as GL_RGB16,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16_SNORM as GL_RGB16F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB16_SNORM as GL_RGB16I,Fail
@@ -338,8 +350,6 @@ spec@arb_texture_view@rendering-formats@clear GL_RGB8 as GL_RGB8I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB8 as GL_RGB8UI,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB8 as GL_RGB8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB8I as GL_RGB8,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB8UI as GL_RGB8I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGB8UI as GL_RGB8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB8_SNORM as GL_RGB8,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB8_SNORM as GL_RGB8I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGB8_SNORM as GL_RGB8UI,Fail
@@ -359,9 +369,6 @@ spec@arb_texture_view@rendering-formats@clear GL_RGBA16I as GL_RGBA16,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA16I as GL_RGBA16F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RG32F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RG32I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA16_SNORM as GL_RG32F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA16_SNORM as GL_RG32I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA16_SNORM as GL_RG32UI,Fail
@@ -390,11 +397,6 @@ spec@arb_texture_view@rendering-formats@clear GL_RGBA8I as GL_RGB10_A2,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8I as GL_RGBA8,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_R32F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_R32I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16F,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16_SNORM,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8I,Fail
-spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8_SNORM,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_R32F,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_R32I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_R32UI,Fail
@@ -408,6 +410,74 @@ spec@arb_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_RGB10_A2UI,Fa
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_RGBA8,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_RGBA8I,Fail
 spec@arb_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_RGBA8UI,Fail
+spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_R16F,Fail
+spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_R16I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_R16_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_RG8I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_R16UI as GL_RG8_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_R8UI as GL_R8I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_R8UI as GL_R8_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16F,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_R16F,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_R16I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_R16_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16F,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16F,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB8UI as GL_RGB8I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGB8UI as GL_RGB8_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16F,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16F,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16_SNORM,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8I,Fail
+spec@arb_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_R16F,Fail
+spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_R16I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_R16_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_RG8I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_RG8_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_R8UI as GL_R8I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_R8UI as GL_R8_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16F,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_R16F,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_R16I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_R16_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16F,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16F,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16F,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16F,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16_SNORM,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8I,Fail
+spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8_SNORM,Fail
+
 spec@egl 1.4@egl-copy-buffers,Fail
 spec@egl 1.4@eglterminate then unbind context,Fail
 spec@egl_khr_gl_image@egl_khr_gl_renderbuffer_image-clear-shared-image gl_depth_component24,Fail
@@ -478,7 +548,6 @@ spec@ext_texture_snorm@fbo-blending-formats@GL_LUMINANCE8_SNORM,Fail
 spec@ext_texture_snorm@fbo-blending-formats@GL_LUMINANCE_SNORM,Fail
 spec@ext_texture_swizzle@depth_texture_mode_and_swizzle,Fail
 spec@ext_transform_feedback2@counting with pause,Fail
-spec@ext_transform_feedback@generatemipmap prims_generated,Fail
 spec@intel_performance_query@intel_performance_query-issue_2235,Fail
 spec@khr_texture_compression_astc@array-gl,Fail
 spec@khr_texture_compression_astc@array-gl@12x12 Block Dim,Fail
@@ -533,7 +602,6 @@ spec@oes_egl_image_external_essl3@oes_egl_image_external_essl3@oes_egl_image_ext
 spec@oes_texture_view@rendering-formats,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16 as GL_RGB16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16I as GL_RGB16F,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16_SNORM as GL_RGB16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16 as GL_R16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16 as GL_R16I,Fail
@@ -551,11 +619,6 @@ spec@oes_texture_view@rendering-formats@clear GL_R16I as GL_R16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16I as GL_RG8,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16I as GL_RG8I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16I as GL_RG8_SNORM,Fail
-spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_R16F,Fail
-spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_R16I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_R16_SNORM,Fail
-spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_RG8I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_R16UI as GL_RG8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16_SNORM as GL_R16,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16_SNORM as GL_R16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R16_SNORM as GL_R16I,Fail
@@ -592,8 +655,6 @@ spec@oes_texture_view@rendering-formats@clear GL_R8 as GL_R8I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R8 as GL_R8UI,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R8 as GL_R8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R8I as GL_R8,Fail
-spec@oes_texture_view@rendering-formats@clear GL_R8UI as GL_R8I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_R8UI as GL_R8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R8_SNORM as GL_R8,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R8_SNORM as GL_R8I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_R8_SNORM as GL_R8UI,Fail
@@ -624,11 +685,6 @@ spec@oes_texture_view@rendering-formats@clear GL_RG16I as GL_RGBA8I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG16I as GL_RGBA8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_R32F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_R32I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16F,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RG16_SNORM,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG16UI as GL_RGBA8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG16_SNORM as GL_R32F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG16_SNORM as GL_R32I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG16_SNORM as GL_R32UI,Fail
@@ -666,11 +722,6 @@ spec@oes_texture_view@rendering-formats@clear GL_RG8I as GL_R16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG8I as GL_R16I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG8I as GL_R16_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG8I as GL_RG8,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_R16F,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_R16I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_R16_SNORM,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RG8UI as GL_RG8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG8_SNORM as GL_R16,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG8_SNORM as GL_R16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RG8_SNORM as GL_R16I,Fail
@@ -692,16 +743,10 @@ spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2 as GL_RGBA8UI,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2 as GL_RGBA8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_R32F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_R32I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16F,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RG16_SNORM,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGB10_A2UI as GL_RGBA8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16 as GL_RGB16_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16F as GL_RGB16,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16F as GL_RGB16_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16I as GL_RGB16,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGB16UI as GL_RGB16_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB16_SNORM as GL_RGB16,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB8I as GL_RGB8,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGB8_SNORM as GL_RGB8,Fail
@@ -721,9 +766,6 @@ spec@oes_texture_view@rendering-formats@clear GL_RGBA16I as GL_RGBA16,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA16I as GL_RGBA16F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RG32F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RG32I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16F,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA16UI as GL_RGBA16_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA16_SNORM as GL_RG32F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA16_SNORM as GL_RG32I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA16_SNORM as GL_RG32UI,Fail
@@ -752,11 +794,6 @@ spec@oes_texture_view@rendering-formats@clear GL_RGBA8I as GL_RGB10_A2,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA8I as GL_RGBA8,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_R32F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_R32I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16F,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RG16_SNORM,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8I,Fail
-spec@oes_texture_view@rendering-formats@clear GL_RGBA8UI as GL_RGBA8_SNORM,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_R32F,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_R32I,Fail
 spec@oes_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_R32UI,Fail
@@ -776,8 +813,6 @@ spec@oes_texture_view@rendering-formats@clear GL_RGBA8_SNORM as GL_RGBA8UI,Fail
 spec@!opengl 1.0@rasterpos,Fail
 spec@!opengl 1.0@rasterpos@glsl_vs_gs_linked,Fail
 spec@!opengl 1.0@rasterpos@glsl_vs_tes_linked,Fail
-spec@arb_direct_state_access@gettextureimage-formats,Crash
-spec@ext_texture_integer@fbo-integer,Fail
 
 #these need format conversions that gallium doesn't implement yet
 spec@arb_texture_buffer_object@formats (fs- arb),Crash

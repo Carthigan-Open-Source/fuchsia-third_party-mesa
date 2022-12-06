@@ -22,12 +22,14 @@
 import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
+engines = [ "--engines=render,blitter,video" ]
+
 mesa_python_stdout_to_file_action("gen_pack7_header") {
   output = "gen7_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen7.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
 
 mesa_python_stdout_to_file_action("gen_pack75_header") {
@@ -35,7 +37,7 @@ mesa_python_stdout_to_file_action("gen_pack75_header") {
   script = "gen_pack_header.py"
   inputs = [ "gen75.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
 
 mesa_python_stdout_to_file_action("gen_pack8_header") {
@@ -43,7 +45,7 @@ mesa_python_stdout_to_file_action("gen_pack8_header") {
   script = "gen_pack_header.py"
   inputs = [ "gen8.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
 
 mesa_python_stdout_to_file_action("gen_pack9_header") {
@@ -51,7 +53,7 @@ mesa_python_stdout_to_file_action("gen_pack9_header") {
   script = "gen_pack_header.py"
   inputs = [ "gen9.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
 
 mesa_python_stdout_to_file_action("gen_pack11_header") {
@@ -59,7 +61,7 @@ mesa_python_stdout_to_file_action("gen_pack11_header") {
   script = "gen_pack_header.py"
   inputs = [ "gen11.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
 
 mesa_python_stdout_to_file_action("gen_pack12_header") {
@@ -67,7 +69,7 @@ mesa_python_stdout_to_file_action("gen_pack12_header") {
   script = "gen_pack_header.py"
   inputs = [ "gen12.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
 
 mesa_python_stdout_to_file_action("gen_pack125_header") {
@@ -75,16 +77,47 @@ mesa_python_stdout_to_file_action("gen_pack125_header") {
   script = "gen_pack_header.py"
   inputs = [ "gen125.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
 
-mesa_python_stdout_to_file_action("gen_rt_pack_header") {
+mesa_python_stdout_to_file_action("gen_rt_header") {
   output = "gen_rt_pack.h"
   script = "gen_pack_header.py"
   inputs = [ "gen_rt.xml" ]
   sources = [ "util.py" ]
-  args = rebase_path(inputs, root_build_dir)
+  args = rebase_path(inputs, root_build_dir) + engines
 }
+
+genX_bits_included_symbols = [
+  "MI_BATCH_BUFFER_START::Batch Buffer Start Address,",
+  "MI_REPORT_PERF_COUNT::Memory Address,",
+  "MI_STORE_DATA_IMM::Address,",
+  "MI_STORE_DATA_IMM::Immediate Data,",
+  "MI_STORE_REGISTER_MEM::Memory Address,",
+  "3DSTATE_DEPTH_BUFFER::Surface Base Address,",
+  "3DSTATE_DEPTH_BUFFER::Surface Pitch,",
+  "3DSTATE_STENCIL_BUFFER::Surface Base Address,",
+  "3DSTATE_STENCIL_BUFFER::Surface Pitch,",
+  "3DSTATE_HIER_DEPTH_BUFFER::Surface Base Address,",
+  "3DSTATE_HIER_DEPTH_BUFFER::Surface Pitch,",
+  "3DSTATE_CLEAR_PARAMS,",
+  "3DSTATE_SO_BUFFER::Surface Base Address,",
+  "3DSTATE_SO_BUFFER::Stream Offset,",
+  "3DSTATE_CPSIZE_CONTROL_BUFFER::Surface Base Address,",
+  "3DSTATE_CPSIZE_CONTROL_BUFFER::Surface Pitch,",
+  "RENDER_SURFACE_STATE::Surface Base Address,",
+  "RENDER_SURFACE_STATE::Surface Pitch,",
+  "RENDER_SURFACE_STATE::Auxiliary Surface Base Address,",
+  "RENDER_SURFACE_STATE::Auxiliary Surface Pitch,",
+  "RENDER_SURFACE_STATE::Clear Value Address,",
+  "RENDER_SURFACE_STATE::Red Clear Color,",
+  "RENDER_SURFACE_STATE::Green Clear Color,",
+  "RENDER_SURFACE_STATE::Blue Clear Color,",
+  "RENDER_SURFACE_STATE::Alpha Clear Color,",
+  "CLEAR_COLOR,",
+  "VERTEX_BUFFER_STATE::Buffer Starting Address,",
+  "CPS_STATE",
+]
 
 mesa_python_stdout_to_file_action("gen_bits_header") {
   output = "genX_bits.h"
@@ -101,4 +134,11 @@ mesa_python_stdout_to_file_action("gen_bits_header") {
   sources = [ "util.py" ]
   libraries = [ "//third_party/mako" ]
   args = rebase_path(inputs, root_build_dir)
+  args += [ "--include-symbols" ]
+
+  symstring = ""
+  foreach(symbol, genX_bits_included_symbols) {
+    symstring += symbol
+  }
+  args += [ symstring]
 }

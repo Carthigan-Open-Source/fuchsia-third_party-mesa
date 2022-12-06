@@ -51,6 +51,7 @@ mesa_source_set("nir") {
   sources = [
     "nir.c",
     "nir.h",
+    "nir_builder.c",
     "nir_builder.h",
     "nir_builtin_builder.c",
     "nir_clone.c",

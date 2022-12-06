@@ -22,6 +22,7 @@
  */
 
 #include "anv_magma.h"
+#include "vk_magma_syncobj.h"
 #include "common/intel_gem.h"
 #include "util/magma/inflight_list.h"
 #include "util/log.h"
@@ -248,14 +249,14 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
    for (uint32_t i = 0; i < syncobj_count; i++) {
       auto& syncobj = reinterpret_cast<drm_i915_gem_exec_fence*>(execbuf->cliprects_ptr)[i];
       if (syncobj.flags & I915_EXEC_FENCE_WAIT) {
-         semaphore_ids.push_back(reinterpret_cast<anv_magma_semaphore*>(syncobj.handle)->id);
+         semaphore_ids.push_back(reinterpret_cast<vk_magma_syncobj*>(syncobj.handle)->id);
          wait_semaphore_count++;
       }
    }
    for (uint32_t i = 0; i < syncobj_count; i++) {
       auto& syncobj = reinterpret_cast<drm_i915_gem_exec_fence*>(execbuf->cliprects_ptr)[i];
       if (syncobj.flags & I915_EXEC_FENCE_SIGNAL) {
-         semaphore_ids.push_back(reinterpret_cast<anv_magma_semaphore*>(syncobj.handle)->id);
+         semaphore_ids.push_back(reinterpret_cast<vk_magma_syncobj*>(syncobj.handle)->id);
       }
    }
 

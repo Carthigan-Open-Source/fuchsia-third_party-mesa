@@ -53,7 +53,7 @@ VkResult anv_CreateBufferCollectionFUCHSIA(VkDevice vk_device,
    ANV_FROM_HANDLE(anv_device, device, vk_device);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
 
@@ -84,7 +84,7 @@ void anv_DestroyBufferCollectionFUCHSIA(VkDevice vk_device, VkBufferCollectionFU
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return;
 
@@ -242,7 +242,7 @@ anv_SetBufferCollectionBufferConstraintsFUCHSIA(VkDevice vk_device,
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
 
@@ -330,7 +330,7 @@ VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
 
@@ -475,7 +475,7 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
       return ANV_MAGMA_DRET(VK_ERROR_INITIALIZATION_FAILED);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
 
@@ -618,7 +618,7 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
 
             if ((pCreateInfo->usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
                 !anv_formats_ccs_e_compatible(&device->info, pCreateInfo->flags,
-                                              pCreateInfo->format, pCreateInfo->tiling, fmt_list)) {
+                                              pCreateInfo->format, pCreateInfo->usage, pCreateInfo->tiling, fmt_list)) {
                continue;
             }
 
@@ -780,7 +780,7 @@ VkResult anv_image_params_from_buffer_collection(
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
    magma_buffer_format_description_t description;
@@ -803,7 +803,7 @@ VkResult anv_memory_params_from_buffer_collection(VkDevice vk_device,
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
    magma_buffer_format_description_t description;
@@ -830,7 +830,7 @@ VkResult anv_get_buffer_collection_handle(struct anv_device* device,
    ANV_FROM_HANDLE(anv_buffer_collection, buffer_collection, vk_collection);
 
    magma_sysmem_connection_t sysmem_connection;
-   magma_status_t status = AnvMagmaGetSysmemConnection(device->connection, &sysmem_connection);
+   magma_status_t status = AnvMagmaGetSysmemConnection(device->vk.connection, &sysmem_connection);
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
    if (magma_sysmem_get_buffer_handle_from_collection(sysmem_connection,

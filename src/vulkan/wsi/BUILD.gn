@@ -40,6 +40,7 @@ mesa_python_action("wsi_entrypoints") {
   inputs = [
              "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
              "$mesa_build_root/src/vulkan/util/vk_extensions.py",
+             "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
              "$mesa_build_root/src/vulkan/registry/vk.xml",
            ] + third_party_mako_srcs
 
@@ -64,6 +65,7 @@ mesa_source_set("wsi") {
   deps = [
     ":wsi_entrypoints",
     "$mesa_build_root/src/util:headers",
+    "$mesa_build_root/src/vulkan/runtime",
   ]
   sources = [
     "$target_gen_dir/wsi_common_entrypoints.c",

@@ -89,6 +89,7 @@ mesa_source_set("isl_gen7") {
   configs = [ ":intel_config" ]
 
   sources = [
+    "isl/isl_emit_cpb.c",
     "isl/isl_emit_depth_stencil.c",
     "isl/isl_gfx7.c",
     "isl/isl_gfx7.h",
@@ -108,6 +109,7 @@ mesa_source_set("isl_gen75") {
   configs = [ ":intel_config" ]
 
   sources = [
+    "isl/isl_emit_cpb.c",
     "isl/isl_emit_depth_stencil.c",
     "isl/isl_surface_state.c",
   ]
@@ -125,6 +127,7 @@ mesa_source_set("isl_gen8") {
   configs = [ ":intel_config" ]
 
   sources = [
+    "isl/isl_emit_cpb.c",
     "isl/isl_emit_depth_stencil.c",
     "isl/isl_gfx8.c",
     "isl/isl_gfx8.h",
@@ -144,6 +147,7 @@ mesa_source_set("isl_gen9") {
   configs = [ ":intel_config" ]
 
   sources = [
+    "isl/isl_emit_cpb.c",
     "isl/isl_emit_depth_stencil.c",
     "isl/isl_gfx9.c",
     "isl/isl_gfx9.h",
@@ -164,6 +168,7 @@ mesa_source_set("isl_gen11") {
   configs = [ ":intel_config" ]
 
   sources = [
+    "isl/isl_emit_cpb.c",
     "isl/isl_emit_depth_stencil.c",
     "isl/isl_surface_state.c",
   ]
@@ -181,6 +186,7 @@ mesa_source_set("isl_gen12") {
   configs = [ ":intel_config" ]
 
   sources = [
+    "isl/isl_emit_cpb.c",
     "isl/isl_emit_depth_stencil.c",
     "isl/isl_gfx12.c",
     "isl/isl_surface_state.c",
@@ -199,6 +205,7 @@ static_library("isl_gen125") {
   configs += [ ":intel_config", "//third_party/mesa/src:common_config" ]
 
   sources = [
+    "isl/isl_emit_cpb.c",
     "isl/isl_emit_depth_stencil.c",
     "isl/isl_gfx12.c",
     "isl/isl_surface_state.c",
@@ -228,7 +235,7 @@ group("genxml") {
     "genxml:gen_pack7_header",
     "genxml:gen_pack8_header",
     "genxml:gen_pack9_header",
-    "genxml:gen_rt_pack_header",
+    "genxml:gen_rt_header",
   ]
 }
 
@@ -246,4 +253,19 @@ mesa_python_action("gen_format_layout") {
     "--out",
     rebase_path("$target_gen_dir", root_build_dir) + "/$output_name",
   ]
+}
+
+mesa_source_set("ds") {
+  sources = [ "ds/intel_driver_ds.cc" ]
+
+  public_configs = [ ":intel_config" ]
+
+  deps = [
+    "perf",
+    "$mesa_build_root/include:c_compat",
+  ]
+
+#  include_dirs = [
+ #   "$mesa_build_root/include",
+  #]
 }

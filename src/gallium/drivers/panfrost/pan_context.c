@@ -31,7 +31,6 @@
 #include "pan_bo.h"
 #include "pan_context.h"
 #include "pan_minmax_cache.h"
-#include "panfrost-quirks.h"
 
 #include "util/macros.h"
 #include "util/format/u_format.h"
@@ -631,43 +630,28 @@ panfrost_set_sampler_views(
         unsigned new_nr = 0;
         unsigned i;
 
+        assert(start_slot == 0);
+
+        if (!views)
+                num_views = 0;
+
         for (i = 0; i < num_views; ++i) {
-                struct pipe_sampler_view *view = views ? views[i] : NULL;
-                unsigned p = i + start_slot;
-
-                if (view)
-                        new_nr = p + 1;
-
+                if (views[i])
+                        new_nr = i + 1;
                 if (take_ownership) {
-                        pipe_sampler_view_reference((struct pipe_sampler_view **)&ctx->sampler_views[shader][p],
+                        pipe_sampler_view_reference((struct pipe_sampler_view **)&ctx->sampler_views[shader][i],
                                                     NULL);
-                        ctx->sampler_views[shader][i] = (struct panfrost_sampler_view *)view;
+                        ctx->sampler_views[shader][i] = (struct panfrost_sampler_view *)views[i];
                 } else {
-                        pipe_sampler_view_reference((struct pipe_sampler_view **)&ctx->sampler_views[shader][p],
-                                                    view);
+                        pipe_sampler_view_reference((struct pipe_sampler_view **)&ctx->sampler_views[shader][i],
+                                                    views[i]);
                 }
         }
 
-        for (; i < num_views + unbind_num_trailing_slots; i++) {
-                unsigned p = i + start_slot;
-		pipe_sampler_view_reference((struct pipe_sampler_view **)&ctx->sampler_views[shader][p],
+        for (; i < ctx->sampler_view_count[shader]; i++) {
+		pipe_sampler_view_reference((struct pipe_sampler_view **)&ctx->sampler_views[shader][i],
 		                            NULL);
         }
-
-        /* If the sampler view count is higher than the greatest sampler view
-         * we touch, it can't change */
-        if (ctx->sampler_view_count[shader] > start_slot + num_views + unbind_num_trailing_slots)
-                return;
-
-        /* If we haven't set any sampler views here, search lower numbers for
-         * set sampler views */
-        if (new_nr == 0) {
-                for (i = 0; i < start_slot; ++i) {
-                        if (ctx->sampler_views[shader][i])
-                                new_nr = i + 1;
-                }
-        }
-
         ctx->sampler_view_count[shader] = new_nr;
 }
 
