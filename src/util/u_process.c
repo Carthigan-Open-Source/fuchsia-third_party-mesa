@@ -167,6 +167,9 @@ __getProgramName()
     return progname;
 }
 #    define GET_PROGRAM_NAME() __getProgramName()
+#elif defined(__Fuchsia__)
+/* Feature not supported */
+#    define GET_PROGRAM_NAME() ""
 #endif
 
 #if !defined(GET_PROGRAM_NAME)
