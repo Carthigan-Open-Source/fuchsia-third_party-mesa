@@ -40,34 +40,34 @@
 #include "nir/nir_xfb_info.h"
 
 #if defined(USE_MAGMA)
-#define trace_intel_begin_cmd_buffer(...)
-#define trace_intel_end_cmd_buffer(...)
-#define trace_intel_begin_stall(...)
-#define trace_intel_end_stall(...)
-#define trace_intel_begin_draw(...)
-#define trace_intel_end_draw(...)
-#define trace_intel_begin_draw_multi(...)
-#define trace_intel_end_draw_multi(...)
-#define trace_intel_begin_draw_indexed(...)
-#define trace_intel_end_draw_indexed(...)
-#define trace_intel_begin_draw_indexed_multi(...)
-#define trace_intel_end_draw_indexed_multi(...)
-#define trace_intel_begin_draw_indirect_byte_count(...)
-#define trace_intel_end_draw_indirect_byte_count(...)
-#define trace_intel_begin_draw_indirect(...)
-#define trace_intel_end_draw_indirect(...)
-#define trace_intel_begin_draw_indexed_indirect(...)
-#define trace_intel_end_draw_indexed_indirect(...)
-#define trace_intel_begin_draw_indirect_count(...)
-#define trace_intel_end_draw_indirect_count(...)
-#define trace_intel_begin_draw_indexed_indirect_count(...)
-#define trace_intel_end_draw_indexed_indirect_count(...)
-#define trace_intel_begin_compute(...)
-#define trace_intel_end_compute(...)
-#define trace_intel_begin_compute(...)
-#define trace_intel_end_compute(...)
-#define trace_intel_begin_render_pass(...)
-#define trace_intel_end_render_pass(...)
+#define trace_intel_begin_cmd_buffer(...) {}
+#define trace_intel_end_cmd_buffer(...) {}
+#define trace_intel_begin_stall(...) {}
+#define trace_intel_end_stall(...) {}
+#define trace_intel_begin_draw(...) {}
+#define trace_intel_end_draw(...) {}
+#define trace_intel_begin_draw_multi(...) {}
+#define trace_intel_end_draw_multi(...) {}
+#define trace_intel_begin_draw_indexed(...) {}
+#define trace_intel_end_draw_indexed(...) {}
+#define trace_intel_begin_draw_indexed_multi(...) {}
+#define trace_intel_end_draw_indexed_multi(...) {}
+#define trace_intel_begin_draw_indirect_byte_count(...) {}
+#define trace_intel_end_draw_indirect_byte_count(...) {}
+#define trace_intel_begin_draw_indirect(...) {}
+#define trace_intel_end_draw_indirect(...) {}
+#define trace_intel_begin_draw_indexed_indirect(...) {}
+#define trace_intel_end_draw_indexed_indirect(...) {}
+#define trace_intel_begin_draw_indirect_count(...) {}
+#define trace_intel_end_draw_indirect_count(...) {}
+#define trace_intel_begin_draw_indexed_indirect_count(...) {}
+#define trace_intel_end_draw_indexed_indirect_count(...) {}
+#define trace_intel_begin_compute(...) {}
+#define trace_intel_end_compute(...) {}
+#define trace_intel_begin_compute(...) {}
+#define trace_intel_end_compute(...) {}
+#define trace_intel_begin_render_pass(...) {}
+#define trace_intel_end_render_pass(...) {}
 #endif
 
 /* We reserve :

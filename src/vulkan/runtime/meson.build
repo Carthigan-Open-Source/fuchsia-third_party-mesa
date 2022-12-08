@@ -76,7 +76,10 @@ vulkan_runtime_deps = [
   idep_vulkan_util,
 ]
 
-if dep_libdrm.found()
+if with_backend_magma
+  vulkan_runtime_files += files('vk_magma_syncobj.c', 'vk_magma_syncobj.h')
+  vulkan_runtime_deps += dep_magma
+elif dep_libdrm.found()
   vulkan_runtime_files += files('vk_drm_syncobj.c', 'vk_drm_syncobj.h')
   vulkan_runtime_deps += dep_libdrm
 endif
