@@ -23,8 +23,6 @@
 
 #include "vk_magma_syncobj.h"
 
-// TODO: shouldn't be anv specific
-#include "anv_magma.h"
 #include "util/magma/magma_wait.h"
 
 #include "drm-uapi/drm.h"
@@ -48,15 +46,15 @@ vk_magma_syncobj_init(struct vk_device *device,
    struct vk_magma_syncobj *sobj = to_magma_syncobj(sync);
 
    assert((sync->flags & VK_SYNC_IS_TIMELINE) == 0);
-   assert(device->connection);
+   assert(device->magma_connection);
 
    magma_status_t status;
    if (initial_value && initial_value != 1) {
       assert((initial_value >> 32) == 0);
-      status = magma_import_semaphore(device->connection->connection, 
+      status = magma_import_semaphore(device->magma_connection->connection,
                                       (uint32_t)initial_value, &sobj->semaphore);
    } else {
-      status = magma_create_semaphore(device->connection->connection,
+      status = magma_create_semaphore(device->magma_connection->connection,
                                       &sobj->semaphore);
    }
 
@@ -83,8 +81,8 @@ vk_magma_syncobj_finish(struct vk_device *device,
 {
    struct vk_magma_syncobj *sobj = to_magma_syncobj(sync);
 
-   assert(device->connection);
-   magma_release_semaphore(device->connection->connection, sobj->semaphore);
+   assert(device->magma_connection);
+   magma_release_semaphore(device->magma_connection->connection, sobj->semaphore);
 }
 
 static VkResult
@@ -110,13 +108,6 @@ vk_magma_syncobj_reset(struct vk_device *device,
    return VK_SUCCESS;
 }
 
-static void 
-notification_callback(void* context)
-{
-   struct vk_device* device = (struct vk_device*)context;
-   AnvMagmaConnectionServiceNotifications(device->connection);
-}
-
 static VkResult
 vk_magma_syncobj_wait_many(struct vk_device *device,
                            uint32_t wait_count,
@@ -135,15 +126,16 @@ vk_magma_syncobj_wait_many(struct vk_device *device,
       semaphores[i] = to_magma_syncobj(waits[i].sync)->semaphore;
    }
 
-   assert(device->connection);
+   assert(device->magma_connection);
    int err;
    if (wait_count == 0) {
       err = 0;
    } else {
       const bool kWaitAll = (wait_flags & VK_SYNC_WAIT_ANY) == 0;
-      err = magma_wait(device->connection->notification_channel, 
+      err = magma_wait(device->magma_connection->notification_channel,
                        semaphores, wait_count, abs_timeout_ns,
-                       kWaitAll, notification_callback, device);
+                       kWaitAll, device->magma_connection->notification_callback,
+                       device->magma_connection);
    }
 
    STACK_ARRAY_FINISH(semaphores);
@@ -166,17 +158,18 @@ vk_magma_syncobj_import_magma_handle(struct vk_device *device,
 {
    struct vk_magma_syncobj *sobj = to_magma_syncobj(sync);
 
-   assert(device->connection);
+   assert(device->magma_connection);
    magma_semaphore_t semaphore;
 
-   magma_status_t status = magma_import_semaphore(device->connection->connection, handle, &semaphore);
+   magma_status_t status = magma_import_semaphore(
+      device->magma_connection->connection, handle, &semaphore);
 
    if (status != MAGMA_STATUS_OK) {
       return vk_errorf(device, VK_ERROR_UNKNOWN,
                        "magma_import_semaphore failed: %m");
    }
 
-   magma_release_semaphore(device->connection->connection, sobj->semaphore);
+   magma_release_semaphore(device->magma_connection->connection, sobj->semaphore);
 
    sobj->semaphore = semaphore;
    sobj->id = magma_get_semaphore_id(semaphore);
@@ -191,10 +184,11 @@ vk_magma_syncobj_export_magma_handle(struct vk_device *device,
 {
    struct vk_magma_syncobj *sobj = to_magma_syncobj(sync);
 
-   assert(device->connection);
+   assert(device->magma_connection);
    magma_handle_t handle;
 
-   magma_status_t status = magma_export_semaphore(device->connection->connection, sobj->semaphore, &handle);
+   magma_status_t status = magma_export_semaphore(
+      device->magma_connection->connection, sobj->semaphore, &handle);
 
    if (status != MAGMA_STATUS_OK) {
       return vk_errorf(device, VK_ERROR_UNKNOWN,

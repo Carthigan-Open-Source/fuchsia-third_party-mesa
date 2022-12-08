@@ -36,7 +36,8 @@ mesa_source_set("runtime") {
 
   public_deps = [
     "$mesa_build_root/include:vulkan",
-    "$mesa_build_root/include:c_compat"
+    "$mesa_build_root/include:c_compat",
+    "$magma_build_root/include:magma",
   ]
 
   deps = [
@@ -54,8 +55,6 @@ mesa_source_set("runtime") {
   include_dirs = [ 
     # Needed because generated vk_dispatch_trampolines.h includes 'vulkan/util/vk_dispatch_table.h'
     "$target_gen_dir/../..",
-    # TODO: don't depend on anv
-    "$mesa_build_root/src/intel/vulkan",
   ]
 
   sources = [

@@ -29,6 +29,7 @@
 #include "util/log.h"
 #include "drm-uapi/i915_drm.h"
 #include "magma/magma.h"
+#include "vk_device.h"
 
 #include <stdio.h>
 #include <inttypes.h>
@@ -44,9 +45,8 @@
 struct u_magma_map;
 
 struct anv_connection {
-   magma_connection_t connection;
+   struct vk_magma_connection vk;
    struct u_magma_map* buffer_map;
-   magma_handle_t notification_channel;
 };
 
 struct anv_magma_buffer {
@@ -57,6 +57,11 @@ struct anv_magma_buffer {
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+static struct anv_connection* get_anv_connection(struct vk_magma_connection* connection) {
+   assert(offsetof(struct anv_connection, vk) == 0);
+   return (struct anv_connection*)connection;
+}
 
 // Transfer ownership of the |connection|.
 struct anv_connection* AnvMagmaCreateConnection(magma_connection_t connection);

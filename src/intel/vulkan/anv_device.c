@@ -3256,7 +3256,6 @@ VkResult anv_CreateDevice(
    device->vk.create_sync_for_memory = anv_create_sync_for_memory;
 
 #if defined(USE_MAGMA)
-   struct anv_connection* connection;
    if (anv_gem_connect(device) != 0) {
       result = vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
       goto fail_device;

@@ -136,7 +136,7 @@ vk_device_init(struct vk_device *device,
    list_inithead(&device->queues);
 
 #if defined(USE_MAGMA)
-   device->connection = NULL;
+   device->magma_connection = NULL;
 #else
    device->drm_fd = -1;
 #endif

@@ -99,13 +99,19 @@ private:
    std::map<uint64_t, Segment> mappings_;
 };
 
+static void notification_callback(void* context) {
+   AnvMagmaConnectionServiceNotifications(
+      get_anv_connection(reinterpret_cast<vk_magma_connection*>(context)));
+}
+
 class Connection : public anv_connection {
 public:
    Connection(magma_connection_t magma_connection, magma_handle_t notification_channel)
        : inflight_list_(InflightList_Create())
    {
-      anv_connection::connection = magma_connection;
-      anv_connection::notification_channel = notification_channel;
+      anv_connection::vk.connection = magma_connection;
+      anv_connection::vk.notification_channel = notification_channel;
+      anv_connection::vk.notification_callback = notification_callback;
    }
 
    ~Connection()
@@ -119,7 +125,7 @@ public:
       InflightList_Destroy(inflight_list_);
    }
 
-   magma_connection_t magma_connection() { return anv_connection::connection; }
+   magma_connection_t magma_connection() { return anv_connection::vk.connection; }
 
    InflightList* inflight_list() { return inflight_list_; }
 
@@ -180,7 +186,7 @@ magma_status_t AnvMagmaConnectionWait(anv_connection* connection, uint64_t buffe
 {
    return InflightList_WaitForBuffer(Connection::cast(connection)->inflight_list(),
                                      Connection::cast(connection)->magma_connection(),
-                                     connection->notification_channel, buffer_id, timeout_ns);
+                                     connection->vk.notification_channel, buffer_id, timeout_ns);
 }
 
 int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,

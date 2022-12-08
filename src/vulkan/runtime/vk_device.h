@@ -36,8 +36,19 @@ extern "C" {
 
 struct vk_sync;
 
-/* TODO(fxbug.dev/116823): refactor anv_connection */
-struct anv_connection;
+#if defined(USE_MAGMA)
+#include <magma/magma.h>
+
+struct vk_magma_connection {
+   magma_connection_t connection;
+   magma_handle_t notification_channel;
+
+   /* A callback to service the notification channel while waiting for syncobjs.
+    * The context should be the enclosing struct vk_magma_connection.
+    */
+   void (*notification_callback)(void* context);
+};
+#endif
 
 struct vk_device {
    struct vk_object_base base;
@@ -94,8 +105,7 @@ struct vk_device {
                                       struct vk_sync **sync_out);
 
 #if defined(USE_MAGMA)
-   /* TODO(fxbug.dev/116823): refactor anv_connection */
-   struct anv_connection* connection;
+   struct vk_magma_connection* magma_connection;
 #else
    /* Set by vk_device_set_drm_fd() */
    int drm_fd;
