@@ -1670,14 +1670,26 @@ anv_bo_alloc_flags_to_bo_flags(struct anv_device *device,
 static void
 anv_bo_finish(struct anv_device *device, struct anv_bo *bo)
 {
+#if defined(USE_MAGMA)
+   /* For magma, we ensure the buffer is closed first, so that the GPU mapping
+    * is freed prior to releasing the VMA here, because the VMA can be
+    * immediately re-used by another thread in one of the codepaths not protected
+    * by the cache mutex.
+    */
+   assert(bo->gem_handle != 0);
+   anv_gem_close(device, bo->gem_handle);
+#endif
+
    if (bo->offset != 0 && anv_bo_is_pinned(bo) && !bo->has_fixed_address)
       anv_vma_free(device, bo->offset, bo->size + bo->_ccs_size);
 
    if (bo->map && !bo->from_host_ptr)
       anv_device_unmap_bo(device, bo, bo->map, bo->size);
 
+#if !defined(USE_MAGMA)
    assert(bo->gem_handle != 0);
    anv_gem_close(device, bo->gem_handle);
+#endif
 }
 
 static VkResult
@@ -2240,14 +2252,6 @@ anv_device_release_bo(struct anv_device *device,
    struct anv_bo old_bo = *bo;
 
    memset(bo, 0, sizeof(*bo));
-
-   /* For Fuchsia, we ensure the buffer is closed first, so that the GPU mapping
-    * is freed prior to releasing the VMA here, because the VMA can be
-    * immediately re-used by another thread in one of the codepaths not protected
-    * by the cache mutex.
-    */
-
-   anv_gem_close(device, old_bo.gem_handle);
 
    anv_bo_finish(device, &old_bo);
 
