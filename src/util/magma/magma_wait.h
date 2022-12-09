@@ -33,11 +33,11 @@ extern "C" {
 
 /* Wait for one (or all) |semaphores| to be signalled, while invoking the given
  * |notification_callback| when there is data readable on |notification_handle|.
- * Returns 0 on success, else -1 on error, with errno set to ETIME on timeout.
  */
-int magma_wait(magma_handle_t notification_handle, magma_semaphore_t* semaphores,
-               uint32_t semaphore_count, int64_t abs_timeout_ns, bool wait_all,
-               void (*notification_callback)(void* context), void* callback_context);
+magma_status_t
+magma_wait(magma_handle_t notification_handle, magma_semaphore_t* semaphores,
+           uint32_t semaphore_count, int64_t abs_timeout_ns, bool wait_all,
+           void (*notification_callback)(void* context), void* callback_context);
 
 #ifdef __cplusplus
 }

@@ -24,7 +24,6 @@
 #include "magma_wait.h"
 
 #include <assert.h>
-#include <errno.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -46,12 +45,13 @@ static uint64_t get_relative_timeout(uint64_t abs_timeout)
    return abs_timeout - now;
 }
 
-int magma_wait(magma_handle_t notification_handle, magma_semaphore_t* semaphores,
-               uint32_t semaphore_count, int64_t abs_timeout_ns, bool wait_all,
-               void (*notification_callback)(void* context), void* callback_context)
+magma_status_t
+magma_wait(magma_handle_t notification_handle, magma_semaphore_t* semaphores,
+           uint32_t semaphore_count, int64_t abs_timeout_ns, bool wait_all,
+           void (*notification_callback)(void* context), void* callback_context)
 {
    if (semaphore_count == 0)
-      return 0;
+      return MAGMA_STATUS_OK;
 
    uint32_t count = semaphore_count + 1;
    uint32_t channel_index = semaphore_count;
@@ -69,11 +69,13 @@ int magma_wait(magma_handle_t notification_handle, magma_semaphore_t* semaphores
 
    uint32_t signalled_count = 0;
 
-   int result = 1;
-   while (result > 0) {
+   magma_status_t status = MAGMA_STATUS_OK;
+   bool retry = true;
+
+   while (retry) {
       uint64_t timeout_ns = get_relative_timeout(abs_timeout_ns);
 
-      magma_status_t status = magma_poll(items, count, timeout_ns);
+      status = magma_poll(items, count, timeout_ns);
 
       switch (status) {
       case MAGMA_STATUS_OK:
@@ -85,21 +87,17 @@ int magma_wait(magma_handle_t notification_handle, magma_semaphore_t* semaphores
                   signalled_count += 1;
                   items[i].condition = 0;
                   if (!wait_all || (signalled_count == semaphore_count)) {
-                     result = 0;
+                     retry = false;
                   }
                }
             }
          }
          break;
-      case MAGMA_STATUS_TIMED_OUT:
-         errno = ETIME;
-         // fall through
       default:
-         result = -1;
+         retry = false;
       }
    }
 
    free(items);
-   assert(result < 1);
-   return result;
+   return status;
 }

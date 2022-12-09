@@ -127,28 +127,29 @@ vk_magma_syncobj_wait_many(struct vk_device *device,
    }
 
    assert(device->magma_connection);
-   int err;
-   if (wait_count == 0) {
-      err = 0;
-   } else {
+   magma_status_t status = MAGMA_STATUS_OK;
+   if (wait_count) {
       const bool kWaitAll = (wait_flags & VK_SYNC_WAIT_ANY) == 0;
-      err = magma_wait(device->magma_connection->notification_channel,
-                       semaphores, wait_count, abs_timeout_ns,
-                       kWaitAll, device->magma_connection->notification_callback,
-                       device->magma_connection);
+      status = magma_wait(device->magma_connection->notification_channel,
+                          semaphores, wait_count, abs_timeout_ns,
+                          kWaitAll, device->magma_connection->notification_callback,
+                          device->magma_connection);
    }
 
    STACK_ARRAY_FINISH(semaphores);
 
-   if (err && errno == ETIME) {
-      return VK_TIMEOUT;
-   } else if (err) {
-      /* TODO(fxbug.dev/116869) - get better error from magma_wait */
-      return vk_errorf(device, VK_ERROR_DEVICE_LOST,
+   switch (status) {
+      case MAGMA_STATUS_OK:
+         return VK_SUCCESS;
+      case MAGMA_STATUS_TIMED_OUT:
+         return VK_TIMEOUT;
+      case MAGMA_STATUS_CONNECTION_LOST:
+         return vk_errorf(device, VK_ERROR_DEVICE_LOST,
+                       "magma_wait failed: %m");
+      default:
+         return vk_errorf(device, VK_ERROR_UNKNOWN,
                        "magma_wait failed: %m");
    }
-
-   return VK_SUCCESS;
 }
 
 static VkResult

@@ -95,9 +95,9 @@ public:
 
       auto start = gettime_ns();
 
-      EXPECT_EQ(-1, magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
-                               start + kTimeoutNs, wait_all, NotificationCallback, this));
-      EXPECT_EQ(ETIME, errno);
+      EXPECT_EQ(MAGMA_STATUS_TIMED_OUT,
+                magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
+                           start + kTimeoutNs, wait_all, NotificationCallback, this));
       EXPECT_LE(kTimeoutNs - ms_to_ns(1), gettime_ns() - start); // TODO(fxb/49103) remove rounding
       EXPECT_EQ(0u, callback_count_);
 
@@ -105,9 +105,9 @@ public:
 
       start = gettime_ns();
 
-      EXPECT_EQ(-1, magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
-                               start + kTimeoutNs, wait_all, NotificationCallback, this));
-      EXPECT_EQ(ETIME, errno);
+      EXPECT_EQ(MAGMA_STATUS_TIMED_OUT,
+                magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
+                           start + kTimeoutNs, wait_all, NotificationCallback, this));
       EXPECT_LE(kTimeoutNs - ms_to_ns(1), gettime_ns() - start); // TODO(fxb/49103) remove rounding
       EXPECT_EQ(1u, callback_count_);
 
@@ -116,7 +116,7 @@ public:
 
       start = gettime_ns();
 
-      EXPECT_EQ(wait_all ? -1 : 0,
+      EXPECT_EQ(wait_all ? MAGMA_STATUS_TIMED_OUT : MAGMA_STATUS_OK,
                 magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
                            start + kTimeoutNs, wait_all, NotificationCallback, this));
       EXPECT_EQ(2u, callback_count_);
@@ -125,9 +125,9 @@ public:
 
       start = gettime_ns();
 
-      EXPECT_EQ(-1, magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
-                               start + kTimeoutNs, wait_all, NotificationCallback, this));
-      EXPECT_EQ(ETIME, errno);
+      EXPECT_EQ(MAGMA_STATUS_TIMED_OUT,
+                magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
+                           start + kTimeoutNs, wait_all, NotificationCallback, this));
       EXPECT_LE(kTimeoutNs - ms_to_ns(1), gettime_ns() - start); // TODO(fxb/49103) remove rounding
       EXPECT_EQ(2u, callback_count_);
 
@@ -137,8 +137,8 @@ public:
          magma_signal_semaphore(semaphores[i]);
       }
 
-      EXPECT_EQ(0, magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(), 0, wait_all,
-                              NotificationCallback, this));
+      EXPECT_EQ(MAGMA_STATUS_OK, magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
+                                            0, wait_all, NotificationCallback, this));
       EXPECT_EQ(3u, callback_count_);
 
       for (uint32_t i = 0; i < kSemaphoreCount; i++) {
