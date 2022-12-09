@@ -284,18 +284,6 @@ wsi_configure_native_image(const struct wsi_swapchain *chain,
       }
    }
 
-   /* Fix for upstream:
-    * A VkExternalMemoryImageCreateInfo structure with a non-zero handleType field must
-    * be included in the creation parameters for an image that will be bound to memory
-    * that is either exported or imported.
-    */
-   VkExternalMemoryImageCreateInfo external_info = {
-     .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
-     .pNext = NULL,
-     .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
-   };
-   __vk_append_struct(&chain->alloc, &external_info);
-
    info->alloc_shm = alloc_shm;
    info->create_mem = wsi_create_native_image_mem;
 

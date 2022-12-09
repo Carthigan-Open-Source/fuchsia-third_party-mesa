@@ -4285,6 +4285,20 @@ VkResult anv_GetMemoryFdKHR(
    assert(pGetFdInfo->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
           pGetFdInfo->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
 
+#if defined(__linux__) && defined(USE_MAGMA)
+   /* If dedicated image is valid here, the device memory is a placeholder because
+    * the memory hasn't been bound to the image yet.
+    */
+   if (mem->dedicated.image) {
+      assert(mem->dedicated.image->magma_linux.gem_handle);
+      int fd = anv_gem_handle_to_fd(dev, mem->dedicated.image->magma_linux.gem_handle);
+      if (fd < 0)
+         return vk_error(dev, VK_ERROR_TOO_MANY_OBJECTS);
+      *pFd = fd;
+      return VK_SUCCESS;
+   }
+#endif
+
    return anv_device_export_bo(dev, mem->bo, pFd);
 }
 
