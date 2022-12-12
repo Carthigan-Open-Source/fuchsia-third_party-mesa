@@ -31,6 +31,8 @@ mesa_source_set("dev") {
     "intel_debug.h",
     "intel_device_info.c",
     "intel_device_info.h",
+    "intel_hwconfig.c",
+    "intel_hwconfig.h",
   ]
   public_configs = [ ":dev_config" ]
   include_dirs = [ "$mesa_build_root/include/drm-uapi" ]

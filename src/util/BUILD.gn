@@ -133,7 +133,7 @@ mesa_source_set("util") {
     "u_debug.c",
     "u_process.c",
     "u_queue.c",
-    "u_printf.cpp",
+    "u_printf.c",
     "u_vector.c",
     "vma.c",
   ]
