@@ -32,7 +32,7 @@
 
 #include "intel_driver_ds.h"
 #include "intel_pps_priv.h"
-//#include "intel_tracepoints.h"
+#include "intel_tracepoints.h"
 
 #ifdef HAVE_PERFETTO
 

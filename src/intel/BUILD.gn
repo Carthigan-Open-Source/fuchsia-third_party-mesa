@@ -254,18 +254,3 @@ mesa_python_action("gen_format_layout") {
     rebase_path("$target_gen_dir", root_build_dir) + "/$output_name",
   ]
 }
-
-mesa_source_set("ds") {
-  sources = [ "ds/intel_driver_ds.cc" ]
-
-  public_configs = [ ":intel_config" ]
-
-  deps = [
-    "perf",
-    "$mesa_build_root/include:c_compat",
-  ]
-
-#  include_dirs = [
- #   "$mesa_build_root/include",
-  #]
-}
