@@ -213,7 +213,7 @@ get_device_extensions(const struct anv_physical_device *device,
       .KHR_external_fence                    = has_syncobj_wait,
       .KHR_external_fence_fd                 = has_syncobj_wait && kEnableExternalSyncFd,
       .KHR_external_memory                   = true,
-#ifdef __linux__
+#if !defined(__Fuchsia__)
       .KHR_external_memory_fd                = true,
 #endif
       .KHR_external_semaphore                = true,
@@ -282,7 +282,9 @@ get_device_extensions(const struct anv_physical_device *device,
 #endif
       .EXT_extended_dynamic_state            = true,
       .EXT_extended_dynamic_state2           = true,
+#if !defined(__Fuchsia__)
       .EXT_external_memory_dma_buf           = true,
+#endif
 #if !defined(USE_MAGMA)
       .EXT_external_memory_host              = true,
 #endif
@@ -294,7 +296,7 @@ get_device_extensions(const struct anv_physical_device *device,
       .EXT_host_query_reset                  = true,
       .EXT_image_2d_view_of_3d               = true,
       .EXT_image_robustness                  = true,
-#ifdef __linux__
+#if !defined(__Fuchsia__)
       .EXT_image_drm_format_modifier         = true,
 #endif
       .EXT_index_type_uint8                  = true,
@@ -304,7 +306,7 @@ get_device_extensions(const struct anv_physical_device *device,
       .EXT_memory_budget                     = device->sys.available,
       .EXT_pci_bus_info                      = true,
       .EXT_physical_device_drm               = true,
-#endif      
+#endif
       .EXT_pipeline_creation_cache_control   = true,
       .EXT_pipeline_creation_feedback        = true,
       .EXT_post_depth_coverage               = device->info.ver >= 9,
