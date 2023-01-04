@@ -81,7 +81,7 @@ magma_vulkan_icd("vulkan_intel") {
   }
 
   if (is_linux) {
-    deps += [ "$magma_build_root/src/libmagma_linux" ]
+    deps += [ "$magma_build_root/src/libmagma_virt" ]
   }
 
   configs = [ ":vulkan_icd_config" ]
