@@ -52,7 +52,7 @@ public:
          zxio_dirent_iterator_destroy(&iterator);
       }
       if (zxio_init) {
-         zxio_close(&io_storage.io);
+         zxio_close_new_transitional(&io_storage.io, /*should_wait=*/false);
       }
    }
 
@@ -79,14 +79,13 @@ public:
 
    struct os_dirent_impl* Next()
    {
-      zxio_dirent_t dirent = { .name = entry.d_name };
+      zxio_dirent_t dirent = {.name = entry.d_name};
       zx_status_t status = zxio_dirent_iterator_next(&iterator, &dirent);
       if (status != ZX_OK) {
          if (status != ZX_ERR_NOT_FOUND)
             FUCHSIA_DLOG("zxio_dirent_iterator_next failed: %d", status);
          return nullptr;
       }
-
 
       entry.d_ino = dirent.has.id ? dirent.id : OS_INO_UNKNOWN;
       entry.d_name[dirent.name_length] = '\0';
