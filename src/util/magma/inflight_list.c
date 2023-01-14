@@ -61,7 +61,7 @@ struct InflightList* InflightList_Create()
    }
 
    list->wait_ = wait_notification_channel;
-   list->read_ = magma_read_notification_channel2;
+   list->read_ = magma_connection_read_notification_channel;
    u_vector_init(&list->buffers_, sizeof(uint64_t), sizeof(uint64_t) * 8 /* initial byte size */);
    list->size_ = 0;
    return list;

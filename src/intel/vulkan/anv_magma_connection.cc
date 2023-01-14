@@ -67,7 +67,7 @@ public:
 
    void release(magma_connection_t connection)
    {
-      magma_release_buffer(connection, get());
+      magma_connection_release_buffer(connection, get());
       anv_magma_buffer::buffer = 0;
    }
 
@@ -121,7 +121,7 @@ public:
          magma_sysmem_connection_release(sysmem_connection_);
       }
 #endif // VK_USE_PLATFORM_FUCHSIA
-      magma_release_connection(magma_connection());
+      magma_connection_release(magma_connection());
       InflightList_Destroy(inflight_list_);
    }
 
@@ -159,7 +159,8 @@ private:
 
 anv_connection* AnvMagmaCreateConnection(magma_connection_t connection)
 {
-   return new Connection(connection, magma_get_notification_channel_handle(connection));
+   return new Connection(connection,
+      magma_connection_get_notification_channel_handle(connection));
 }
 
 void AnvMagmaReleaseConnection(anv_connection* connection)
@@ -238,8 +239,8 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
                      gpu_addr, buffer->id, offset, length);
          constexpr uint64_t kMapFlags =
              MAGMA_MAP_FLAG_READ | MAGMA_MAP_FLAG_WRITE | MAGMA_MAP_FLAG_EXECUTE;
-         magma_map_buffer(Connection::cast(connection)->magma_connection(), gpu_addr, buffer->get(),
-                              offset, length, kMapFlags);
+         magma_connection_map_buffer(Connection::cast(connection)->magma_connection(),
+            gpu_addr, buffer->get(), offset, length, kMapFlags);
 
          buffer->AddMapping(offset, length, gpu_addr);
       }
@@ -287,14 +288,15 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
                              Connection::cast(connection)->magma_connection(), resources.data(),
                              execbuf->buffer_count);
 
-   magma_execute_command(Connection::cast(connection)->magma_connection(), context_id, &descriptor);
+   magma_connection_execute_command(Connection::cast(connection)->magma_connection(),
+      context_id, &descriptor);
 
    return 0;
 }
 
 anv_magma_buffer* AnvMagmaCreateBuffer(anv_connection* connection, magma_buffer_t buffer)
 {
-   return new Buffer(buffer, magma_get_buffer_id(buffer));
+   return new Buffer(buffer, magma_buffer_get_id(buffer));
 }
 
 void AnvMagmaReleaseBuffer(anv_connection* connection, anv_magma_buffer* anv_buffer)

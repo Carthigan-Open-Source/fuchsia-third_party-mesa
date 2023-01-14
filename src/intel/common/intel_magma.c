@@ -40,14 +40,14 @@ static bool intel_getparam(int fd, uint32_t param, int* value_out)
 
    switch (param) {
      case I915_PARAM_CHIPSET_ID:
-        status = magma_query(handle, MAGMA_QUERY_DEVICE_ID, NULL, &value);
+        status = magma_device_query(handle, MAGMA_QUERY_DEVICE_ID, NULL, &value);
         break;
      case I915_PARAM_SUBSLICE_TOTAL:
-        status = magma_query(handle, kMagmaIntelGenQuerySubsliceAndEuTotal, NULL, &value);
+        status = magma_device_query(handle, kMagmaIntelGenQuerySubsliceAndEuTotal, NULL, &value);
         value >>= 32;
         break;
      case I915_PARAM_EU_TOTAL:
-        status = magma_query(handle, kMagmaIntelGenQuerySubsliceAndEuTotal, NULL, &value);
+        status = magma_device_query(handle, kMagmaIntelGenQuerySubsliceAndEuTotal, NULL, &value);
         value = (uint32_t)value;
         break;
      case I915_PARAM_HAS_WAIT_TIMEOUT:
@@ -59,17 +59,17 @@ static bool intel_getparam(int fd, uint32_t param, int* value_out)
         break;
      case I915_PARAM_HAS_EXEC_SOFTPIN: {
         // client driver manages GPU address space
-        status = magma_query(handle, kMagmaIntelGenQueryExtraPageCount, NULL, &value);
+        status = magma_device_query(handle, kMagmaIntelGenQueryExtraPageCount, NULL, &value);
         break;
      case I915_PARAM_REVISION:
         value = 1;
         break;
      case I915_PARAM_HAS_CONTEXT_ISOLATION:
-        status = magma_query(handle, kMagmaIntelGenQueryHasContextIsolation, NULL, &value);
+        status = magma_device_query(handle, kMagmaIntelGenQueryHasContextIsolation, NULL, &value);
         value = (uint32_t) value;
         break;
      case I915_PARAM_CS_TIMESTAMP_FREQUENCY:
-        status = magma_query(handle, kMagmaIntelGenQueryTimestampFrequency, NULL, &value);
+        status = magma_device_query(handle, kMagmaIntelGenQueryTimestampFrequency, NULL, &value);
         break;
      }
      default:
@@ -88,9 +88,9 @@ static bool intel_context_getparam(int fd, uint32_t param, uint64_t* value)
    magma_status_t status;
    switch (param) {
    case I915_CONTEXT_PARAM_GTT_SIZE:
-      status = magma_query(u_magma_device_from_fd(fd), kMagmaIntelGenQueryGttSize, NULL, value);
+      status = magma_device_query(u_magma_device_from_fd(fd), kMagmaIntelGenQueryGttSize, NULL, value);
       if (status != MAGMA_STATUS_OK) {
-         mesa_logd("magma_query failed: %d", status);
+         mesa_logd("magma_device_query failed: %d", status);
          return false;
       }
       return true;
@@ -124,9 +124,9 @@ static uint8_t* get_eu_mask_ptr(uint32_t data_length, struct drm_i915_query_topo
 
 static int query_topology(magma_device_t device, struct drm_i915_query_item* item) {
    magma_handle_t handle;
-   magma_status_t status = magma_query(device, kMagmaIntelGenQueryTopology, &handle, NULL);
+   magma_status_t status = magma_device_query(device, kMagmaIntelGenQueryTopology, &handle, NULL);
    if (status != MAGMA_STATUS_OK) {
-      mesa_logd("magma_query failed: %d", status);
+      mesa_logd("magma_device_query failed: %d", status);
       return -1;
    }
 

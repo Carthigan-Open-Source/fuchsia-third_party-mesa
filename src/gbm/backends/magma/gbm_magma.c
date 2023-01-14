@@ -124,17 +124,17 @@ static struct gbm_bo* magma_bo_create(struct gbm_device* device, uint32_t width,
 
    magma_buffer_t image;
    magma_status_t status =
-       magma_virt_create_image(magma_device(device)->connection, &create_info, &image);
+       magma_virt_connection_create_image(magma_device(device)->connection, &create_info, &image);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_virt_create_image failed: %d", status);
       return NULL;
    }
 
    magma_image_info_t info;
-   status = magma_virt_get_image_info(magma_device(device)->connection, image, &info);
+   status = magma_virt_connection_get_image_info(magma_device(device)->connection, image, &info);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_virt_get_image_info failed: %d", status);
-      magma_release_buffer(magma_device(device)->connection, image);
+      magma_connection_release_buffer(magma_device(device)->connection, image);
       return NULL;
    }
 
@@ -159,7 +159,7 @@ static void magma_bo_destroy(struct gbm_bo* _bo)
    struct gbm_magma_bo* bo = magma_bo(_bo);
    struct gbm_magma_device* device = magma_device(bo->base.gbm);
 
-   magma_release_buffer(device->connection, bo->image);
+   magma_connection_release_buffer(device->connection, bo->image);
 
    free(bo);
 }
@@ -198,14 +198,14 @@ static struct gbm_bo* magma_bo_import(struct gbm_device* device, uint32_t type, 
 
    magma_buffer_t image;
    magma_status_t status =
-       magma_import(magma_device(device)->connection, import_data.fds[0], &image);
+       magma_connection_import_buffer(magma_device(device)->connection, import_data.fds[0], &image);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_import failed: %d", status);
       return NULL;
    }
 
    magma_image_info_t info;
-   status = magma_virt_get_image_info(magma_device(device)->connection, image, &info);
+   status = magma_virt_connection_get_image_info(magma_device(device)->connection, image, &info);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_virt_get_image_info failed: %d", status);
       return NULL;
@@ -297,7 +297,7 @@ static int magma_bo_get_plane_fd(struct gbm_bo* bo, int plane)
 
    magma_handle_t handle;
    magma_status_t status =
-       magma_export(magma_device(bo->gbm)->connection, magma_bo(bo)->image, &handle);
+       magma_connection_export_buffer(magma_device(bo->gbm)->connection, magma_bo(bo)->image, &handle);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_export failed: %d\n", status);
       return -1;
@@ -319,7 +319,7 @@ static void* magma_bo_map(struct gbm_bo* bo, uint32_t x, uint32_t y, uint32_t wi
                           uint32_t height, uint32_t flags, uint32_t* stride, void** map_data)
 {
    magma_handle_t handle;
-   magma_status_t status = magma_get_buffer_handle2(magma_bo(bo)->image, &handle);
+   magma_status_t status = magma_buffer_get_handle(magma_bo(bo)->image, &handle);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_get_buffer_handle failed: %d", status);
       return MAP_FAILED;
@@ -348,7 +348,7 @@ static void* magma_bo_map(struct gbm_bo* bo, uint32_t x, uint32_t y, uint32_t wi
 
    if (addr == MAP_FAILED) {
       LOG_VERBOSE("mmap failed: errno %d offset %lu length %lu buffer size %lu\n", errno, offset,
-                  length, magma_get_buffer_size(magma_bo(bo)->image));
+                  length, magma_buffer_get_size(magma_bo(bo)->image));
       return MAP_FAILED;
    }
 
@@ -360,7 +360,7 @@ static void* magma_bo_map(struct gbm_bo* bo, uint32_t x, uint32_t y, uint32_t wi
 
    if ((flags & GBM_BO_TRANSFER_READ) &&
        magma_bo(bo)->info.coherency_domain == MAGMA_COHERENCY_DOMAIN_RAM) {
-      magma_status_t status = magma_clean_cache(magma_bo(bo)->image, vma->offset, vma->length,
+      magma_status_t status = magma_buffer_clean_cache(magma_bo(bo)->image, vma->offset, vma->length,
                                                 MAGMA_CACHE_OPERATION_CLEAN_INVALIDATE);
       if (status != MAGMA_STATUS_OK) {
          LOG_VERBOSE("magma_clean_cache failed: %d\n", status);
@@ -379,7 +379,7 @@ static void magma_bo_unmap(struct gbm_bo* bo, void* map_data)
 
    if ((vma->flags & GBM_BO_TRANSFER_WRITE) &&
        magma_bo(bo)->info.coherency_domain == MAGMA_COHERENCY_DOMAIN_RAM) {
-      magma_status_t status = magma_clean_cache(magma_bo(bo)->image, vma->offset, vma->length,
+      magma_status_t status = magma_buffer_clean_cache(magma_bo(bo)->image, vma->offset, vma->length,
                                                 MAGMA_CACHE_OPERATION_CLEAN);
       if (status != MAGMA_STATUS_OK) {
          LOG_VERBOSE("magma_clean_cache failed: %d\n", status);
@@ -445,7 +445,7 @@ static void magma_surface_destroy(struct gbm_surface* surface)
 
 static void magma_device_destroy(struct gbm_device* device)
 {
-   magma_release_connection(magma_device(device)->connection);
+   magma_connection_release(magma_device(device)->connection);
    free(magma_device(device));
 }
 
@@ -462,7 +462,7 @@ static struct gbm_device* magma_device_create(int fd, uint32_t gbm_backend_versi
       return NULL;
    }
 
-   status = magma_create_connection2(magma_device, &device->connection);
+   status = magma_device_create_connection(magma_device, &device->connection);
    magma_device_release(magma_device);
 
    if (status != MAGMA_STATUS_OK) {

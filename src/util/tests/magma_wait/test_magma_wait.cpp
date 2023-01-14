@@ -52,7 +52,7 @@ public:
 
          ASSERT_EQ(MAGMA_STATUS_OK, magma_device_import(local.release(), &device_));
 
-         ASSERT_EQ(MAGMA_STATUS_OK, magma_create_connection2(device_, &connection_));
+         ASSERT_EQ(MAGMA_STATUS_OK, magma_device_create_connection(device_, &connection_));
       }
       ASSERT_NE(0, device_);
 
@@ -61,7 +61,7 @@ public:
 
    void TearDown() override
    {
-      magma_release_connection(connection_);
+      magma_connection_release(connection_);
       magma_device_release(device_);
    }
 
@@ -90,7 +90,7 @@ public:
       std::vector<magma_semaphore_t> semaphores(kSemaphoreCount);
 
       for (uint32_t i = 0; i < kSemaphoreCount; i++) {
-         ASSERT_EQ(MAGMA_STATUS_OK, magma_create_semaphore(connection_, &semaphores[i]));
+         ASSERT_EQ(MAGMA_STATUS_OK, magma_connection_create_semaphore(connection_, &semaphores[i]));
       }
 
       auto start = gettime_ns();
@@ -112,7 +112,7 @@ public:
       EXPECT_EQ(1u, callback_count_);
 
       WriteNotification();
-      magma_signal_semaphore(semaphores[0]);
+      magma_semaphore_signal(semaphores[0]);
 
       start = gettime_ns();
 
@@ -121,7 +121,7 @@ public:
                            start + kTimeoutNs, wait_all, NotificationCallback, this));
       EXPECT_EQ(2u, callback_count_);
 
-      magma_reset_semaphore(semaphores[0]);
+      magma_semaphore_reset(semaphores[0]);
 
       start = gettime_ns();
 
@@ -134,7 +134,7 @@ public:
       WriteNotification();
 
       for (uint32_t i = 0; i < kSemaphoreCount; i++) {
-         magma_signal_semaphore(semaphores[i]);
+         magma_semaphore_signal(semaphores[i]);
       }
 
       EXPECT_EQ(MAGMA_STATUS_OK, magma_wait(channel_[0].get(), semaphores.data(), semaphores.size(),
@@ -142,7 +142,7 @@ public:
       EXPECT_EQ(3u, callback_count_);
 
       for (uint32_t i = 0; i < kSemaphoreCount; i++) {
-         magma_release_semaphore(connection_, semaphores[i]);
+         magma_connection_release_semaphore(connection_, semaphores[i]);
       }
    }
 
