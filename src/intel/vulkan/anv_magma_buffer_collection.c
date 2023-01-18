@@ -256,30 +256,20 @@ anv_SetBufferCollectionBufferConstraintsFUCHSIA(VkDevice vk_device,
        .secure_required = false,
        .ram_domain_supported = true,
        .cpu_domain_supported = true,
-       .min_size_bytes = pConstraints->createInfo.size};
+       .min_size_bytes = pConstraints->createInfo.size,
+       .options = MAGMA_BUFFER_FORMAT_CONSTRAINT_OPTIONS_EXTRA_COUNTS,
+       .min_buffer_count_for_camping =
+           pConstraints->bufferCollectionConstraints.minBufferCountForCamping,
+       .min_buffer_count_for_shared_slack =
+           pConstraints->bufferCollectionConstraints.minBufferCountForSharedSlack,
+       .min_buffer_count_for_dedicated_slack =
+           pConstraints->bufferCollectionConstraints.minBufferCountForDedicatedSlack,
+       .max_buffer_count = pConstraints->bufferCollectionConstraints.maxBufferCount};
 
    magma_sysmem_buffer_constraints_t constraints;
    status = magma_buffer_constraints_create(sysmem_connection, &format_constraints, &constraints);
    if (status != MAGMA_STATUS_OK)
       return VK_ERROR_OUT_OF_HOST_MEMORY;
-
-   // Add additional constraints.
-   {
-      magma_buffer_format_additional_constraints_t additional = {
-          .min_buffer_count_for_camping =
-              pConstraints->bufferCollectionConstraints.minBufferCountForCamping,
-          .min_buffer_count_for_shared_slack =
-              pConstraints->bufferCollectionConstraints.minBufferCountForSharedSlack,
-          .min_buffer_count_for_dedicated_slack =
-              pConstraints->bufferCollectionConstraints.minBufferCountForDedicatedSlack,
-          .max_buffer_count = pConstraints->bufferCollectionConstraints.maxBufferCount};
-
-      status = magma_buffer_constraints_add_additional(sysmem_connection, constraints, &additional);
-      if (status != MAGMA_STATUS_OK) {
-         magma_buffer_constraints_release(sysmem_connection, constraints);
-         return ANV_MAGMA_DRET(VK_ERROR_OUT_OF_HOST_MEMORY);
-      }
-   }
 
    status = magma_buffer_collection_set_constraints(
        sysmem_connection, buffer_collection->buffer_collection, constraints);
