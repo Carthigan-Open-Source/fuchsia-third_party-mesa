@@ -79,7 +79,7 @@ public:
 
    struct os_dirent_impl* Next()
    {
-      zxio_dirent_t dirent = {.name = entry.d_name};
+      zxio_dirent_t dirent = { .name = entry.d_name };
       zx_status_t status = zxio_dirent_iterator_next(&iterator, &dirent);
       if (status != ZX_OK) {
          if (status != ZX_ERR_NOT_FOUND)
@@ -87,7 +87,9 @@ public:
          return nullptr;
       }
 
+
       entry.d_ino = dirent.has.id ? dirent.id : OS_INO_UNKNOWN;
+      entry.d_name[dirent.name_length] = '\0';
 
       return &entry;
    }
