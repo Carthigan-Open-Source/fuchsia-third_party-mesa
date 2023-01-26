@@ -148,6 +148,39 @@ enum
 
 /*-------------------------- functions --------------------------*/
 
+/* Rename these to avoid defining C threads for all code that may be
+ * statically linked (for example, that calls mtx_init but where the
+ * size of mtx_h differs between the platform header and mesa).
+ */
+#define call_once mesa_call_once
+#define cnd_broadcast mesa_cnd_broadcast
+#define cnd_destroy mesa_cnd_destroy
+#define cnd_init mesa_cnd_init
+#define cnd_signal mesa_cnd_signal
+#define cnd_timedwait mesa_cnd_timedwait
+#define cnd_wait mesa_cnd_wait
+
+#define mtx_destroy mesa_mtx_destroy
+#define mtx_init mesa_mtx_init
+#define mtx_lock mesa_mtx_lock
+#define mtx_timedlock mesa_mtx_timedlock
+#define mtx_trylock mesa_mtx_trylock
+#define mtx_unlock mesa_mtx_unlock
+
+#define thrd_create mesa_thrd_create
+#define thrd_current mesa_thrd_current
+#define thrd_detach mesa_thrd_detach
+#define thrd_equal mesa_thrd_equal
+
+#define thrd_exit mesa_thrd_exit
+#define thrd_join mesa_thrd_join
+#define thrd_sleep mesa_thrd_sleep
+#define thrd_yield mesa_thrd_yield
+#define tss_create mesa_tss_create
+#define tss_delete mesa_tss_delete
+#define tss_get mesa_tss_get
+#define tss_set mesa_tss_set
+
 void call_once(once_flag *, void (*)(void));
 int cnd_broadcast(cnd_t *);
 void cnd_destroy(cnd_t *);
