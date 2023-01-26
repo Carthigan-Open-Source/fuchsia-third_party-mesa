@@ -49,25 +49,14 @@ mesa_source_set("vulkan") {
   }
 }
 
-config("c_compat_public_config") {
-  defines = [
-    "_DEFAULT_SOURCE",
-    "HAVE_PTHREAD=1",
-  ]
-}
-
 mesa_source_set("c_compat") {
   public_configs = [
     ":include_config",
-    ":c_compat_public_config",
   ]
 
   sources = [
-    "c11/threads.h",
-    "c11/threads_posix.h",
     "c99_alloca.h",
     "c99_compat.h",
-    "c99_math.h",
     "no_extern_c.h",
   ]
 }

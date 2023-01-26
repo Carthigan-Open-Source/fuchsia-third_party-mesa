@@ -29,8 +29,6 @@
  * Tom Stellard <thomas.stellard@amd.com>
  */
 
-#include <stdbool.h>
-
 #include "radeon_dataflow.h"
 
 #include "radeon_code.h"

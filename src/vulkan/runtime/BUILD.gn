@@ -58,6 +58,8 @@ mesa_source_set("runtime") {
   ]
 
   sources = [
+    "vk_buffer.c",
+    "vk_buffer.h",
     "vk_cmd_copy.c",
     "vk_cmd_enqueue.c",
     "vk_command_buffer.c",
@@ -78,6 +80,8 @@ mesa_source_set("runtime") {
     "vk_fence.h",
     "vk_framebuffer.c",
     "vk_framebuffer.h",
+    "vk_graphics_state.c",
+    "vk_graphics_state.h",
     "vk_image.c",
     "vk_image.h",
     "vk_instance.c",
@@ -92,6 +96,10 @@ mesa_source_set("runtime") {
     "vk_object.h",
     "vk_physical_device.c",
     "vk_physical_device.h",
+    "vk_pipeline.c",
+    "vk_pipeline.h",
+    "vk_pipeline_cache.c",
+    "vk_pipeline_cache.h",
     "vk_queue.c",
     "vk_queue.h",
     "vk_render_pass.c",
@@ -99,6 +107,8 @@ mesa_source_set("runtime") {
     "vk_semaphore.h",
     "vk_shader_module.c",
     "vk_shader_module.h",
+    "vk_standard_sample_locations.c",
+    "vk_standard_sample_locations.h",
     "vk_sync.c",
     "vk_sync.h",
     "vk_sync_binary.c",

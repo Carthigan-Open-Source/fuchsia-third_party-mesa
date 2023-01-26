@@ -600,7 +600,8 @@ struct drm_i915_query_engine_info *anv_gem_get_engine_info(int fd)
 }
 
 uint32_t anv_gem_create_regions(struct anv_device *device, uint64_t anv_bo_size,
-   uint32_t num_regions, struct drm_i915_gem_memory_class_instance *regions)
+                                uint32_t flags, uint32_t num_regions,
+                                struct drm_i915_gem_memory_class_instance *regions)
 {
    LOG_VERBOSE("anv_gem_create_regions - STUB");
    return 0;

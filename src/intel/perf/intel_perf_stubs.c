@@ -38,10 +38,9 @@ void intel_perf_get_counters_passes(struct intel_perf_config *perf,
 {}
 
 void intel_perf_query_result_accumulate(struct intel_perf_query_result *result,
-                                      const struct intel_perf_query_info *query,
-                                      const struct intel_device_info *devinfo,
-                                      const uint32_t *start,
-                                      const uint32_t *end)
+                                        const struct intel_perf_query_info *query,
+                                        const uint32_t *start,
+                                        const uint32_t *end)
 {}
 
 void intel_perf_query_result_clear(struct intel_perf_query_result *result) {}
@@ -54,9 +53,8 @@ void intel_perf_init_metrics(struct intel_perf_config *perf_cfg,
 {}
 
 void intel_perf_query_result_accumulate_fields(struct intel_perf_query_result *result,
-                                             const struct intel_perf_query_info *query,
-                                             const struct intel_device_info *devinfo,
-                                             const void *start,
-                                             const void *end,
-                                             bool no_oa_accumulate)
+                                               const struct intel_perf_query_info *query,
+                                               const void *start,
+                                               const void *end,
+                                               bool no_oa_accumulate)
 {}

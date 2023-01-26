@@ -79,6 +79,7 @@ mesa_source_set("headers") {
     "u_process.h",
     "u_queue.h",
     "u_vector.h",
+    "u_worklist.h",
     "vma.h",
   ]
   configs = [ "//build/config:Wno-conversion" ]
@@ -135,10 +136,11 @@ mesa_source_set("util") {
     "u_queue.c",
     "u_printf.c",
     "u_vector.c",
+    "u_worklist.c",
     "vma.c",
   ]
 
-  deps = []
+  deps = [ "$mesa_build_root/src/c11" ]
 
   if (current_os == "fuchsia") {
     sources += [
