@@ -28,5 +28,6 @@ endif
 subdir('codegen')
 if with_nouveau_vk
   subdir('nil')
+  subdir('mme')
   subdir('vulkan')
 endif
