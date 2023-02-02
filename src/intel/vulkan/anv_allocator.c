@@ -1993,7 +1993,43 @@ anv_device_import_bo_from_host_ptr(struct anv_device *device,
    return VK_SUCCESS;
 }
 
-VkResult anv_device_import_buffer_handle(struct anv_device* device,                                           
+VkResult
+anv_device_import_bo(struct anv_device *device,
+                     int fd,
+                     enum anv_bo_alloc_flags alloc_flags,
+                     uint64_t client_address,
+                     struct anv_bo **bo_out)
+{
+   uint64_t import_size = lseek(fd, 0, SEEK_END);
+
+   return anv_device_import_bo_with_size(device, fd, import_size,
+      alloc_flags, client_address, bo_out);
+}
+
+/* TODO(fxbug.dev/74456) - don't pass size once lseek is available */
+VkResult
+anv_device_import_bo_with_size(struct anv_device *device,
+                               int fd,
+                               uint64_t import_size,
+                               enum anv_bo_alloc_flags alloc_flags,
+                               uint64_t client_address,
+                               struct anv_bo **bo_out)
+{
+   uint32_t gem_handle = anv_gem_fd_to_handle(device, fd);
+   if (!gem_handle) {
+      return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
+   }
+
+   return anv_device_import_buffer_handle(
+      device,
+      gem_handle,
+      import_size,
+      alloc_flags,
+      client_address,
+      bo_out);
+}
+
+VkResult anv_device_import_buffer_handle(struct anv_device* device,
                                            uint32_t gem_handle,
                                            uint64_t import_size,
                                            enum anv_bo_alloc_flags alloc_flags,
@@ -2114,33 +2150,6 @@ VkResult anv_device_import_buffer_handle(struct anv_device* device,
    *bo_out = bo;
 
    return VK_SUCCESS;
-}
-
-/* TODO(fxbug.dev/74456) - don't pass size once lseek is available */
-VkResult
-anv_device_import_bo(struct anv_device *device,
-                     int fd,
-                     uint64_t import_size,
-                     enum anv_bo_alloc_flags alloc_flags,
-                     uint64_t client_address,
-                     struct anv_bo **bo_out)
-{
-   uint32_t gem_handle = anv_gem_fd_to_handle(device, fd);
-   if (!gem_handle) {
-      return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
-   }
-
-   if (import_size == 0) {
-      import_size = lseek(fd, 0, SEEK_END);
-   }
-
-   return anv_device_import_buffer_handle(
-      device, 
-      gem_handle, 
-      import_size,
-      alloc_flags,
-      client_address,
-      bo_out);
 }
 
 VkResult
