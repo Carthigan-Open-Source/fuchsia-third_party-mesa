@@ -25,8 +25,7 @@
 #include "anv_magma.h"
 #include <sys/mman.h>
 #include <magma_intel_gen_defs.h>
-#include <drm_fourcc.h>
-
+#include <drm-uapi/drm_fourcc.h>
 #include "vk_semaphore.h"
 
 #if defined(__linux__)
@@ -605,4 +604,10 @@ uint32_t anv_gem_create_regions(struct anv_device *device, uint64_t anv_bo_size,
 {
    LOG_VERBOSE("anv_gem_create_regions - STUB");
    return 0;
+}
+
+int anv_gem_get_tiling(struct anv_device *device, uint32_t gem_handle)
+{
+   LOG_VERBOSE("anv_gem_get_tiling - STUB");
+   return -1;
 }

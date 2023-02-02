@@ -1,7 +1,8 @@
 if with_android_stub
   stub_libs = []
 
-  foreach lib : ['backtrace', 'cutils', 'hardware', 'log', 'nativewindow', 'sync']
+  # backtrace not available in recent NDK
+  foreach lib : ['cutils', 'hardware', 'log', 'nativewindow', 'sync']
     stub_libs += shared_library(
       lib,
       files(lib + '_stub.cpp'),

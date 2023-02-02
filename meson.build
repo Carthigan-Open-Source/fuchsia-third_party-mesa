@@ -1293,9 +1293,12 @@ endif
 # For ICD use in Linux containers on Fuchsia:
 # Static link c++ because container may not provide the required shared library.
 if with_backend_magma
+  magma_link_args = [ '-static-libstdc++' ]
+  if not with_platform_android
+    magma_link_args += [ '-lpthread' ]
+  endif
   add_project_link_arguments(
-    '-static-libstdc++',
-    '-lpthread',
+    magma_link_args,
     language : ['c', 'cpp'],
   )
   # fxbug.dev/85197: don't use the optimized relocation format set by ChromiumOS as default;
@@ -1716,12 +1719,16 @@ foreach d : _libdrm_checks
 endforeach
 
 with_gallium_drisw_kms = false
+use_libdrm = (with_dri2 and host_machine.system() != 'gnu') or with_dri3
+if with_backend_magma or with_platform_android
+  use_libdrm = false
+endif
 dep_libdrm = dependency(
   'libdrm', version : '>=' + _drm_ver,
   # GNU/Hurd includes egl_dri2, without drm.
-  required : (with_dri2 and host_machine.system() != 'gnu') or with_dri3
+  required : use_libdrm
 )
-if dep_libdrm.found()
+if use_libdrm
   pre_args += '-DHAVE_LIBDRM'
   if with_dri_platform == 'drm' and with_dri
     with_gallium_drisw_kms = true
