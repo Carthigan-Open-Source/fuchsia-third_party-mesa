@@ -565,3 +565,8 @@ option(
   value : 8,
   description : 'Minimum Windows version to support. Defaults to Windows 8.'
 )
+option('magma-gfxstream',
+  type : 'boolean',
+  value : false,
+  description : 'Use the gfxstream magma backend'
+)

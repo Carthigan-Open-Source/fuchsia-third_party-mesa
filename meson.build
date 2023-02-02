@@ -351,11 +351,16 @@ _backend = get_option('driver-backend')
 with_backend_magma = _backend.contains('magma')
 
 if with_backend_magma
-  # If magma not found in the sysroot, assume its a subproject
-  dep_magma = dependency('libmagma_virt', required: false)
-  if not dep_magma.found()
-    fuchsia_proj = subproject('fuchsia')
-    dep_magma = fuchsia_proj.get_variable('dep_magma')
+  if get_option('magma-gfxstream')
+      goldfish_proj = subproject('goldfish-opengl')
+      dep_magma = goldfish_proj.get_variable('lib_magma_gfxstream_dep')
+  else
+    # If magma not found in the sysroot, assume it's a subproject
+    dep_magma = dependency('libmagma_virt', required: false)
+    if not dep_magma.found()
+      fuchsia_proj = subproject('fuchsia')
+      dep_magma = fuchsia_proj.get_variable('dep_magma')
+    endif
   endif
   pre_args += '-DUSE_MAGMA=1'
 else
