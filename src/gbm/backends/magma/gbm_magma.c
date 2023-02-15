@@ -48,6 +48,7 @@ struct gbm_magma_bo {
    struct gbm_bo base;
    magma_buffer_t image;
    magma_image_info_t info;
+   uint64_t size;
 };
 
 static struct gbm_magma_device* magma_device(struct gbm_device* device)
@@ -123,8 +124,10 @@ static struct gbm_bo* magma_bo_create(struct gbm_device* device, uint32_t width,
    }
 
    magma_buffer_t image;
-   magma_status_t status =
-       magma_virt_connection_create_image(magma_device(device)->connection, &create_info, &image);
+   uint64_t size;
+   magma_buffer_id_t buffer_id;
+   magma_status_t status = magma_virt_connection_create_image2(
+       magma_device(device)->connection, &create_info, &size, &image, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_virt_create_image failed: %d", status);
       return NULL;
@@ -141,6 +144,7 @@ static struct gbm_bo* magma_bo_create(struct gbm_device* device, uint32_t width,
    struct gbm_magma_bo* bo = malloc(sizeof(struct gbm_magma_bo));
    bo->image = image;
    bo->info = info;
+   bo->size = size;
 
    bo->base.gbm = device;
    bo->base.v0.width = width;
@@ -197,8 +201,10 @@ static struct gbm_bo* magma_bo_import(struct gbm_device* device, uint32_t type, 
    }
 
    magma_buffer_t image;
-   magma_status_t status =
-       magma_connection_import_buffer(magma_device(device)->connection, import_data.fds[0], &image);
+   uint64_t size;
+   magma_buffer_id_t buffer_id;
+   magma_status_t status = magma_connection_import_buffer2(
+       magma_device(device)->connection, import_data.fds[0], &size, &image, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_import failed: %d", status);
       return NULL;
@@ -215,6 +221,7 @@ static struct gbm_bo* magma_bo_import(struct gbm_device* device, uint32_t type, 
    bo->image = image;
    // don't use the client given modifier
    bo->info = info;
+   bo->size = size;
 
    bo->base.gbm = device;
    bo->base.v0.width = import_data.width;
@@ -348,7 +355,7 @@ static void* magma_bo_map(struct gbm_bo* bo, uint32_t x, uint32_t y, uint32_t wi
 
    if (addr == MAP_FAILED) {
       LOG_VERBOSE("mmap failed: errno %d offset %lu length %lu buffer size %lu\n", errno, offset,
-                  length, magma_buffer_get_size(magma_bo(bo)->image));
+                  length, magma_bo(bo)->size);
       return MAP_FAILED;
    }
 

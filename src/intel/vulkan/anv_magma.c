@@ -110,8 +110,9 @@ uint32_t anv_gem_create(struct anv_device* device, uint64_t size)
 {
    magma_buffer_t buffer;
    uint64_t magma_size = size;
-   magma_status_t status =
-       magma_connection_create_buffer(magma_connection(device), magma_size, &magma_size, &buffer);
+   magma_buffer_id_t buffer_id;
+   magma_status_t status = magma_connection_create_buffer2(magma_connection(device), magma_size,
+                                                           &magma_size, &buffer, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_logd("magma_create_buffer failed (%d) size 0x%" PRIx64, status, magma_size);
       return 0;
@@ -119,7 +120,7 @@ uint32_t anv_gem_create(struct anv_device* device, uint64_t size)
 
    struct anv_connection* connection = get_anv_connection(device->vk.magma_connection);
 
-   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, buffer);
+   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, buffer, buffer_id);
 
    uint32_t gem_handle = new_buffer_handle(connection->buffer_map, buffer_object);
 
@@ -362,13 +363,15 @@ uint32_t anv_gem_fd_to_handle(struct anv_device* device, int fd)
 {
    uint32_t handle = (uint32_t)fd;
    magma_buffer_t buffer;
-   magma_status_t result = magma_connection_import_buffer(
-      magma_connection(device), handle, &buffer);
+   uint64_t size;
+   magma_buffer_id_t buffer_id;
+   magma_status_t result = magma_connection_import_buffer2(magma_connection(device), handle, &size,
+                                                           &buffer, &buffer_id);
    assert(result == MAGMA_STATUS_OK);
 
    struct anv_connection* connection = get_anv_connection(device->vk.magma_connection);
 
-   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, buffer);
+   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, buffer, buffer_id);
 
    uint32_t gem_handle = new_buffer_handle(connection->buffer_map, buffer_object);
 
@@ -387,8 +390,10 @@ int anv_gem_import_fuchsia_buffer(struct anv_device* device, uint32_t handle,
                                   uint32_t* gem_handle_out, uint64_t* size_out)
 {
    magma_buffer_t buffer;
-   magma_status_t status = magma_connection_import_buffer(
-      magma_connection(device), handle, &buffer);
+   uint64_t size;
+   magma_buffer_id_t buffer_id;
+   magma_status_t status = magma_connection_import_buffer2(magma_connection(device), handle, &size,
+                                                           &buffer, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_logd("magma_import failed: %d", status);
       return -EINVAL;
@@ -396,11 +401,11 @@ int anv_gem_import_fuchsia_buffer(struct anv_device* device, uint32_t handle,
 
    struct anv_connection* connection = get_anv_connection(device->vk.magma_connection);
 
-   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, buffer);
+   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, buffer, buffer_id);
 
    uint32_t gem_handle = new_buffer_handle(connection->buffer_map, buffer_object);
 
-   *size_out = magma_buffer_get_size(buffer);
+   *size_out = size;
    *gem_handle_out = gem_handle;
 
    return 0;
@@ -516,8 +521,10 @@ uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
    info.drm_format_modifiers[index] = DRM_FORMAT_MOD_INVALID;
 
    magma_buffer_t image;
-   magma_status_t status = magma_virt_connection_create_image(
-      magma_connection(device), &info, &image);
+   uint64_t size;
+   magma_buffer_id_t buffer_id;
+   magma_status_t status = magma_virt_connection_create_image2(magma_connection(device), &info,
+                                                               &size, &image, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_logd("magma_virt_create_image failed (%d)", status);
       return 0;
@@ -525,7 +532,7 @@ uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
 
    struct anv_connection* connection = get_anv_connection(device->vk.magma_connection);
 
-   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, image);
+   struct anv_magma_buffer* buffer_object = AnvMagmaCreateBuffer(connection, image, buffer_id);
 
    uint32_t gem_handle = new_buffer_handle(connection->buffer_map, buffer_object);
 

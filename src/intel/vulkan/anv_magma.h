@@ -81,7 +81,7 @@ int AnvMagmaConnectionExec(struct anv_connection* connection, uint32_t context_i
 
 // Transfers ownership of the |buffer|.
 struct anv_magma_buffer* AnvMagmaCreateBuffer(struct anv_connection* connection,
-                                              magma_buffer_t buffer);
+                                              magma_buffer_t buffer, magma_buffer_id_t buffer_id);
 
 void AnvMagmaReleaseBuffer(struct anv_connection* connection, struct anv_magma_buffer* buffer);
 

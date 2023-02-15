@@ -294,9 +294,10 @@ int AnvMagmaConnectionExec(anv_connection* connection, uint32_t context_id,
    return 0;
 }
 
-anv_magma_buffer* AnvMagmaCreateBuffer(anv_connection* connection, magma_buffer_t buffer)
+anv_magma_buffer* AnvMagmaCreateBuffer(anv_connection* connection, magma_buffer_t buffer,
+                                       magma_buffer_id_t buffer_id)
 {
-   return new Buffer(buffer, magma_buffer_get_id(buffer));
+   return new Buffer(buffer, buffer_id);
 }
 
 void AnvMagmaReleaseBuffer(anv_connection* connection, anv_magma_buffer* anv_buffer)
