@@ -27,7 +27,7 @@
 #include "midgard_nir.h"
 
 static bool
-nir_lower_helper_writes(nir_builder *b, nir_instr *instr, UNUSED void *data)
+pass(nir_builder *b, nir_instr *instr, UNUSED void *data)
 {
    if (instr->type != nir_instr_type_intrinsic)
       return false;
@@ -86,6 +86,5 @@ midgard_nir_lower_helper_writes(nir_shader *shader)
    if (shader->info.stage != MESA_SHADER_FRAGMENT)
       return false;
 
-   return nir_shader_instructions_pass(shader, nir_lower_helper_writes,
-                                       nir_metadata_none, NULL);
+   return nir_shader_instructions_pass(shader, pass, nir_metadata_none, NULL);
 }
