@@ -351,8 +351,7 @@ int anv_gem_handle_to_fd(struct anv_device* device, uint32_t gem_handle)
    }
 
    uint32_t handle = 0;
-   magma_status_t result = magma_connection_export_buffer(
-      magma_connection(device), buffer_object->buffer, &handle);
+   magma_status_t result = magma_buffer_export(buffer_object->buffer, &handle);
 
    assert(result == MAGMA_STATUS_OK);
 
@@ -431,8 +430,7 @@ anv_GetMemoryZirconHandleFUCHSIA(VkDevice vk_device,
       get_anv_connection(device->vk.magma_connection)->buffer_map, gem_handle);
    assert(buffer_object);
 
-   magma_status_t result = magma_connection_export_buffer(magma_connection(device),
-      buffer_object->buffer, pHandle);
+   magma_status_t result = magma_buffer_export(buffer_object->buffer, pHandle);
    assert(result == MAGMA_STATUS_OK);
 
    return VK_SUCCESS;

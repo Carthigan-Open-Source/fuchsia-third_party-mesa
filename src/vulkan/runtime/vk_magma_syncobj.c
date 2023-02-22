@@ -188,15 +188,12 @@ vk_magma_syncobj_export_magma_handle(struct vk_device *device,
 {
    struct vk_magma_syncobj *sobj = to_magma_syncobj(sync);
 
-   assert(device->magma_connection);
    magma_handle_t handle;
-
-   magma_status_t status = magma_connection_export_semaphore(
-      device->magma_connection->connection, sobj->semaphore, &handle);
+   magma_status_t status = magma_semaphore_export(sobj->semaphore, &handle);
 
    if (status != MAGMA_STATUS_OK) {
       return vk_errorf(device, VK_ERROR_UNKNOWN,
-                       "magma_export_semaphore failed: %m");
+                       "magma_semaphore_export failed: %m");
    }
 
    *handle_out = handle;

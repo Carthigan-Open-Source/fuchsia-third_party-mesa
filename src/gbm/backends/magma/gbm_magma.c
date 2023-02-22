@@ -303,10 +303,9 @@ static int magma_bo_get_plane_fd(struct gbm_bo* bo, int plane)
    }
 
    magma_handle_t handle;
-   magma_status_t status =
-       magma_connection_export_buffer(magma_device(bo->gbm)->connection, magma_bo(bo)->image, &handle);
+   magma_status_t status = magma_buffer_export(magma_bo(bo)->image, &handle);
    if (status != MAGMA_STATUS_OK) {
-      LOG_VERBOSE("magma_export failed: %d\n", status);
+      LOG_VERBOSE("magma_buffer_export failed: %d\n", status);
       return -1;
    }
    int fd = handle;
