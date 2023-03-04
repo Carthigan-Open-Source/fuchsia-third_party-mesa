@@ -90,7 +90,8 @@ public:
       std::vector<magma_semaphore_t> semaphores(kSemaphoreCount);
 
       for (uint32_t i = 0; i < kSemaphoreCount; i++) {
-         ASSERT_EQ(MAGMA_STATUS_OK, magma_connection_create_semaphore(connection_, &semaphores[i]));
+         magma_semaphore_id_t id;
+         ASSERT_EQ(MAGMA_STATUS_OK, magma_connection_create_semaphore2(connection_, &semaphores[i], &id));
       }
 
       auto start = gettime_ns();

@@ -36,7 +36,7 @@ extern "C" {
 struct vk_magma_syncobj {
    struct vk_sync base;
    magma_semaphore_t semaphore;
-   uint64_t id;
+   magma_semaphore_id_t id;
 };
 
 void vk_magma_syncobj_finish(struct vk_device *device,
