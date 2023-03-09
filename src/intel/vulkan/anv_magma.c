@@ -111,10 +111,10 @@ uint32_t anv_gem_create(struct anv_device* device, uint64_t size)
    magma_buffer_t buffer;
    uint64_t magma_size = size;
    magma_buffer_id_t buffer_id;
-   magma_status_t status = magma_connection_create_buffer2(magma_connection(device), magma_size,
-                                                           &magma_size, &buffer, &buffer_id);
+   magma_status_t status = magma_connection_create_buffer(magma_connection(device), magma_size,
+                                                          &magma_size, &buffer, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
-      mesa_logd("magma_create_buffer failed (%d) size 0x%" PRIx64, status, magma_size);
+      mesa_logd("magma_connection_create_buffer failed (%d) size 0x%" PRIx64, status, magma_size);
       return 0;
    }
 
@@ -364,8 +364,8 @@ uint32_t anv_gem_fd_to_handle(struct anv_device* device, int fd)
    magma_buffer_t buffer;
    uint64_t size;
    magma_buffer_id_t buffer_id;
-   magma_status_t result = magma_connection_import_buffer2(magma_connection(device), handle, &size,
-                                                           &buffer, &buffer_id);
+   magma_status_t result = magma_connection_import_buffer(magma_connection(device), handle, &size,
+                                                          &buffer, &buffer_id);
    assert(result == MAGMA_STATUS_OK);
 
    struct anv_connection* connection = get_anv_connection(device->vk.magma_connection);
@@ -391,10 +391,10 @@ int anv_gem_import_fuchsia_buffer(struct anv_device* device, uint32_t handle,
    magma_buffer_t buffer;
    uint64_t size;
    magma_buffer_id_t buffer_id;
-   magma_status_t status = magma_connection_import_buffer2(magma_connection(device), handle, &size,
-                                                           &buffer, &buffer_id);
+   magma_status_t status = magma_connection_import_buffer(magma_connection(device), handle, &size,
+                                                          &buffer, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
-      mesa_logd("magma_import failed: %d", status);
+      mesa_logd("magma_connection_import_buffer failed: %d", status);
       return -EINVAL;
    }
 
@@ -521,10 +521,10 @@ uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
    magma_buffer_t image;
    uint64_t size;
    magma_buffer_id_t buffer_id;
-   magma_status_t status = magma_virt_connection_create_image2(magma_connection(device), &info,
-                                                               &size, &image, &buffer_id);
+   magma_status_t status = magma_virt_connection_create_image(magma_connection(device), &info,
+                                                              &size, &image, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
-      mesa_logd("magma_virt_create_image failed (%d)", status);
+      mesa_logd("magma_virt_connection_create_image failed (%d)", status);
       return 0;
    }
 

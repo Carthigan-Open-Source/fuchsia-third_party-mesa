@@ -126,7 +126,7 @@ static struct gbm_bo* magma_bo_create(struct gbm_device* device, uint32_t width,
    magma_buffer_t image;
    uint64_t size;
    magma_buffer_id_t buffer_id;
-   magma_status_t status = magma_virt_connection_create_image2(
+   magma_status_t status = magma_virt_connection_create_image(
        magma_device(device)->connection, &create_info, &size, &image, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_virt_create_image failed: %d", status);
@@ -203,7 +203,7 @@ static struct gbm_bo* magma_bo_import(struct gbm_device* device, uint32_t type, 
    magma_buffer_t image;
    uint64_t size;
    magma_buffer_id_t buffer_id;
-   magma_status_t status = magma_connection_import_buffer2(
+   magma_status_t status = magma_connection_import_buffer(
        magma_device(device)->connection, import_data.fds[0], &size, &image, &buffer_id);
    if (status != MAGMA_STATUS_OK) {
       LOG_VERBOSE("magma_import failed: %d", status);
