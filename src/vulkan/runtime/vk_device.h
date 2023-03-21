@@ -37,7 +37,7 @@ extern "C" {
 struct vk_sync;
 
 #if defined(USE_MAGMA)
-#include <magma/magma.h>
+#include <lib/magma/magma.h>
 
 struct vk_magma_connection {
    magma_connection_t connection;

@@ -25,7 +25,7 @@
 
 #include "vk_sync.h"
 
-#include <magma/magma.h>
+#include <lib/magma/magma.h>
 
 #include "util/macros.h"
 

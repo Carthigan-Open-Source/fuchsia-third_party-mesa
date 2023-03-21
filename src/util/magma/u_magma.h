@@ -24,7 +24,7 @@
 #ifndef U_MAGMA_H
 #define U_MAGMA_H
 
-#include "magma/magma.h"
+#include <lib/magma/magma.h>
 #include <stdbool.h>
 
 int u_magma_open(const char* path);

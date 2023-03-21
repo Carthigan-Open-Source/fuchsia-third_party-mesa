@@ -23,7 +23,7 @@
 
 #include "fuchsia.h"
 
-#include <magma/magma.h>
+#include <lib/magma/magma.h>
 #include <pthread.h>
 #include <zircon/syscalls.h>
 

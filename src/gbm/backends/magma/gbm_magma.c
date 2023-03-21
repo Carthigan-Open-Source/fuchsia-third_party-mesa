@@ -25,7 +25,7 @@
 
 #include <assert.h>
 #include <errno.h>
-#include <magma/magma.h>
+#include <lib/magma/magma.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>

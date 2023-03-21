@@ -28,7 +28,7 @@
 // c++ implementation anv_magma_connection.cc.
 #include "util/log.h"
 #include "drm-uapi/i915_drm.h"
-#include "magma/magma.h"
+#include <lib/magma/magma.h>
 #include "vk_device.h"
 
 #include <stdio.h>
