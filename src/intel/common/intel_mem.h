@@ -30,9 +30,6 @@
 extern "C" {
 #endif
 
-#define CACHELINE_SIZE 64
-#define CACHELINE_MASK 63
-
 #ifdef SUPPORT_INTEL_INTEGRATED_GPUS
 void intel_flush_range(void *start, size_t size);
 void intel_flush_range_no_fence(void *start, size_t size);
