@@ -12,13 +12,6 @@ import sys
 def get_git_sha1():
     """Try to get the git SHA1 with git rev-parse."""
     git_dir = os.path.join(os.path.dirname(sys.argv[0]), '..', '.git')
-    # When submodules are enabled, .git is a file, not a directory.
-    if not os.path.isdir(git_dir):
-      with open(git_dir) as f:
-        git_subm_dir = f.readlines()[0].split()[1]
-      with open(os.path.join(git_subm_dir, "HEAD")) as f:
-        git_sha1=f.readlines()[0]
-      return git_sha1
     try:
         git_sha1 = subprocess.check_output([
             'git',
