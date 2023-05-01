@@ -197,6 +197,11 @@ libanv_common = static_library(
   dependencies : anv_deps,
 )
 
+if with_ld_version_script
+  libvulkan_intel_ld_args = ['-Wl,--version-script', join_paths(meson.current_source_dir(), 'vulkan.sym')]
+  libvulkan_intel_link_depends = files('vulkan.sym')
+endif
+
 libvulkan_intel = shared_library(
   'vulkan_intel',
   [anv_gem_impl, anv_entrypoints[0]],
@@ -215,7 +220,8 @@ libvulkan_intel = shared_library(
   ],
   c_args : anv_flags,
   gnu_symbol_visibility : 'hidden',
-  link_args : [ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections],
+  link_args : [ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, libvulkan_intel_ld_args],
+  link_depends : [libvulkan_intel_link_depends,],
   install : true,
 )
 
