@@ -2286,7 +2286,8 @@ if host_machine.system() == 'windows'
   endif
 else
   prog_nm = find_program('nm')
-  with_symbols_check = with_tests
+  # For Magma we want the symbols check test, but other tests aren't relevant.
+  with_symbols_check = with_tests or with_backend_magma
   symbols_check_args = ['--nm', prog_nm.path()]
 endif
 
