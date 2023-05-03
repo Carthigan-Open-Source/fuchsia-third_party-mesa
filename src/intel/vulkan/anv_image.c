@@ -1606,7 +1606,7 @@ anv_image_init_from_create_info(struct anv_device *device,
       return anv_image_init_from_gralloc(device, image, pCreateInfo,
                                          gralloc_info);
 
-#if defined(__linux__) && defined(USE_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA) && !defined(ANDROID)
    const VkExternalMemoryImageCreateInfo *external_create_info =
       vk_find_struct_const(pCreateInfo->pNext, EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
 
