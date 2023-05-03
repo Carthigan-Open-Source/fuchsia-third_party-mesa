@@ -611,8 +611,40 @@ uint32_t anv_gem_create_regions(struct anv_device *device, uint64_t anv_bo_size,
    return 0;
 }
 
+// Returns -1 on error.
 int anv_gem_get_tiling(struct anv_device *device, uint32_t gem_handle)
 {
-   LOG_VERBOSE("anv_gem_get_tiling - STUB");
+   struct anv_magma_buffer* buffer_object = get_buffer_object(
+      get_anv_connection(device->vk.magma_connection)->buffer_map, gem_handle);
+   if (!buffer_object) {
+      mesa_logi("Unknown gem handle: %u", gem_handle);
+      return -1;
+   }
+
+   magma_buffer_t image = buffer_object->buffer;
+   struct magma_image_info image_info;
+
+   magma_status_t status = magma_virt_connection_get_image_info(magma_connection(device),
+      image, &image_info);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_logi("magma_virt_connection_get_image_info failed: %d", status);
+      return -1;
+   }
+
+   switch (image_info.drm_format_modifier) {
+      case DRM_FORMAT_MOD_LINEAR:
+         return I915_TILING_NONE;
+
+      case I915_FORMAT_MOD_X_TILED:
+         return I915_TILING_X;
+
+      case I915_FORMAT_MOD_Y_TILED:
+         return I915_TILING_Y;
+
+      default:
+         mesa_logw("anv_gem_get_tiling: unhandled drm_format_modifier 0x%lx",
+            image_info.drm_format_modifier);
+   }
+
    return -1;
 }
