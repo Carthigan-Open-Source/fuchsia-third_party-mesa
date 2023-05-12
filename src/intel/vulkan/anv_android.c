@@ -625,6 +625,21 @@ anv_image_bind_from_gralloc(struct anv_device *device,
           ANV_IMAGE_MEMORY_BINDING_MAIN);
    assert(image->bindings[ANV_IMAGE_MEMORY_BINDING_MAIN].address.bo == NULL);
    assert(image->bindings[ANV_IMAGE_MEMORY_BINDING_MAIN].address.offset == 0);
+
+#if defined(USE_MAGMA)
+   enum isl_tiling tiling;
+   result = anv_device_get_bo_tiling(device, bo, &tiling);
+   if (result != VK_SUCCESS) {
+      anv_device_release_bo(device, bo);
+      return vk_errorf(device, result,
+                       "failed to get tiling from VkNativeBufferANDROID");
+   }
+
+   // Ensure image was created with appropriate tiling and no CCS
+   assert(image->planes[0].primary_surface.isl.tiling == tiling);
+   assert(image->planes[0].aux_usage == ISL_AUX_USAGE_NONE);
+#endif
+
    image->bindings[ANV_IMAGE_MEMORY_BINDING_MAIN].address.bo = bo;
    image->from_gralloc = true;
 

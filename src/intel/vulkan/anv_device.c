@@ -3993,7 +3993,7 @@ VkResult anv_AllocateMemory(
    mem->ahw = NULL;
    mem->host_ptr = NULL;
 
-#if defined(__linux__) && defined(USE_MAGMA)
+#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
    mem->dedicated.image = NULL;
    mem->dedicated.alloc_flags = 0;
 #endif
@@ -4282,7 +4282,7 @@ VkResult anv_AllocateMemory(
    if (mem_type->propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
       alloc_flags |= ANV_BO_ALLOC_LOCAL_MEM;
 
-#if defined(__linux__) && defined(USE_MAGMA)
+#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
    /* Dedicated allocation provides access to magma image */
    if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
       ANV_FROM_HANDLE(anv_image, image, dedicated_info->image);
@@ -4414,7 +4414,7 @@ VkResult anv_GetMemoryFdKHR(
    assert(pGetFdInfo->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
           pGetFdInfo->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
 
-#if defined(__linux__) && defined(USE_MAGMA)
+#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
    /* If dedicated image is valid here, the device memory is a placeholder because
     * the memory hasn't been bound to the image yet.
     */

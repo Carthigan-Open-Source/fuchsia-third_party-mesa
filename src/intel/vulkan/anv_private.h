@@ -1806,7 +1806,7 @@ struct anv_device_memory {
    /* If set, this memory comes from a host pointer. */
    void *                                       host_ptr;
 
-#if defined(__linux__) && defined(USE_MAGMA)
+#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
    /* Used to bind memory to a dedicated image. */
    struct {
       struct anv_image*                         image;

@@ -1606,7 +1606,7 @@ anv_image_init_from_create_info(struct anv_device *device,
       return anv_image_init_from_gralloc(device, image, pCreateInfo,
                                          gralloc_info);
 
-#if defined(__linux__) && defined(USE_MAGMA) && !defined(ANDROID)
+#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
    const VkExternalMemoryImageCreateInfo *external_create_info =
       vk_find_struct_const(pCreateInfo->pNext, EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
 
@@ -1782,6 +1782,13 @@ anv_image_init_from_create_info(struct anv_device *device,
    if (mod_explicit_info &&
        !isl_drm_modifier_has_aux(mod_explicit_info->drmFormatModifier))
       create_info.isl_extra_usage_flags |= ISL_SURF_USAGE_DISABLE_AUX_BIT;
+
+#if defined(ANDROID)
+   // When the android swapchain defers image allocation, it creates images without
+   // any indication they will be bound with VkNativeBufferANDROID.  Since CCS on
+   // gralloc images isn't supported, ensure the image is created appropriately.
+   create_info.isl_extra_usage_flags |= ISL_SURF_USAGE_DISABLE_AUX_BIT;
+#endif
 
    return anv_image_init(device, image, &create_info);
 }
@@ -2062,7 +2069,7 @@ VkResult anv_BindImageMemory2(
       ANV_FROM_HANDLE(anv_image, image, bind_info->image);
       bool did_bind = false;
 
-#if defined(__linux__) && defined(USE_MAGMA)
+#if defined(__linux__) && defined(USE_MAGMA) && !defined(ANDROID)
       if (mem->dedicated.image) {
          /* If memory was created as dedicated for image, it must be bound
           * to that image, and the image can only be bound to one memory.
