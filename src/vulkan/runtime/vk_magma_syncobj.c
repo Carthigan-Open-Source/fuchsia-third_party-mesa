@@ -215,7 +215,39 @@ vk_magma_syncobj_import_opaque_fd(struct vk_device *device,
 }
 
 static VkResult
+vk_magma_syncobj_import_sync_file(struct vk_device *device,
+                                  struct vk_sync *sync,
+                                  int fd)
+{
+#if defined(DISABLE_EXTERNAL_SYNC_FD)
+   assert(false);
+   return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+#else
+   uint32_t handle = fd;
+   return vk_magma_syncobj_import_magma_handle(device, sync, handle);
+#endif
+}
+
+static VkResult
 vk_magma_syncobj_export_opaque_fd(struct vk_device *device,
+                                  struct vk_sync *sync,
+                                  int *fd)
+{
+#if defined(DISABLE_EXTERNAL_SYNC_FD)
+   assert(false);
+   return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+#else
+   magma_handle_t handle;
+   VkResult result = vk_magma_syncobj_export_magma_handle(device, sync, &handle);
+   if (result == VK_SUCCESS) {
+      *fd = handle;
+   }
+   return result;
+#endif
+}
+
+static VkResult
+vk_magma_syncobj_export_sync_file(struct vk_device *device,
                                   struct vk_sync *sync,
                                   int *fd)
 {
@@ -248,11 +280,13 @@ vk_magma_syncobj_get_type(void)
       .signal = vk_magma_syncobj_signal,
       .reset = vk_magma_syncobj_reset,
       .wait_many = vk_magma_syncobj_wait_many,
-#ifdef __linux__
+#if defined(ANDROID)
+      .import_sync_file = vk_magma_syncobj_import_sync_file,
+      .export_sync_file = vk_magma_syncobj_export_sync_file,
+#elif defined(__linux__)
       .import_opaque_fd = vk_magma_syncobj_import_opaque_fd,
       .export_opaque_fd = vk_magma_syncobj_export_opaque_fd,
-#endif
-#ifdef __Fuchsia__
+#elif defined(__Fuchsia__)
       .import_magma_handle = vk_magma_syncobj_import_magma_handle,
       .export_magma_handle = vk_magma_syncobj_export_magma_handle,
 #endif
