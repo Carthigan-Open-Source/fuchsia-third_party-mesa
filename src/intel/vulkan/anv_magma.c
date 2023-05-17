@@ -360,7 +360,18 @@ int anv_gem_handle_to_fd(struct anv_device* device, uint32_t gem_handle)
 
 uint32_t anv_gem_fd_to_handle(struct anv_device* device, int fd)
 {
-   uint32_t handle = (uint32_t)fd;
+   uint32_t handle;
+   {
+      // File descriptor ownership is not passed to this method.
+      int new_fd = dup(fd);
+      if (new_fd < 0) {
+         LOG_VERBOSE("anv_gem_fd_to_handle: dup(%d) failed", fd);
+         assert(false);
+         return 0;
+      }
+      handle = (uint32_t) new_fd;
+   }
+
    magma_buffer_t buffer;
    uint64_t size;
    magma_buffer_id_t buffer_id;
