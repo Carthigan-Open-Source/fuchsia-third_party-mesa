@@ -138,6 +138,11 @@ vk_common_QueueSignalReleaseImageANDROID(VkQueue _queue,
       result = device->dispatch_table.GetSemaphoreFdKHR(vk_device_to_handle(device),
                                                         &get_fd, &tmp_fd);
       if (result != VK_SUCCESS) {
+#if defined(USE_MAGMA)
+         // TODO(fxbug.dev/67565) - just skip this synchronization until magma
+         // semaphore export supports sync files.
+         return VK_SUCCESS;
+#endif
          if (fd >= 0)
             close(fd);
          return result;
