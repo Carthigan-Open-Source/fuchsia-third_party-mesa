@@ -46,7 +46,8 @@ config("vulkan_internal_config") {
     "$mesa_build_root/include/drm-uapi",  # because anv_private.h includes
                                           # i915_drm.h
     "$mesa_build_root/src",  # because isl.h includes util/macros.h
-    "$mesa_build_root/src/vulkan/util",  # because anv_private.h includes vk_alloc.h
+    "$mesa_build_root/src/vulkan/util",  # because anv_private.h includes
+                                         # vk_alloc.h
     "$root_gen_dir/third_party/mesa/src/intel/vulkan",
   ]
 
@@ -109,7 +110,6 @@ mesa_source_set("vulkan_internal") {
   deps = [
     ":anv_entrypoints",
     ":gen",
-    "$magma_build_root/include:magma",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/src:sha1",
     "$mesa_build_root/src/compiler/nir",
@@ -125,6 +125,7 @@ mesa_source_set("vulkan_internal") {
     "$mesa_build_root/src/vulkan/runtime",
     "$mesa_build_root/src/vulkan/util",
     "$msd_intel_gen_build_root/include",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 
   if (is_linux) {
@@ -206,15 +207,15 @@ template("vulkan_gen8") {
 
     deps = [
       ":anv_entrypoints",
-      "$magma_build_root/include:magma",
       "$mesa_build_root/include:c_compat",
       "$mesa_build_root/include:vulkan",
-      "$mesa_build_root/src/intel/ds",
       "$mesa_build_root/src/intel:genxml",
       "$mesa_build_root/src/intel:isl",
       "$mesa_build_root/src/intel/blorp",
       "$mesa_build_root/src/intel/compiler",
+      "$mesa_build_root/src/intel/ds",
       "$mesa_build_root/src/vulkan/wsi",
+      "//sdk/lib/magma_client:magma_headers",
     ]
   }
 }
@@ -260,15 +261,15 @@ template("vulkan_gen7") {
 
     deps = [
       ":anv_entrypoints",
-      "$magma_build_root/include:magma",
       "$mesa_build_root/include:c_compat",
       "$mesa_build_root/include:vulkan",
-      "$mesa_build_root/src/intel/ds",
       "$mesa_build_root/src/intel:genxml",
       "$mesa_build_root/src/intel:isl",
       "$mesa_build_root/src/intel/blorp",
       "$mesa_build_root/src/intel/compiler",
+      "$mesa_build_root/src/intel/ds",
       "$mesa_build_root/src/vulkan/wsi",
+      "//sdk/lib/magma_client:magma_headers",
     ]
   }
 }

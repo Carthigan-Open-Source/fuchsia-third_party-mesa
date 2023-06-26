@@ -26,6 +26,7 @@ config("common_config") {
     "..",
     "$mesa_build_root/src/mapi",
   ]
+
   # Suppress warnings the mesa code doesn't comply with.
   cflags = [ "-Wno-conversion" ]
   cflags += [ "-Wno-unused-but-set-variable" ]
@@ -58,10 +59,10 @@ mesa_source_set("common") {
 
   deps = [
     # Don't depend on libmagma here, do that on executable targets only
-    "$magma_build_root/include:magma",
     "$mesa_build_root/src:sha1",
     "$mesa_build_root/src/util",
     "$msd_intel_gen_build_root/include",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 
   defines = [ "USE_MAGMA=1" ]

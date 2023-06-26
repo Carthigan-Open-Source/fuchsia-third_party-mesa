@@ -23,8 +23,8 @@ import("../../../../mesa.gni")
 
 group("tests") {
   public_deps = [
-    ":block_pool_no_free",
     ":block_pool_grow_first",
+    ":block_pool_no_free",
     ":state_pool",
     ":state_pool_free_list_only",
     ":state_pool_no_free",
@@ -38,11 +38,11 @@ executable("block_pool_no_free") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
     "..:vulkan_internal",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 }
 
@@ -52,11 +52,11 @@ executable("block_pool_grow_first") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
     "..:vulkan_internal",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 }
 
@@ -66,11 +66,11 @@ executable("state_pool") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
     "..:vulkan_internal",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 }
 
@@ -80,11 +80,11 @@ executable("state_pool_free_list_only") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
     "..:vulkan_internal",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 }
 
@@ -94,11 +94,11 @@ executable("state_pool_no_free") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
     "..:vulkan_internal",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 }
 
@@ -108,10 +108,10 @@ executable("state_pool_padding") {
   configs += [ "$mesa_build_root/src:common_config" ]
 
   deps = [
-    "$magma_build_root/include:magma",
     "$magma_build_root/tests/mock:magma_system",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/include:vulkan",
     "..:vulkan_internal",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 }

@@ -95,8 +95,8 @@ mesa_source_set("util") {
   public_deps = [
     ":gen",
     ":headers",
-    "$magma_build_root/include:magma",
     "$mesa_build_root/include:c_compat",
+    "//sdk/lib/magma_client:magma_headers",
   ]
 
   public_configs = [ ":util_public_config" ]
@@ -132,9 +132,9 @@ mesa_source_set("util") {
     "strtod.c",
     "u_cpu_detect.c",
     "u_debug.c",
+    "u_printf.c",
     "u_process.c",
     "u_queue.c",
-    "u_printf.c",
     "u_vector.c",
     "u_worklist.c",
     "vma.c",
