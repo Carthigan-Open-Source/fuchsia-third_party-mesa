@@ -1376,10 +1376,11 @@ anv_execbuf_add_sync(struct anv_device *device,
       if (!(sync->flags & VK_SYNC_IS_TIMELINE))
          value = 0;
 
-      return anv_execbuf_add_syncobj(device, execbuf, syncobj->syncobj,
+      return anv_execbuf_add_syncobj(device, execbuf, syncobj,
                                      is_signal ? I915_EXEC_FENCE_SIGNAL :
                                                  I915_EXEC_FENCE_WAIT,
                                      value);
+   }
 #endif
    unreachable("Invalid sync type");
 }

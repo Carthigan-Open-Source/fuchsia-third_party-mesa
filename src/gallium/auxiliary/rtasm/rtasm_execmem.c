@@ -46,7 +46,7 @@
 #include <windows.h>
 #endif
 
-#if defined(PIPE_OS_UNIX)
+#if defined(PIPE_OS_UNIX) || defined(PIPE_OS_FUCHSIA)
 
 
 /*

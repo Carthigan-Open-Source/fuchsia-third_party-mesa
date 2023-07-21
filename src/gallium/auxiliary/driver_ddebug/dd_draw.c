@@ -38,6 +38,7 @@
 #include "tgsi/tgsi_scan.h"
 #include "util/os_time.h"
 #include <inttypes.h>
+#include <sys/stat.h>
 #include "pipe/p_config.h"
 
 void

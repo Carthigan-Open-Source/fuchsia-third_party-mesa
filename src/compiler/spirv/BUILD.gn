@@ -23,7 +23,10 @@ import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
 config("spirv_public_config") {
-  include_dirs = [ "." ]
+  include_dirs = [
+    ".",
+    "$target_gen_dir",
+  ]
 }
 
 mesa_source_set("spirv") {
@@ -34,15 +37,27 @@ mesa_source_set("spirv") {
     ":vtn_gather_types",
     ":vtn_generator_ids_h",
     "$mesa_build_root/include:c_compat",
-    "$mesa_build_root/src/compiler/nir",
+    "$mesa_build_root/src/compiler/nir:gen",
     "$mesa_build_root/src/util",
   ]
 
-  include_dirs = [ "..", "$target_gen_dir" ]
+  include_dirs = [
+    "..",
+    "$mesa_build_root/src/compiler/nir",
+  ]
 
   sources = [
     "$target_gen_dir/spirv_info.c",
     "$target_gen_dir/vtn_gather_types.c",
+    "GLSL.ext.AMD.h",
+    "GLSL.std.450.h",
+    "OpenCL.std.h",
+    "gl_spirv.c",
+    "nir_load_libclc.c",
+    "nir_lower_libclc.c",
+    "nir_spirv.h",
+    "spirv.h",
+    "spirv_info.h",
     "spirv_to_nir.c",
     "vtn_alu.c",
     "vtn_amd.c",

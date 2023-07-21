@@ -56,8 +56,6 @@ vulkan_runtime_files = files(
   'vk_image.h',
   'vk_instance.c',
   'vk_instance.h',
-  'vk_magma_syncobj.c',
-  'vk_magma_syncobj.h',
   'vk_log.c',
   'vk_log.h',
   'vk_nir.c',

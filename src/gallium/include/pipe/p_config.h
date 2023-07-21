@@ -192,4 +192,8 @@
 #define PIPE_OS_CYGWIN
 #endif
 
+#if DETECT_OS_FUCHSIA
+#define PIPE_OS_FUCHSIA
+#endif
+
 #endif /* P_CONFIG_H_ */
