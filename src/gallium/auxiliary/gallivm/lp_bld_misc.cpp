@@ -100,6 +100,14 @@
 #include "lp_bld_misc.h"
 #include "lp_bld_debug.h"
 
+#if defined(VK_USE_PLATFORM_FUCHSIA)
+#include "lp_bld_fuchsia_memory_mapper.hpp"
+#include <zircon/process.h>
+#include <zircon/status.h>
+#include <zircon/syscalls.h>
+#include "lib/zx/vmo.h"
+#endif
+
 namespace {
 
 class LLVMEnsureMultithreaded {
@@ -114,7 +122,7 @@ public:
 
 static LLVMEnsureMultithreaded lLVMEnsureMultithreaded;
 
-}
+}  // namespace
 
 static once_flag init_native_targets_once_flag = ONCE_FLAG_INIT;
 
@@ -366,7 +374,7 @@ lp_build_create_jit_compiler_for_module(LLVMExecutionEngineRef *OutJIT,
    builder.setEngineKind(EngineKind::JIT)
           .setErrorStr(&Error)
           .setTargetOptions(options)
-          .setOptLevel((CodeGenOpt::Level)OptLevel);
+          .setOptLevel(CodeGenOpt::getLevel(OptLevel).value());
 
 #ifdef _WIN32
     /*
@@ -576,8 +584,15 @@ extern "C"
 LLVMMCJITMemoryManagerRef
 lp_get_default_memory_manager()
 {
-   BaseMemoryManager *mm;
-   mm = new llvm::SectionMemoryManager();
+#if defined(VK_USE_PLATFORM_FUCHSIA)
+   static llvm::SectionMemoryManager::MemoryMapper* mapper = new LavapipeMemoryMapper();
+#else
+   constexpr llvm::SectionMemoryManager::MemoryMapper* mapper = nullptr;
+#endif
+
+   BaseMemoryManager* mm;
+   mm = new llvm::SectionMemoryManager(mapper);
+
    return reinterpret_cast<LLVMMCJITMemoryManagerRef>(mm);
 }
 

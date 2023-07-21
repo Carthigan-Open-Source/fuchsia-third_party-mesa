@@ -111,6 +111,7 @@ mesa_log_v(enum mesa_log_level level, const char *tag, const char *format,
 #if !DETECT_OS_WINDOWS && !__Fuchsia__
    funlockfile(stderr);
 #endif
+
 #endif
 }
 
