@@ -352,8 +352,8 @@ with_backend_magma = _backend.contains('magma')
 
 if with_backend_magma
   if get_option('magma-gfxstream')
-      goldfish_proj = subproject('goldfish-opengl')
-      dep_magma = goldfish_proj.get_variable('lib_magma_gfxstream_dep')
+      gfxstream_proj = subproject('gfxstream')
+      dep_magma = gfxstream_proj.get_variable('lib_magma_gfxstream_dep')
   else
     # If magma not found in the sysroot, assume it's a subproject
     dep_magma = dependency('libmagma_virt', required: false)
