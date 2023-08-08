@@ -107,7 +107,7 @@ static VkResult get_image_format_constraints(
 
    const uint32_t kPlane = 0;
    const struct anv_format_plane plane_format =
-       anv_get_format_plane(&device->info, format, kPlane, pImageInfo->tiling);
+       anv_get_format_plane(device->info, format, kPlane, pImageInfo->tiling);
 
    const isl_surf_usage_flags_t isl_surf_usage =
        choose_isl_surf_usage(pImageInfo->flags, // vk_create_flags
@@ -212,13 +212,13 @@ static VkResult get_image_format_constraints(
    case ISL_TILING_Y0:
       image_constraints.has_format_modifier = true;
       if (aux_buffer) {
-         if (isl_drm_modifier_get_score(&device->info, I915_FORMAT_MOD_Y_TILED_CCS) == 0)
+         if (isl_drm_modifier_get_score(device->info, I915_FORMAT_MOD_Y_TILED_CCS) == 0)
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
          image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED_CCS;
       } else {
          image_constraints.format_modifier = MAGMA_FORMAT_MODIFIER_INTEL_Y_TILED;
       }
-      if (device->info.ver >= 12 && !is_yuv_format) {
+      if (device->info->ver >= 12 && !is_yuv_format) {
          // On Gen12, images need to be a multiple of 4 tiles wide to be usable
          // with RC CCS. Only do this size increase on non-YUV images, since YUV
          // images won't take advantage of RC CCS.
@@ -606,7 +606,7 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
                 vk_find_struct_const(pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO_KHR);
 
             if ((pCreateInfo->usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
-                !anv_formats_ccs_e_compatible(&device->info, pCreateInfo->flags,
+                !anv_formats_ccs_e_compatible(device->info, pCreateInfo->flags,
                                               pCreateInfo->format, pCreateInfo->usage, pCreateInfo->tiling, fmt_list)) {
                continue;
             }

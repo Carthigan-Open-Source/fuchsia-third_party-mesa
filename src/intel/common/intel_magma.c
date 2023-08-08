@@ -257,20 +257,24 @@ int intel_ioctl(int fd, unsigned long request, void *arg)
 
 bool intel_gem_supports_syncobj_wait(int fd) { return true; }
 
-int intel_gem_count_engines(const struct drm_i915_query_engine_info *info,
-                            enum drm_i915_gem_engine_class engine_class)
-{
-   mesa_logd("anv_gem_count_engines - STUB");
-   assert(false);
-   return 0;
-}
-
 int
 intel_gem_create_context_engines(int fd,
-                                 const struct drm_i915_query_engine_info *info,
-                                 int num_engines, uint16_t *engine_classes)
+                                 const struct intel_query_engine_info *info,
+                                 int num_engines, enum intel_engine_class *engine_classes)
 {
    mesa_logd("intel_gem_create_context_engines - STUB");
    assert(false);
    return 0;
+}
+
+/* TODO(fxbug.dev/133258): replace this stub with a functioning implementation. */
+bool intel_gem_read_render_timestamp(int fd, uint64_t *value)
+{
+   *value = 0;
+   return true;
+}
+
+bool intel_gem_supports_protected_context(int fd)
+{
+   return false;
 }

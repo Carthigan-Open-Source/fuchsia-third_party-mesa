@@ -73,7 +73,7 @@ mesa_source_set("isl") {
     ":genxml",
     ":isl_gen11",
     ":isl_gen12",
-    ":isl_gen125",    
+    ":isl_gen125",
     ":isl_gen7",
     ":isl_gen75",
     ":isl_gen8",

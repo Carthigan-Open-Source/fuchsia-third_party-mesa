@@ -83,7 +83,7 @@ anv_device_utrace_emit_copy_ts_buffer(struct u_trace_context *utctx,
    struct anv_address to_addr = (struct anv_address) {
       .bo = ts_to, .offset = to_offset * sizeof(uint64_t) };
 
-   anv_genX(&device->info, emit_so_memcpy)(&flush->memcpy_state,
+   anv_genX(device->info, emit_so_memcpy)(&flush->memcpy_state,
                                            to_addr, from_addr, count * sizeof(uint64_t));
 }
 
@@ -111,7 +111,7 @@ anv_device_utrace_flush_cmd_buffers(struct anv_queue *queue,
    if (!flush)
       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
 
-   intel_ds_flush_data_init(&flush->ds, queue->ds, queue->ds->submission_id);
+   intel_ds_flush_data_init(&flush->ds, &queue->ds, queue->ds.submission_id);
 
    result = vk_sync_create(&device->vk, &device->physical->sync_syncobj_type,
                            0, 0, &flush->sync);
@@ -143,7 +143,7 @@ anv_device_utrace_flush_cmd_buffers(struct anv_queue *queue,
                             flush->batch_bo->map, flush->batch_bo->size);
 
       /* Emit the copies */
-      anv_genX(&device->info, emit_so_memcpy_init)(&flush->memcpy_state,
+      anv_genX(device->info, emit_so_memcpy_init)(&flush->memcpy_state,
                                                    device,
                                                    &flush->batch);
       for (uint32_t i = 0; i < cmd_buffer_count; i++) {
@@ -157,7 +157,7 @@ anv_device_utrace_flush_cmd_buffers(struct anv_queue *queue,
                                  anv_device_utrace_emit_copy_ts_buffer);
          }
       }
-      anv_genX(&device->info, emit_so_memcpy_fini)(&flush->memcpy_state);
+      anv_genX(device->info, emit_so_memcpy_fini)(&flush->memcpy_state);
 
       u_trace_flush(&flush->ds.trace, flush, true);
 
@@ -227,11 +227,14 @@ anv_utrace_record_ts(struct u_trace *ut, void *cs,
    struct anv_device *device = cmd_buffer->device;
    struct anv_bo *bo = timestamps;
 
+   enum anv_timestamp_capture_type capture_type =
+      (end_of_pipe) ? ANV_TIMESTAMP_CAPTURE_END_OF_PIPE
+                    : ANV_TIMESTAMP_CAPTURE_TOP_OF_PIPE;
    device->physical->cmd_emit_timestamp(&cmd_buffer->batch, device,
                                         (struct anv_address) {
                                            .bo = bo,
                                            .offset = idx * sizeof(uint64_t) },
-                                        end_of_pipe);
+                                        capture_type);
 }
 
 static uint64_t
@@ -260,31 +263,14 @@ anv_utrace_read_ts(struct u_trace_context *utctx,
    if (ts[idx] == U_TRACE_NO_TIMESTAMP)
       return U_TRACE_NO_TIMESTAMP;
 
-   return intel_device_info_timebase_scale(&device->info, ts[idx]);
-}
-
-static const char *
-queue_family_to_name(const struct anv_queue_family *family)
-{
-   switch (family->engine_class) {
-   case I915_ENGINE_CLASS_RENDER:
-      return "render";
-   case I915_ENGINE_CLASS_COPY:
-      return "copy";
-   case I915_ENGINE_CLASS_VIDEO:
-      return "video";
-   case I915_ENGINE_CLASS_VIDEO_ENHANCE:
-      return "video-enh";
-   default:
-      return "unknown";
-   }
+   return intel_device_info_timebase_scale(device->info, ts[idx]);
 }
 
 void
 anv_device_utrace_init(struct anv_device *device)
 {
    anv_bo_pool_init(&device->utrace_bo_pool, device, "utrace");
-   intel_ds_device_init(&device->ds, &device->info, device->fd,
+   intel_ds_device_init(&device->ds, device->info, device->fd,
 #if defined(USE_MAGMA)
                         0,
 #else
@@ -302,9 +288,8 @@ anv_device_utrace_init(struct anv_device *device)
    for (uint32_t q = 0; q < device->queue_count; q++) {
       struct anv_queue *queue = &device->queues[q];
 
-      queue->ds =
-         intel_ds_device_add_queue(&device->ds, "%s%u",
-                                   queue_family_to_name(queue->family),
+      intel_ds_device_init_queue(&device->ds, &queue->ds, "%s%u",
+                                   intel_engines_class_to_string(queue->family->engine_class),
                                    queue->index_in_family);
    }
 }
@@ -337,6 +322,7 @@ anv_pipe_flush_bit_to_ds_stall_flag(enum anv_pipe_bits bits)
       { .anv = ANV_PIPE_CS_STALL_BIT,                     .ds = INTEL_DS_CS_STALL_BIT, },
       { .anv = ANV_PIPE_HDC_PIPELINE_FLUSH_BIT,           .ds = INTEL_DS_HDC_PIPELINE_FLUSH_BIT, },
       { .anv = ANV_PIPE_STALL_AT_SCOREBOARD_BIT,          .ds = INTEL_DS_STALL_AT_SCOREBOARD_BIT, },
+      { .anv = ANV_PIPE_UNTYPED_DATAPORT_CACHE_FLUSH_BIT, .ds = INTEL_DS_UNTYPED_DATAPORT_CACHE_FLUSH_BIT, },
    };
 
    enum intel_ds_stall_flag ret = 0;

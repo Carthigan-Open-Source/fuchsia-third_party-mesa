@@ -25,6 +25,7 @@ import("../../../mesa.gni")
 declare_args() {
   # TODO(fxbug.dev/67565) - remove once external sync FD extensions fully supported
   anv_enable_external_sync_fd = false
+  anv_enable_raytracing = false
 
   # Give maximum possible memory to Vulkan heap
   anv_use_max_ram = false
@@ -35,6 +36,11 @@ config("vulkan_internal_config") {
 
   if (!anv_enable_external_sync_fd) {
     defines += [ "DISABLE_EXTERNAL_SYNC_FD=1" ]
+  }
+  if (anv_enable_raytracing) {
+    defines += [ "ANV_SUPPORT_RT=1" ]
+  } else {
+    defines += [ "ANV_SUPPORT_RT=0" ]
   }
   if (anv_use_max_ram) {
     defines += [ "ANV_AVAILABLE_RAM_FRACTION=1.0" ]
@@ -109,6 +115,7 @@ mesa_source_set("vulkan_internal") {
 
   deps = [
     ":anv_entrypoints",
+    ":float64_spv_h",
     ":gen",
     "$mesa_build_root/include:c_compat",
     "$mesa_build_root/src:sha1",
@@ -157,6 +164,7 @@ mesa_source_set("vulkan_internal") {
     "anv_nir_lower_multiview.c",
     "anv_nir_lower_ubo_loads.c",
     "anv_nir_lower_ycbcr_textures.c",
+    "anv_nir_push_descriptor_analysis.c",
     "anv_perf.c",
     "anv_pipeline.c",
     "anv_pipeline_cache.c",
@@ -179,9 +187,6 @@ group("gen") {
     ":gen11",
     ":gen12",
     ":gen125",
-    ":gen7",
-    ":gen75",
-    ":gen8",
     ":gen9",
   ]
 }
@@ -220,10 +225,6 @@ template("vulkan_gen8") {
   }
 }
 
-vulkan_gen8("gen8") {
-  defines = "GFX_VERx10=80"
-}
-
 vulkan_gen8("gen9") {
   defines = "GFX_VERx10=90"
 }
@@ -238,48 +239,6 @@ vulkan_gen8("gen12") {
 
 vulkan_gen8("gen125") {
   defines = "GFX_VERx10=125"
-}
-
-template("vulkan_gen7") {
-  mesa_source_set(target_name) {
-    defines = [ invoker.defines ]
-
-    configs = [
-      ":vulkan_internal_config",
-      "$mesa_build_root/src/vulkan/runtime:config",
-    ]
-
-    sources = [
-      "genX_blorp_exec.c",
-      "genX_cmd_buffer.c",
-      "genX_gpu_memcpy.c",
-      "genX_pipeline.c",
-      "genX_query.c",
-      "genX_state.c",
-      "gfx7_cmd_buffer.c",
-    ]
-
-    deps = [
-      ":anv_entrypoints",
-      "$mesa_build_root/include:c_compat",
-      "$mesa_build_root/include:vulkan",
-      "$mesa_build_root/src/intel:genxml",
-      "$mesa_build_root/src/intel:isl",
-      "$mesa_build_root/src/intel/blorp",
-      "$mesa_build_root/src/intel/compiler",
-      "$mesa_build_root/src/intel/ds",
-      "$mesa_build_root/src/vulkan/wsi",
-      "//sdk/lib/magma_client:magma_headers",
-    ]
-  }
-}
-
-vulkan_gen7("gen7") {
-  defines = "GFX_VERx10=70"
-}
-
-vulkan_gen7("gen75") {
-  defines = "GFX_VERx10=75"
 }
 
 mesa_python_action("anv_entrypoints") {
@@ -310,12 +269,6 @@ mesa_python_action("anv_entrypoints") {
     "--prefix",
     "anv",
     "--device-prefix",
-    "gfx7",
-    "--device-prefix",
-    "gfx75",
-    "--device-prefix",
-    "gfx8",
-    "--device-prefix",
     "gfx9",
     "--device-prefix",
     "gfx11",
@@ -324,4 +277,30 @@ mesa_python_action("anv_entrypoints") {
     "--device-prefix",
     "gfx125",
   ]
+}
+
+mesa_python_action("float64_spv_h") {
+  float64_spv_h = "${target_gen_dir}/float64_spv.h"
+  outputs = [ float64_spv_h ]
+
+  script = "${mesa_build_root}/src/util/glsl2spirv.py"
+
+  float64_glsl = "${mesa_build_root}/src/compiler/glsl/float64.glsl"
+  sources = [ float64_glsl ] + third_party_mako_srcs
+  inputs = [ "${host_out_dir}/glslang_validator" ]
+
+  args = [
+    rebase_path(float64_glsl, root_build_dir),
+    rebase_path(float64_spv_h, root_build_dir),
+    rebase_path("${host_out_dir}/glslang_validator", root_build_dir),
+    "--create-entry",
+    "main",
+    "--vn",
+    "float64_spv_source",
+    "--glsl-version",
+    "450",
+    "-Olib",
+  ]
+
+  deps = [ "//third_party/glslang:glslang_validator($host_toolchain)" ]
 }
