@@ -73,10 +73,11 @@ mesa_source_set("isl") {
     ":genxml",
     ":isl_gen11",
     ":isl_gen12",
-    ":isl_gen125",    
-    ":isl_gen7",
-    ":isl_gen75",
-    ":isl_gen8",
+    ":isl_gen125",
+    # JJOSH: delete
+    # ":isl_gen7",
+    # ":isl_gen75",
+    # ":isl_gen8",
     ":isl_gen9",
     ":isl_sse41",
     "$mesa_build_root/include:c_compat",
@@ -85,63 +86,66 @@ mesa_source_set("isl") {
   configs = [ "//build/config:Wno-conversion" ]
 }
 
-mesa_source_set("isl_gen7") {
-  configs = [ ":intel_config" ]
+# JJOSH: delete ?
+# mesa_source_set("isl_gen7") {
+#   configs = [ ":intel_config" ]
 
-  sources = [
-    "isl/isl_emit_cpb.c",
-    "isl/isl_emit_depth_stencil.c",
-    "isl/isl_gfx7.c",
-    "isl/isl_gfx7.h",
-    "isl/isl_surface_state.c",
-  ]
+#   sources = [
+#     "isl/isl_emit_cpb.c",
+#     "isl/isl_emit_depth_stencil.c",
+#     "isl/isl_gfx7.c",
+#     "isl/isl_gfx7.h",
+#     "isl/isl_surface_state.c",
+#   ]
 
-  defines = [ "GFX_VERx10=70" ]
+#   defines = [ "GFX_VERx10=70" ]
 
-  deps = [
-    ":genxml",
-    "$mesa_build_root/include:c_compat",
-    "$mesa_build_root/src/util",
-  ]
-}
+#   deps = [
+#     ":genxml",
+#     "$mesa_build_root/include:c_compat",
+#     "$mesa_build_root/src/util",
+#   ]
+# }
 
-mesa_source_set("isl_gen75") {
-  configs = [ ":intel_config" ]
+# JJOSH: delete ?
+# mesa_source_set("isl_gen75") {
+#   configs = [ ":intel_config" ]
 
-  sources = [
-    "isl/isl_emit_cpb.c",
-    "isl/isl_emit_depth_stencil.c",
-    "isl/isl_surface_state.c",
-  ]
+#   sources = [
+#     "isl/isl_emit_cpb.c",
+#     "isl/isl_emit_depth_stencil.c",
+#     "isl/isl_surface_state.c",
+#   ]
 
-  defines = [ "GFX_VERx10=75" ]
+#   defines = [ "GFX_VERx10=75" ]
 
-  deps = [
-    ":genxml",
-    "$mesa_build_root/include:c_compat",
-    "$mesa_build_root/src/util",
-  ]
-}
+#   deps = [
+#     ":genxml",
+#     "$mesa_build_root/include:c_compat",
+#     "$mesa_build_root/src/util",
+#   ]
+# }
 
-mesa_source_set("isl_gen8") {
-  configs = [ ":intel_config" ]
+# JJOSH: delete ?
+# mesa_source_set("isl_gen8") {
+#   configs = [ ":intel_config" ]
 
-  sources = [
-    "isl/isl_emit_cpb.c",
-    "isl/isl_emit_depth_stencil.c",
-    "isl/isl_gfx8.c",
-    "isl/isl_gfx8.h",
-    "isl/isl_surface_state.c",
-  ]
+#   sources = [
+#     "isl/isl_emit_cpb.c",
+#     "isl/isl_emit_depth_stencil.c",
+#     "isl/isl_gfx8.c",
+#     "isl/isl_gfx8.h",
+#     "isl/isl_surface_state.c",
+#   ]
 
-  defines = [ "GFX_VERx10=80" ]
+#   defines = [ "GFX_VERx10=80" ]
 
-  deps = [
-    ":genxml",
-    "$mesa_build_root/include:c_compat",
-    "$mesa_build_root/src/util",
-  ]
-}
+#   deps = [
+#     ":genxml",
+#     "$mesa_build_root/include:c_compat",
+#     "$mesa_build_root/src/util",
+#   ]
+# }
 
 mesa_source_set("isl_gen9") {
   configs = [ ":intel_config" ]
@@ -231,8 +235,12 @@ group("genxml") {
     "genxml:gen_pack11_header",
     "genxml:gen_pack12_header",
     "genxml:gen_pack125_header",
-    "genxml:gen_pack75_header",
-    "genxml:gen_pack7_header",
+    # JJOSH: delete ?
+    # "genxml:gen_pack75_header",
+     "genxml:gen_pack7_header",
+    # We need to keep pack8 even though we don't build the gen8 drivers.  This might be a temporary
+    # state of the Mesa codebase, following the vulkan/vulkan_hasvk split.
+    # JJOSH: same applies go gen_pack7
     "genxml:gen_pack8_header",
     "genxml:gen_pack9_header",
     "genxml:gen_rt_header",

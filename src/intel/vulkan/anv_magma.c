@@ -201,13 +201,6 @@ int anv_gem_set_caching(struct anv_device* device, uint32_t gem_handle, uint32_t
    return 0;
 }
 
-int anv_gem_set_domain(struct anv_device* device, uint32_t gem_handle, uint32_t read_domains,
-                       uint32_t write_domain)
-{
-   LOG_VERBOSE("anv_gem_set_domain - STUB");
-   return 0;
-}
-
 /**
  * On error, \a timeout_ns holds the remaining time.
  */
@@ -241,6 +234,8 @@ int anv_gem_wait(struct anv_device* device, uint32_t gem_handle, int64_t* timeou
 /**
  * Returns 0, 1, or negative to indicate error
  */
+/* JJOSH: no longer called, but maybe the functionality needs to be moved somewhere. */
+#if 0  /* JJOSH */
 int anv_gem_busy(struct anv_device* device, uint32_t gem_handle)
 {
    LOG_VERBOSE("anv_gem_busy gem_handle %u", gem_handle);
@@ -264,6 +259,7 @@ int anv_gem_busy(struct anv_device* device, uint32_t gem_handle)
       return -1;
    }
 }
+#endif /* JJOSH */
 
 int anv_gem_execbuffer(struct anv_device* device, struct drm_i915_gem_execbuffer2* execbuf)
 {
@@ -485,6 +481,8 @@ VkResult anv_GetMemoryZirconHandlePropertiesFUCHSIA(
 #endif // VK_USE_PLATFORM_FUCHSIA
 
 
+/* JJOSH: no longer called, but maybe the functionality needs to be moved somewhere. */
+#if 0  /* JJOSH */
 int anv_gem_reg_read(int fd, uint32_t offset, uint64_t* result)
 {
 #define TIMESTAMP 0x2358
@@ -498,6 +496,7 @@ int anv_gem_reg_read(int fd, uint32_t offset, uint64_t* result)
    assert(false);
    return 0;
 }
+#endif /* JJOSH */
 
 int anv_gem_set_context_param(int handle, int context, uint32_t param, uint64_t value)
 {
@@ -508,7 +507,7 @@ int anv_gem_set_context_param(int handle, int context, uint32_t param, uint64_t 
    return -1;
 }
 
-bool anv_gem_has_context_priority(int fd, int priority) { return false; }
+bool anv_gem_has_context_priority(int fd, VkQueueGlobalPriorityKHR priority) { return false; }
 
 uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
    const uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags)
@@ -606,12 +605,6 @@ int anv_gem_query_timestamp(int fd, struct anv_timestamp_query* query_out)
    query_out->device_timestamp = magma_timestamp_query->device_timestamp;
 
    return 0;
-}
-
-struct drm_i915_query_engine_info *anv_gem_get_engine_info(int fd)
-{
-   LOG_VERBOSE("anv_gem_get_engine_info - STUB");
-   return NULL;
 }
 
 uint32_t anv_gem_create_regions(struct anv_device *device, uint64_t anv_bo_size,

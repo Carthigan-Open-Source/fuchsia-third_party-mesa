@@ -163,7 +163,6 @@ mesa_source_set("compiler") {
     "brw_vec4_visitor.cpp",
     "brw_vec4_vs_visitor.cpp",
     "brw_vue_map.c",
-    "brw_wm_iz.cpp",
     "gfx6_gs_visitor.cpp",
   ]
   configs = [ ":warnings" ]

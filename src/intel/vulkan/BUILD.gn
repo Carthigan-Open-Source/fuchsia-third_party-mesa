@@ -25,6 +25,7 @@ import("../../../mesa.gni")
 declare_args() {
   # TODO(fxbug.dev/67565) - remove once external sync FD extensions fully supported
   anv_enable_external_sync_fd = false
+  anv_enable_raytracing = false
 
   # Give maximum possible memory to Vulkan heap
   anv_use_max_ram = false
@@ -35,6 +36,11 @@ config("vulkan_internal_config") {
 
   if (!anv_enable_external_sync_fd) {
     defines += [ "DISABLE_EXTERNAL_SYNC_FD=1" ]
+  }
+  if (anv_enable_raytracing) {
+    defines += [ "ANV_SUPPORT_RT=1" ]
+  } else {
+    defines += [ "ANV_SUPPORT_RT=0" ]
   }
   if (anv_use_max_ram) {
     defines += [ "ANV_AVAILABLE_RAM_FRACTION=1.0" ]
@@ -179,9 +185,11 @@ group("gen") {
     ":gen11",
     ":gen12",
     ":gen125",
-    ":gen7",
-    ":gen75",
-    ":gen8",
+    # JJOSH: gen7/8 is now supported by vulkan_hasvk, not here.
+    #        Delete these, as well as the target definitions.
+    # ":gen7",
+    # ":gen75",
+    # ":gen8",
     ":gen9",
   ]
 }
@@ -202,7 +210,8 @@ template("vulkan_gen8") {
       "genX_pipeline.c",
       "genX_query.c",
       "genX_state.c",
-      "gfx8_cmd_buffer.c",
+      # JJOSH: delete
+      # "gfx8_cmd_buffer.c",
     ]
 
     deps = [
@@ -220,9 +229,10 @@ template("vulkan_gen8") {
   }
 }
 
-vulkan_gen8("gen8") {
-  defines = "GFX_VERx10=80"
-}
+# JJOSH: delete
+# vulkan_gen8("gen8") {
+#   defines = "GFX_VERx10=80"
+# }
 
 vulkan_gen8("gen9") {
   defines = "GFX_VERx10=90"
@@ -240,47 +250,47 @@ vulkan_gen8("gen125") {
   defines = "GFX_VERx10=125"
 }
 
-template("vulkan_gen7") {
-  mesa_source_set(target_name) {
-    defines = [ invoker.defines ]
+# JJOSH: hopefully delete
+# template("vulkan_gen7") {
+#   mesa_source_set(target_name) {
+#     defines = [ invoker.defines ]
 
-    configs = [
-      ":vulkan_internal_config",
-      "$mesa_build_root/src/vulkan/runtime:config",
-    ]
+#     configs = [
+#       ":vulkan_internal_config",
+#       "$mesa_build_root/src/vulkan/runtime:config",
+#     ]
 
-    sources = [
-      "genX_blorp_exec.c",
-      "genX_cmd_buffer.c",
-      "genX_gpu_memcpy.c",
-      "genX_pipeline.c",
-      "genX_query.c",
-      "genX_state.c",
-      "gfx7_cmd_buffer.c",
-    ]
+#     sources = [
+#       "genX_blorp_exec.c",
+#       "genX_cmd_buffer.c",
+#       "genX_gpu_memcpy.c",
+#       "genX_pipeline.c",
+#       "genX_query.c",
+#       "genX_state.c",
+#     ]
 
-    deps = [
-      ":anv_entrypoints",
-      "$mesa_build_root/include:c_compat",
-      "$mesa_build_root/include:vulkan",
-      "$mesa_build_root/src/intel:genxml",
-      "$mesa_build_root/src/intel:isl",
-      "$mesa_build_root/src/intel/blorp",
-      "$mesa_build_root/src/intel/compiler",
-      "$mesa_build_root/src/intel/ds",
-      "$mesa_build_root/src/vulkan/wsi",
-      "//sdk/lib/magma_client:magma_headers",
-    ]
-  }
-}
+#     deps = [
+#       ":anv_entrypoints",
+#       "$mesa_build_root/include:c_compat",
+#       "$mesa_build_root/include:vulkan",
+#       "$mesa_build_root/src/intel:genxml",
+#       "$mesa_build_root/src/intel:isl",
+#       "$mesa_build_root/src/intel/blorp",
+#       "$mesa_build_root/src/intel/compiler",
+#       "$mesa_build_root/src/intel/ds",
+#       "$mesa_build_root/src/vulkan/wsi",
+#       "//sdk/lib/magma_client:magma_headers",
+#     ]
+#   }
+# }
 
-vulkan_gen7("gen7") {
-  defines = "GFX_VERx10=70"
-}
+# vulkan_gen7("gen7") {
+#   defines = "GFX_VERx10=70"
+# }
 
-vulkan_gen7("gen75") {
-  defines = "GFX_VERx10=75"
-}
+# vulkan_gen7("gen75") {
+#   defines = "GFX_VERx10=75"
+# }
 
 mesa_python_action("anv_entrypoints") {
   outputs = [
@@ -309,10 +319,11 @@ mesa_python_action("anv_entrypoints") {
     rebase_path("$target_gen_dir/anv_entrypoints.c", root_build_dir),
     "--prefix",
     "anv",
-    "--device-prefix",
-    "gfx7",
-    "--device-prefix",
-    "gfx75",
+    # JJOSH: hopefully delete
+    # "--device-prefix",
+    # "gfx7",
+    # "--device-prefix",
+    # "gfx75",
     "--device-prefix",
     "gfx8",
     "--device-prefix",

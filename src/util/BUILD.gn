@@ -105,7 +105,6 @@ mesa_source_set("util") {
     "anon_file.h",
     "blob.c",
     "build_id.c",
-    "debug.c",
     "double.c",
     "fast_idiv_by_const.c",
     "half_float.c",

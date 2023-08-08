@@ -29,9 +29,10 @@
 #include "compiler/shader_info.h"
 
 struct zink_vs_key_base {
-   bool clip_halfz;
-   bool push_drawid;
-   bool last_vertex_stage;
+   bool last_vertex_stage : 1;
+   bool clip_halfz : 1;
+   bool push_drawid : 1;
+   uint8_t pad : 5;
 };
 
 struct zink_vs_key {
@@ -56,12 +57,13 @@ struct zink_vs_key {
 };
 
 struct zink_fs_key {
+   bool point_coord_yinvert : 1;
+   bool samples : 1;
+   bool force_dual_color_blend : 1;
+   bool force_persample_interp : 1;
+   bool fbfetch_ms : 1;
+   uint8_t pad : 3;
    uint8_t coord_replace_bits;
-   bool coord_replace_yinvert;
-   bool samples;
-   bool force_dual_color_blend;
-   bool force_persample_interp;
-   bool fbfetch_ms;
 };
 
 struct zink_tcs_key {
@@ -90,6 +92,33 @@ struct zink_shader_key {
    unsigned inline_uniforms:1;
    uint32_t size;
 };
+
+union zink_shader_key_optimal {
+   struct {
+      struct zink_vs_key_base vs_base;
+      struct zink_tcs_key tcs;
+      struct zink_fs_key fs;
+   };
+   struct {
+      uint8_t vs_bits;
+      uint8_t tcs_bits;
+      uint16_t fs_bits;
+   };
+   uint32_t val;
+};
+
+/* the default key has only last_vertex_stage set*/
+#define ZINK_SHADER_KEY_OPTIMAL_DEFAULT (1<<0)
+/* Ignore patch_vertices bits that would only be used if we had to generate the missing TCS */
+static inline uint32_t
+zink_shader_key_optimal_no_tcs(uint32_t key)
+{
+   union zink_shader_key_optimal k;
+   k.val = key;
+   k.tcs_bits = 0;
+   return k.val;
+}
+#define ZINK_SHADER_KEY_OPTIMAL_IS_DEFAULT(key) (zink_shader_key_optimal_no_tcs(key) == ZINK_SHADER_KEY_OPTIMAL_DEFAULT)
 
 static inline const struct zink_fs_key *
 zink_fs_key(const struct zink_shader_key *key)
