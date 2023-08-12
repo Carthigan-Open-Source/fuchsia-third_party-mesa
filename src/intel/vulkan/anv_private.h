@@ -468,11 +468,6 @@ void __anv_perf_warn(struct anv_device *device,
 #endif
 
 /* Extra ANV-defined BO flags which won't be passed to the kernel */
-/* JJOSH: according to 20.0.0.rst, ANV_BO_EXTERNAL was replaced by anv_bo::is_external.  Although I
-          can't find any references to that, nevertheless it seems these are outdated and are now
-          Fuchsia-only (?); there might be a more modern way to say the same thing.
-          
-          Also: should these be added to `enum anv_bo_alloc_flags`? */
 #define ANV_BO_UNCACHED    (1ull << 30)
 #define ANV_BO_EXTERNAL    (1ull << 31)
 #define ANV_BO_FLAG_MASK   (ANV_BO_UNCACHED | ANV_BO_EXTERNAL)
@@ -519,9 +514,6 @@ enum anv_bo_alloc_flags {
 
    /** This buffer has implicit CCS data attached to it */
    ANV_BO_ALLOC_IMPLICIT_CCS = (1 << 9),
-
-   /* JJOSH: note the order of ANV_BO_ALLOC_LOCAL_MEM_CPU_VISIBLE and ANV_BO_ALLOC_NO_LOCAL_MEM
-             were swapped between 22.2 and 22.3; this probably isn't anything to worry about. */
 
    /** This buffer is allocated from local memory and should be cpu visible */
    ANV_BO_ALLOC_LOCAL_MEM_CPU_VISIBLE = (1 << 10),
@@ -1016,14 +1008,10 @@ struct anv_physical_device {
     bool                                        has_userptr_probe;
     uint64_t                                    gtt_size;
 
-    /* JJOSH: use_relocations and use_softpin were deleted between 22.2 -> 22.3.  Does this mean
-              that the USE_MAGMA def of softpin_extra_page_count should also go away?
-    bool                                        use_relocations;
-    bool                                        use_softpin;
-    */
 #if defined(USE_MAGMA)
     uint32_t                                    softpin_extra_page_count;
 #endif
+
     bool                                        always_use_bindless;
     bool                                        use_call_secondary;
 

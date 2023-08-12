@@ -59,7 +59,6 @@ static void run_test()
    struct anv_device device = {};
    struct anv_state_pool state_pool;
 
-   /* JJOSH: should this go after anv_device_set_physical() ? */
    anv_gem_connect(&device);
 
    anv_device_set_physical(&device, &physical_device);

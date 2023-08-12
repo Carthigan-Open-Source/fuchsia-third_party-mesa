@@ -28,7 +28,6 @@ files_libintel_common = files(
   'intel_disasm.h',
   'intel_engine.c',
   'intel_engine.h',
-  'intel_gem.c',
   'intel_gem.h',
   'intel_guardband.h',
   'intel_l3_config.c',

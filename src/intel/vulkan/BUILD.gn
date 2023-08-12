@@ -163,6 +163,7 @@ mesa_source_set("vulkan_internal") {
     "anv_nir_lower_multiview.c",
     "anv_nir_lower_ubo_loads.c",
     "anv_nir_lower_ycbcr_textures.c",
+    "anv_nir_push_descriptor_analysis.c",
     "anv_perf.c",
     "anv_pipeline.c",
     "anv_pipeline_cache.c",
@@ -185,11 +186,6 @@ group("gen") {
     ":gen11",
     ":gen12",
     ":gen125",
-    # JJOSH: gen7/8 is now supported by vulkan_hasvk, not here.
-    #        Delete these, as well as the target definitions.
-    # ":gen7",
-    # ":gen75",
-    # ":gen8",
     ":gen9",
   ]
 }
@@ -210,8 +206,7 @@ template("vulkan_gen8") {
       "genX_pipeline.c",
       "genX_query.c",
       "genX_state.c",
-      # JJOSH: delete
-      # "gfx8_cmd_buffer.c",
+      "gfx8_cmd_buffer.c",
     ]
 
     deps = [
@@ -229,11 +224,6 @@ template("vulkan_gen8") {
   }
 }
 
-# JJOSH: delete
-# vulkan_gen8("gen8") {
-#   defines = "GFX_VERx10=80"
-# }
-
 vulkan_gen8("gen9") {
   defines = "GFX_VERx10=90"
 }
@@ -249,48 +239,6 @@ vulkan_gen8("gen12") {
 vulkan_gen8("gen125") {
   defines = "GFX_VERx10=125"
 }
-
-# JJOSH: hopefully delete
-# template("vulkan_gen7") {
-#   mesa_source_set(target_name) {
-#     defines = [ invoker.defines ]
-
-#     configs = [
-#       ":vulkan_internal_config",
-#       "$mesa_build_root/src/vulkan/runtime:config",
-#     ]
-
-#     sources = [
-#       "genX_blorp_exec.c",
-#       "genX_cmd_buffer.c",
-#       "genX_gpu_memcpy.c",
-#       "genX_pipeline.c",
-#       "genX_query.c",
-#       "genX_state.c",
-#     ]
-
-#     deps = [
-#       ":anv_entrypoints",
-#       "$mesa_build_root/include:c_compat",
-#       "$mesa_build_root/include:vulkan",
-#       "$mesa_build_root/src/intel:genxml",
-#       "$mesa_build_root/src/intel:isl",
-#       "$mesa_build_root/src/intel/blorp",
-#       "$mesa_build_root/src/intel/compiler",
-#       "$mesa_build_root/src/intel/ds",
-#       "$mesa_build_root/src/vulkan/wsi",
-#       "//sdk/lib/magma_client:magma_headers",
-#     ]
-#   }
-# }
-
-# vulkan_gen7("gen7") {
-#   defines = "GFX_VERx10=70"
-# }
-
-# vulkan_gen7("gen75") {
-#   defines = "GFX_VERx10=75"
-# }
 
 mesa_python_action("anv_entrypoints") {
   outputs = [
@@ -319,13 +267,6 @@ mesa_python_action("anv_entrypoints") {
     rebase_path("$target_gen_dir/anv_entrypoints.c", root_build_dir),
     "--prefix",
     "anv",
-    # JJOSH: hopefully delete
-    # "--device-prefix",
-    # "gfx7",
-    # "--device-prefix",
-    # "gfx75",
-    "--device-prefix",
-    "gfx8",
     "--device-prefix",
     "gfx9",
     "--device-prefix",

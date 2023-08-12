@@ -151,7 +151,9 @@ void anv_gem_close(struct anv_device* device, uint32_t gem_handle)
 void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offset, uint64_t size,
                    uint32_t flags)
 {
-   assert(flags == 0);
+   /* The only expected flag is I915_MMAP_WC, which is ignored. */
+   /* TODO(fxbug.dev/132319): honor the I915_MMAP_WC flag. */
+   assert((flags | I915_MMAP_WC) == I915_MMAP_WC);
 
    struct anv_magma_buffer* buffer_object = get_buffer_object(
       get_anv_connection(device->vk.magma_connection)->buffer_map, gem_handle);
@@ -230,36 +232,6 @@ int anv_gem_wait(struct anv_device* device, uint32_t gem_handle, int64_t* timeou
    }
    return 0;
 }
-
-/**
- * Returns 0, 1, or negative to indicate error
- */
-/* JJOSH: no longer called, but maybe the functionality needs to be moved somewhere. */
-#if 0  /* JJOSH */
-int anv_gem_busy(struct anv_device* device, uint32_t gem_handle)
-{
-   LOG_VERBOSE("anv_gem_busy gem_handle %u", gem_handle);
-
-   struct anv_connection* connection = get_anv_connection(device->vk.magma_connection);
-
-   struct anv_magma_buffer* buffer_object = get_buffer_object(
-      connection->buffer_map, gem_handle);
-   if (!buffer_object) {
-      mesa_logi("Unknown gem handle: %u", gem_handle);
-      return -1;
-   }
-
-   magma_status_t status = AnvMagmaConnectionWait(connection, buffer_object->id, 0 /*timeout_ns*/);
-   switch (status) {
-   case MAGMA_STATUS_TIMED_OUT:
-      return 1;
-   case MAGMA_STATUS_OK:
-      return 0;
-   default:
-      return -1;
-   }
-}
-#endif /* JJOSH */
 
 int anv_gem_execbuffer(struct anv_device* device, struct drm_i915_gem_execbuffer2* execbuf)
 {
@@ -479,24 +451,6 @@ VkResult anv_GetMemoryZirconHandlePropertiesFUCHSIA(
 }
 
 #endif // VK_USE_PLATFORM_FUCHSIA
-
-
-/* JJOSH: no longer called, but maybe the functionality needs to be moved somewhere. */
-#if 0  /* JJOSH */
-int anv_gem_reg_read(int fd, uint32_t offset, uint64_t* result)
-{
-#define TIMESTAMP 0x2358
-   if (offset == (TIMESTAMP | I915_REG_READ_8B_WA)) {
-      // Return 0 to enable support for calibrated timestamps, but the implmementation
-      // should use anv_gem_query_timestamp.
-      *result = 0;
-      return 0;
-   }
-   // TODO(fxbug.dev/13248)
-   assert(false);
-   return 0;
-}
-#endif /* JJOSH */
 
 int anv_gem_set_context_param(int handle, int context, uint32_t param, uint64_t value)
 {

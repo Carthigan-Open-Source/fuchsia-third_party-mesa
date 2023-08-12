@@ -24,7 +24,6 @@ import("../../../mesa.gni")
 
 engines = [ "--engines=render,blitter,video" ]
 
-# JJOSH: we need gen8 even though we don't build the gen7 driver.
 mesa_python_stdout_to_file_action("gen_pack7_header") {
   output = "gen7_pack.h"
   script = "gen_pack_header.py"
@@ -33,16 +32,14 @@ mesa_python_stdout_to_file_action("gen_pack7_header") {
   args = rebase_path(inputs, root_build_dir) + engines
 }
 
-# JJOSH: should we delete these?  Or keep them around but not depend on them in src/intel/BUILD.gn
-# mesa_python_stdout_to_file_action("gen_pack75_header") {
-#   output = "gen75_pack.h"
-#   script = "gen_pack_header.py"
-#   inputs = [ "gen75.xml" ]
-#   sources = [ "util.py" ]
-#   args = rebase_path(inputs, root_build_dir) + engines
-# }
+mesa_python_stdout_to_file_action("gen_pack75_header") {
+  output = "gen75_pack.h"
+  script = "gen_pack_header.py"
+  inputs = [ "gen75.xml" ]
+  sources = [ "util.py" ]
+  args = rebase_path(inputs, root_build_dir) + engines
+}
 
-# JJOSH: we need gen8 even though we don't build the gen8 driver.
 mesa_python_stdout_to_file_action("gen_pack8_header") {
   output = "gen8_pack.h"
   script = "gen_pack_header.py"
@@ -129,10 +126,8 @@ mesa_python_stdout_to_file_action("gen_bits_header") {
     "gen11.xml",
     "gen12.xml",
     "gen125.xml",
-    # JJOSH: delete?  See discussion above.
-    # "gen7.xml",
-    # "gen75.xml",
-    # JJOSH: we need gen8 even though we don't build the gen8 driver.
+    "gen7.xml",
+    "gen75.xml",
     "gen8.xml",
     "gen9.xml",
   ]

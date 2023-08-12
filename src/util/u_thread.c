@@ -51,7 +51,7 @@ util_get_current_cpu(void)
 int u_thread_create(thrd_t *thrd, int (*routine)(void *), void *param)
 {
    int ret = thrd_error;
-#ifdef HAVE_PTHREAD && !DETECT_OS_FUCHSIA
+#if defined(HAVE_PTHREAD) && !DETECT_OS_FUCHSIA
    sigset_t saved_set, new_set;
 
    sigfillset(&new_set);

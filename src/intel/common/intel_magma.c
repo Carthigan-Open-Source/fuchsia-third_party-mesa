@@ -266,3 +266,18 @@ intel_gem_create_context_engines(int fd,
    assert(false);
    return 0;
 }
+
+/* JJOSH: UNIMPLEMENTED!!!!!  If vulkan_cts passes with this stub implementation, then file a bug
+          and add a TODO here.  Otherwise, we need to provide a real implementation immediately. */
+bool intel_gem_read_render_timestamp(int fd, uint64_t *value)
+{
+   *value = 0;
+   return true;
+}
+
+/* JJOSH: UNIMPLEMENTED!!!!!  If vulkan_cts passes with this stub implementation, then file a bug
+          and add a TODO here.  Otherwise, we need to provide a real implementation immediately. */
+bool intel_gem_supports_protected_context(int fd)
+{
+   return false;
+}

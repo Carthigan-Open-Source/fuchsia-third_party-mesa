@@ -270,11 +270,6 @@ void
 anv_device_utrace_init(struct anv_device *device)
 {
    anv_bo_pool_init(&device->utrace_bo_pool, device, "utrace");
-   /* JJOSH: this is confusing because there is no change here from 22.2 -> 22.3, nor from
-             22.5 -> JIRI_HEAD, yet the former uses `device->info` and the latter uses
-             `&device->info`.  Strange.  I'll use the version that appears in 22.3, which matches
-             the arg to `intel_ds_device_init()`.
-   */
    intel_ds_device_init(&device->ds, device->info, device->fd,
 #if defined(USE_MAGMA)
                         0,

@@ -41,16 +41,22 @@ mesa_source_set("common") {
     "intel_clflush.h",
     "intel_decoder.h",
     "intel_disasm.c",
+    "intel_disasm.h",
+    "intel_engine.c",
+    "intel_engine.h",
     "intel_gem.h",
+    "intel_guardband.h",
     "intel_l3_config.c",
     "intel_l3_config.h",
     "intel_magma.c",
     "intel_measure.c",
     "intel_measure.h",
+    "intel_pixel_hash.h",
     "intel_sample_positions.c",
     "intel_sample_positions.h",
     "intel_urb_config.c",
     "intel_uuid.c",
+    "intel_uuid.h",
   ]
 
   public_configs = [ ":common_config" ]

@@ -324,7 +324,6 @@ get_device_extensions(const struct anv_physical_device *device,
                                                 device->vram_mappable.available > 0) &&
                                                device->sys.available,
 #endif
-      // JJOSH: the next two were added in 22.3: are they supported in Fuchsia?
       .EXT_mesh_shader                       = device->info.has_mesh_shading,
       .EXT_mutable_descriptor_type           = true,
       .EXT_non_seamless_cube_map             = true,
@@ -942,8 +941,9 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
    if (result != VK_SUCCESS)
       goto fail_base;
 
-   /* JJOSH: Still needed? */
 #if defined(USE_MAGMA)
+   /* On other platforms, I915_PARAM_HAS_EXEC_SOFTPIN is typically a boolean property.  However,
+      intel_magma.c uses it to return the number of extra pages required to support softpin. */
    device->softpin_extra_page_count = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_SOFTPIN);
 #endif
 
@@ -1187,6 +1187,12 @@ anv_init_dri_options(struct anv_instance *instance)
 }
 #endif
 
+
+#if defined(USE_MAGMA)
+static VkResult
+anv_enumerate_physical_devices_magma(struct vk_instance *vk_instance);
+#endif
+
 VkResult anv_CreateInstance(
     const VkInstanceCreateInfo*                 pCreateInfo,
     const VkAllocationCallbacks*                pAllocator,
@@ -1218,9 +1224,11 @@ VkResult anv_CreateInstance(
       return vk_error(NULL, result);
    }
 
-   /* JJOSH: verify that this is a reasonable workaround. */
 #if defined(USE_MAGMA)
-   instance->vk.physical_devices.try_create_for_drm = NULL;
+   /* Non-Magma platforms use the new common physical device enumeration approach.  This is
+      infeasible with Magma because we modify the signature of `anv_physical_device_try_create()`;
+      accommodating this would require changes that would reverberate beyond mesa/src/intel/ */
+   instance->vk.physical_devices.enumerate = anv_enumerate_physical_devices_magma;
 #else
    instance->vk.physical_devices.try_create_for_drm = anv_physical_device_try_create;
 #endif
@@ -1259,35 +1267,32 @@ void anv_DestroyInstance(
    vk_free(&instance->vk.alloc, instance);
 }
 
-/* JJOSH: 22.2 -> 22.3 removes anv_enumerate_physical_devices(), anv_EnumeratePhysicalDevices(), 
-          and anv_EnumeratePhysicalDeviceGroups().  A cursory check seems to indicate that neither
-          they nor their functionality were moved elsewhere in the file (e.g. the deleted call to
-          drmGetDevices2() doesn't appear anywhere in this file).  It feels like this code is too
-          important to just delete.  Did it move to another file?  I may need expert help here.
-*/
-#if 0 /* JJOSH: 22.3 deleted this, anything we need to keep? */
+#if defined(USE_MAGMA)
 static VkResult
-anv_enumerate_physical_devices(struct anv_instance *instance)
+anv_enumerate_physical_devices_magma(struct vk_instance *vk_instance)
 {
-   if (instance->physical_devices_enumerated)
+   struct anv_instance *instance =
+      container_of(vk_instance, struct anv_instance, vk);
+
+   if (vk_instance->physical_devices.enumerated)
       return VK_SUCCESS;
 
-   instance->physical_devices_enumerated = true;
+   vk_instance->physical_devices.enumerated = true;
 
-#if defined(USE_MAGMA)
    VkResult result = VK_SUCCESS;
 
 #ifdef DEV_GPU_PATH_OVERRIDE
-   struct anv_physical_device *pdevice;
-   result = anv_physical_device_try_create(instance,
-      DEV_GPU_PATH_OVERRIDE, DEV_GPU_PATH_OVERRIDE, &pdevice);
+   struct vk_physical_device *vk_pdevice;
+   result = anv_physical_device_try_create(vk_instance,
+      DEV_GPU_PATH_OVERRIDE, DEV_GPU_PATH_OVERRIDE, &vk_pdevice);
+
    if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
       const char DEV_GPU[] = "/dev/dri/renderD128";
-      result = anv_physical_device_try_create(instance,
-         DEV_GPU, DEV_GPU, &pdevice);
+      result = anv_physical_device_try_create(vk_instance,
+         DEV_GPU, DEV_GPU, &vk_pdevice);
    }
    if (result == VK_SUCCESS) {
-      list_addtail(&pdevice->link, &instance->physical_devices);
+      list_addtail(&vk_pdevice->link, &vk_instance->physical_devices.list);
    } else if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
       /* Incompatible device, skip. */
       result = VK_SUCCESS;
@@ -1302,6 +1307,7 @@ anv_enumerate_physical_devices(struct anv_instance *instance)
       return VK_SUCCESS;
    }
 
+
    while ((de = os_readdir(dir)) != NULL) {
       if (strcmp(de->d_name, ".") == 0) {
          continue;
@@ -1310,9 +1316,9 @@ anv_enumerate_physical_devices(struct anv_instance *instance)
       char name[sizeof(DEV_GPU) + sizeof('/') + (NAME_MAX + 1) + 1];
       snprintf(name, sizeof(name), "%s/%s", DEV_GPU, de->d_name);
 
-      struct anv_physical_device *pdevice;
-      result = anv_physical_device_try_create(instance,
-         name, name, &pdevice);
+      struct vk_physical_device *vk_pdevice;
+      result = anv_physical_device_try_create(vk_instance,
+         name, name, &vk_pdevice);
       /* Incompatible device, skip. */
       if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
          result = VK_SUCCESS;
@@ -1323,102 +1329,15 @@ anv_enumerate_physical_devices(struct anv_instance *instance)
       if (result != VK_SUCCESS)
          break;
 
-      list_addtail(&pdevice->link, &instance->physical_devices);
+      list_addtail(&vk_pdevice->link, &vk_instance->physical_devices.list);
    }
    os_closedir(dir);
-#endif
-#else
-   /* TODO: Check for more devices ? */
-   drmDevicePtr devices[8];
-   int max_devices;
-
-   max_devices = drmGetDevices2(0, devices, ARRAY_SIZE(devices));
-   if (max_devices < 1)
-      return VK_SUCCESS;
-
-   VkResult result = VK_SUCCESS;
-   for (unsigned i = 0; i < (unsigned)max_devices; i++) {
-      if (devices[i]->available_nodes & 1 << DRM_NODE_RENDER &&
-          devices[i]->bustype == DRM_BUS_PCI &&
-          devices[i]->deviceinfo.pci->vendor_id == 0x8086) {
-
-         struct anv_physical_device *pdevice;
-         result = anv_physical_device_try_create(instance, devices[i],
-                                                 &pdevice);
-         /* Incompatible DRM device, skip. */
-         if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
-            result = VK_SUCCESS;
-            continue;
-         }
-
-         /* Error creating the physical device, report the error. */
-         if (result != VK_SUCCESS)
-            break;
-
-         list_addtail(&pdevice->link, &instance->physical_devices);
-      }
-   }
-   drmFreeDevices(devices, max_devices);
 #endif
 
    /* If we successfully enumerated any devices, call it success */
    return result;
 }
-
-VkResult anv_EnumeratePhysicalDevices(
-    VkInstance                                  _instance,
-    uint32_t*                                   pPhysicalDeviceCount,
-    VkPhysicalDevice*                           pPhysicalDevices)
-{
-   ANV_FROM_HANDLE(anv_instance, instance, _instance);
-   VK_OUTARRAY_MAKE_TYPED(VkPhysicalDevice, out,
-                          pPhysicalDevices, pPhysicalDeviceCount);
-
-   VkResult result = anv_enumerate_physical_devices(instance);
-   if (result != VK_SUCCESS)
-      return result;
-
-   list_for_each_entry(struct anv_physical_device, pdevice,
-                       &instance->physical_devices, link) {
-      vk_outarray_append_typed(VkPhysicalDevice, &out, i) {
-         *i = anv_physical_device_to_handle(pdevice);
-      }
-   }
-
-   return vk_outarray_status(&out);
-}
-
-VkResult anv_EnumeratePhysicalDeviceGroups(
-    VkInstance                                  _instance,
-    uint32_t*                                   pPhysicalDeviceGroupCount,
-    VkPhysicalDeviceGroupProperties*            pPhysicalDeviceGroupProperties)
-{
-   ANV_FROM_HANDLE(anv_instance, instance, _instance);
-   VK_OUTARRAY_MAKE_TYPED(VkPhysicalDeviceGroupProperties, out,
-                          pPhysicalDeviceGroupProperties,
-                          pPhysicalDeviceGroupCount);
-
-   VkResult result = anv_enumerate_physical_devices(instance);
-   if (result != VK_SUCCESS)
-      return result;
-
-   list_for_each_entry(struct anv_physical_device, pdevice,
-                       &instance->physical_devices, link) {
-      vk_outarray_append_typed(VkPhysicalDeviceGroupProperties, &out, p) {
-         p->physicalDeviceCount = 1;
-         memset(p->physicalDevices, 0, sizeof(p->physicalDevices));
-         p->physicalDevices[0] = anv_physical_device_to_handle(pdevice);
-         p->subsetAllocation = false;
-
-         vk_foreach_struct(ext, p->pNext)
-            anv_debug_ignored_stype(ext->sType);
-      }
-   }
-
-   return vk_outarray_status(&out);
-}
-
-#endif  /* JJOSH  delete the above? */
+#endif /* defined(USE_MAGMA) */
 
 void anv_GetPhysicalDeviceFeatures(
     VkPhysicalDevice                            physicalDevice,
@@ -3531,7 +3450,6 @@ VkResult anv_CreateDevice(
    struct vk_device_dispatch_table dispatch_table;
 
    bool override_initial_entrypoints = true;
-   /* JJOSH: ifdeffing it out seems like the simplest approach. */
 #if !defined(USE_MAGMA)
    if (physical_device->instance->vk.app_info.app_name &&
        !strcmp(physical_device->instance->vk.app_info.app_name, "HITMAN3.exe")) {
@@ -5307,9 +5225,6 @@ VkResult anv_GetCalibratedTimestampsEXT(
    uint64_t max_clock_period = 0;
    struct anv_timestamp_query* query_ptr = NULL;
 
-/* JJOSH: 22.2 -> 22.3 moved from anv_clock_gettime() to vk_clock_gettime().  Maybe we need other
-          changes here, perhaps re: the call to anv_gem_query_timestamp()?
-*/
 #if USE_MAGMA
    struct anv_timestamp_query query = {};
    {
@@ -5339,10 +5254,6 @@ VkResult anv_GetCalibratedTimestampsEXT(
             assert(false); // query_ptr should be set
 #else
             if (!intel_gem_read_render_timestamp(device->fd, &pTimestamps[d])) {
-               /* JJOSH: the previous Fuchsia-specific change had anv_device_set_lost() here.  I'm
-                         guessing this was inadvertent, since 22.2 already used vk_device_set_lost()
-                         Therefore, I switched to `vk_device_set_lost()`.
-               */
                return vk_device_set_lost(&device->vk, "Failed to read the "
                                           "TIMESTAMP register: %m");
             }

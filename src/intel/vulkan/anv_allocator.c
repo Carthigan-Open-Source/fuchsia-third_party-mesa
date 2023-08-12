@@ -1409,16 +1409,6 @@ anv_bo_alloc_flags_to_bo_flags(struct anv_device *device,
    if (!(alloc_flags & ANV_BO_ALLOC_IMPLICIT_SYNC) && pdevice->has_exec_async)
       bo_flags |= EXEC_OBJECT_ASYNC;
 
-   /* JJOSH: this is added by Fuchsia, but `pdevice->use_softpin` no longer exists.  Delete this? */
-   /*
-   if (pdevice->use_softpin)
-      bo_flags |= EXEC_OBJECT_PINNED;
-   */
-
-   /* JJOSH: ANV_BO_EXTERNAL was deleted in 22.3 (maybe even 22.2?!?), but Fuchsia-specific changes
-             add it back.  See discussion in  `anv_private.h`.  For now, assuming this is still
-             needed.
-   */
    if (alloc_flags & ANV_BO_UNCACHED)
       bo_flags |= ANV_BO_UNCACHED;
 
