@@ -126,7 +126,10 @@ def postprocess_file(args: Arguments) -> None:
 
 
 def preprocess_file(args: Arguments, origin_file: T.TextIO) -> str:
-    with open(origin_file.name + ".copy", "w") as copy_file:
+    copy_file_path = \
+        os.path.dirname(args.output) + "/" + os.path.basename(origin_file.name) + ".copy"
+
+    with open(copy_file_path + ".copy", "w") as copy_file:
         lines = origin_file.readlines()
 
         if args.create_entry is not None:
