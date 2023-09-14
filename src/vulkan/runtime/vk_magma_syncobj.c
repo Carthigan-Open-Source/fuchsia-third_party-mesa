@@ -51,9 +51,9 @@ vk_magma_syncobj_init(struct vk_device *device,
    magma_status_t status;
    if (initial_value && initial_value != 1) {
       assert((initial_value >> 32) == 0);
-      status = magma_connection_import_semaphore(
+      status = magma_connection_import_semaphore2(
          device->magma_connection->connection,
-         (uint32_t)initial_value, &sobj->semaphore, &sobj->id);
+         (uint32_t)initial_value, /*flags=*/0, &sobj->semaphore, &sobj->id);
    } else {
       status = magma_connection_create_semaphore(
          device->magma_connection->connection, &sobj->semaphore, &sobj->id);
@@ -163,12 +163,12 @@ vk_magma_syncobj_import_magma_handle(struct vk_device *device,
    magma_semaphore_t semaphore;
    magma_semaphore_id_t id;
 
-   magma_status_t status = magma_connection_import_semaphore(
-      device->magma_connection->connection, handle, &semaphore, &id);
+   magma_status_t status = magma_connection_import_semaphore2(
+      device->magma_connection->connection, handle, /*flags=*/0, &semaphore, &id);
 
    if (status != MAGMA_STATUS_OK) {
       return vk_errorf(device, VK_ERROR_UNKNOWN,
-                       "magma_connection_import_semaphore failed: %m");
+                       "magma_connection_import_semaphore2 failed: %m");
    }
 
    magma_connection_release_semaphore(device->magma_connection->connection,
