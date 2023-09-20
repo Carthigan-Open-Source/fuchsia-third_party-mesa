@@ -4001,6 +4001,11 @@ void anv_DestroyDevice(
 #endif
 
    vk_device_finish(&device->vk);
+
+   if (device->fp64_nir) {
+     ralloc_free(device->fp64_nir);
+   }
+
    vk_free(&device->vk.alloc, device);
 }
 
