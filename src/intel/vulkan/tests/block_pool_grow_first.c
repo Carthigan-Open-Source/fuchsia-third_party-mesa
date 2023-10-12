@@ -48,7 +48,9 @@ void block_pool_grow_first_test(void)
    ASSERT(pool.size == initial_size);
 
    uint32_t padding;
-   int32_t offset = anv_block_pool_alloc(&pool, block_size, &padding);
+   int64_t offset;
+   VkResult result = anv_block_pool_alloc(&pool, block_size, &offset, &padding);
+   ASSERT(result == VK_SUCCESS);
 
    /* Pool will have grown at least space to fit the new allocation. */
    ASSERT(pool.size > initial_size);
