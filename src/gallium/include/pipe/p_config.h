@@ -192,6 +192,9 @@
 #define PIPE_OS_CYGWIN
 #endif
 
+/* TODO(b/321122796): PIPE_OS_FUCHSIA and PIPE_MEMORY_FUCHSIA are barely used.  Should we just say
+   `ifdef __Fuchsia__` everywhere instead?  Or perhaps `VK_USE_PLATFORM_FUCHSIA`, although some of
+   the files we touch probably don't have that defined (we touch some non-Vulkan-specific files). */
 #if DETECT_OS_FUCHSIA
 #define PIPE_OS_FUCHSIA
 #endif

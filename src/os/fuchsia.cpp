@@ -32,6 +32,7 @@ static pthread_once_t g_initialize_flag = PTHREAD_ONCE_INIT;
 
 static bool initialize_logging()
 {
+#if defined(USE_MAGMA)
    zx_handle_t channel;
    if (!fuchsia_open("/svc/fuchsia.logger.LogSink", &channel)) {
       // This may go nowhere
@@ -47,10 +48,16 @@ static bool initialize_logging()
    }
 
    return true;
+#else
+   /* TODO(b/321122796): is there other "non-magma" logging we can do?  Currently, Fuchsia Lavapipe
+                         support is just using fprintf(). */
+   return false;
+#endif
 }
 
 static void initialize_tracing()
 {
+#if defined(USE_MAGMA)
    zx_handle_t channel;
    if (!fuchsia_open("/svc/fuchsia.tracing.provider.Registry", &channel)) {
       FUCHSIA_DLOG("Connecting to trace provider failed");
@@ -61,6 +68,11 @@ static void initialize_tracing()
       FUCHSIA_DLOG("magma_initialize_tracing failed: %d", status);
       return;
    }
+#else
+   /* TODO(b/321122796): Assuming fuchsia.tracing.provider.Registry is available but Magma is not
+                         (e.g. Lavapipe), is there some way to reasonably initialize tracing? */
+  FUCHSIA_DLOG("Fuchsia tracing not initialized (only implemented for Magma currently).");
+#endif
 }
 
 static void initialize()
