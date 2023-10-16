@@ -4210,6 +4210,7 @@ VkResult anv_AllocateMemory(
 #ifdef VK_USE_PLATFORM_FUCHSIA
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_ZIRCON_HANDLE_INFO_FUCHSIA:
          fuchsia_info = (void *)ext;
+         assert(fuchsia_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
          break;
 
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA:

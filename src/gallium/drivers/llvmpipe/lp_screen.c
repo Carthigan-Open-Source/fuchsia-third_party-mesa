@@ -343,7 +343,7 @@ llvmpipe_get_param(struct pipe_screen *screen, enum pipe_cap param)
    case PIPE_CAP_RESOURCE_FROM_USER_MEMORY:
    case PIPE_CAP_IMAGE_STORE_FORMATTED:
       return 1;
-#ifdef PIPE_MEMORY_FD
+#if defined(PIPE_MEMORY_FD) || defined(PIPE_MEMORY_FUCHSIA)
    case PIPE_CAP_MEMOBJ:
       return 1;
 #endif

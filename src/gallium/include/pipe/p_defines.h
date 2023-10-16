@@ -1400,6 +1400,10 @@ enum pipe_perf_counter_data_type
 #define PIPE_MEMORY_FD
 #endif
 
+#ifdef PIPE_OS_FUCHSIA
+#define PIPE_MEMORY_FUCHSIA
+#endif
+
 #ifdef __cplusplus
 }
 #endif

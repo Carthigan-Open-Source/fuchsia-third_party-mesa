@@ -69,7 +69,7 @@ int getZirconProtectionFlags(unsigned Flags)
 
 LavapipeMemoryMapper::LavapipeMemoryMapper()
 {
-    auto client_end_or = component::Connect<fuchsia_vulkan_loader::Loader>();
+    const zx::result client_end_or = component::Connect<fuchsia_vulkan_loader::Loader>();
     if (client_end_or.is_error()) {
         fprintf(stderr, "LavapipeMemoryMapper failed to connect to Vulkan Loader: %s\n",
                 client_end_or.status_string());
@@ -84,14 +84,14 @@ LavapipeMemoryMapper::LavapipeMemoryMapper()
         return;
     }
 
-    vmex_ = std::move(result.value().resource);
+    vmex_ = std::move(result.value()->resource);
     if (!vmex_) {
         fprintf(stderr, "LavapipeMemoryMapper VMEX request succeeded but it is NULL!\n");
     }
 }
 
 llvm::sys::MemoryBlock
-LavapipeMemoryMapper::allocateMappedMemory(llvm::SectionMemoryManager::AllocationPurpose Purpose, 
+LavapipeMemoryMapper::allocateMappedMemory(llvm::SectionMemoryManager::AllocationPurpose Purpose,
                                            size_t NumBytes,
                                            const llvm::sys::MemoryBlock* const NearBlock,
                                            unsigned Flags, std::error_code& EC)

@@ -42,6 +42,13 @@
 #include "util/timespec.h"
 #include "util/ptralloc.h"
 #include "os_time.h"
+#include "vulkan/vulkan_core.h"
+
+#if defined(VK_USE_PLATFORM_FUCHSIA)
+#include "lvp_fuchsia_memory.h"
+#include <zircon/process.h>
+#include <zircon/syscalls.h>
+#endif
 
 #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
     defined(VK_USE_PLATFORM_WIN32_KHR) || \
@@ -192,6 +199,9 @@ static const struct vk_device_extension_table lvp_device_extensions_supported = 
    .EXT_robustness2                       = true,
    .GOOGLE_decorate_string                = true,
    .GOOGLE_hlsl_functionality1            = true,
+#if defined(PIPE_MEMORY_FUCHSIA)
+   .FUCHSIA_external_memory               = true,
+#endif
 };
 
 static int
@@ -216,6 +226,22 @@ min_shader_param(struct pipe_screen *pscreen, enum pipe_shader_cap param)
                pscreen->get_shader_param(pscreen, PIPE_SHADER_FRAGMENT, param),
                pscreen->get_shader_param(pscreen, PIPE_SHADER_COMPUTE, param));
 }
+
+#if defined(VK_USE_PLATFORM_FUCHSIA)
+
+static inline uint64_t
+align_down_u64(uint64_t v, uint64_t alignment)
+{
+   assert(alignment != 0 && alignment == (alignment & -alignment));
+   return v & ~(alignment - 1);
+}
+static inline uint64_t
+align_u64(uint64_t v, uint64_t alignment)
+{
+   return align_down_u64(v + alignment - 1, alignment);
+}
+
+#endif
 
 static VkResult VKAPI_CALL
 lvp_physical_device_init(struct lvp_physical_device *device,
@@ -1699,6 +1725,9 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
    struct lvp_device_memory *mem;
    ASSERTED const VkExportMemoryAllocateInfo *export_info = NULL;
    ASSERTED const VkImportMemoryFdInfoKHR *import_info = NULL;
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   const VkImportMemoryZirconHandleInfoFUCHSIA *zircon_handle_info = NULL;
+#endif
    const VkImportMemoryHostPointerInfoEXT *host_ptr_info = NULL;
    VkResult error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
    assert(pAllocateInfo->sType == VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
@@ -1717,12 +1746,24 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
          break;
       case VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO:
          export_info = (VkExportMemoryAllocateInfo*)ext;
+#ifdef VK_USE_PLATFORM_FUCHSIA
+         assert(!export_info->handleTypes || export_info->handleTypes == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
+#else
          assert(!export_info->handleTypes || export_info->handleTypes == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
+#endif
          break;
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR:
          import_info = (VkImportMemoryFdInfoKHR*)ext;
          assert(import_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
          break;
+
+#ifdef VK_USE_PLATFORM_FUCHSIA
+      case VK_STRUCTURE_TYPE_IMPORT_MEMORY_ZIRCON_HANDLE_INFO_FUCHSIA:
+         zircon_handle_info = (void *)ext;
+         assert(zircon_handle_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
+         break;
+#endif
+
       default:
          break;
       }
@@ -1778,6 +1819,71 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
       mem->memory_type = LVP_DEVICE_MEMORY_TYPE_OPAQUE_FD;
    }
 #endif
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   else if (zircon_handle_info) {
+      assert(zircon_handle_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
+
+      /* TODO(https://fxbug.dev/321122796):
+         Verify whether Lavapipe needs allocations to be page-aligned. */
+      VkDeviceSize aligned_alloc_size =
+         align_u64(pAllocateInfo->allocationSize, zx_system_get_page_size());
+
+      uint64_t vmo_size = 0;
+      error = lvp_fuchsia_get_vmo_size(zircon_handle_info->handle, &vmo_size);
+      if (error != VK_SUCCESS)
+         goto fail;
+
+      assert(vmo_size >= aligned_alloc_size);
+
+      zx_vaddr_t vmo_ptr = 0;
+      error = lvp_fuchsia_map_vmo(zircon_handle_info->handle, aligned_alloc_size, &vmo_ptr);
+      if (error != VK_SUCCESS)
+         goto fail;
+
+      mem->pmem = (void*)vmo_ptr;
+      mem->memory_type = LVP_DEVICE_MEMORY_TYPE_ZIRCON_VMO;
+      mem->map_size = aligned_alloc_size;
+      mem->vmo_handle = zircon_handle_info->handle;
+      mem->type_index = pAllocateInfo->memoryTypeIndex;
+   }
+   else if (export_info && export_info->handleTypes) {
+      /* TODO(https://fxbug.dev/321122796):
+      Verify whether Lavapipe needs allocations to be page-aligned. */
+      VkDeviceSize aligned_alloc_size =
+         align_u64(pAllocateInfo->allocationSize, zx_system_get_page_size());
+
+      zx_handle_t vmo;
+      zx_status_t status = zx_vmo_create(aligned_alloc_size, 0, & vmo);
+      switch (status) {
+      case ZX_OK:
+         /* Carry on below... */
+         break;
+      case ZX_ERR_INVALID_ARGS:
+         error = VK_ERROR_INITIALIZATION_FAILED;
+         goto fail;
+      case ZX_ERR_NO_MEMORY:
+      case ZX_ERR_OUT_OF_RANGE:
+         /* TODO(https://fxbug.dev/321122796): would it more correct to use
+            VK_ERROR_OUT_OF_HOST_MEMORY?... since in Lavapipe the device memory *is* host memory? */
+         error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+         goto fail;
+      default:
+         error = VK_ERROR_UNKNOWN;
+         goto fail;
+      }
+
+      zx_vaddr_t vmo_ptr = 0;
+      error = lvp_fuchsia_map_vmo(vmo, aligned_alloc_size, &vmo_ptr);
+      if (error != VK_SUCCESS)
+         goto fail;
+
+      mem->pmem = (void*)vmo_ptr;
+      mem->memory_type = LVP_DEVICE_MEMORY_TYPE_ZIRCON_VMO;
+      mem->map_size = aligned_alloc_size;
+      mem->vmo_handle = vmo;
+      mem->type_index = pAllocateInfo->memoryTypeIndex;
+   }
+#endif
    else {
       mem->pmem = device->pscreen->allocate_memory(device->pscreen, pAllocateInfo->allocationSize);
       if (!mem->pmem) {
@@ -1819,6 +1925,22 @@ VKAPI_ATTR void VKAPI_CALL lvp_FreeMemory(
       device->pscreen->free_memory_fd(device->pscreen, mem->pmem);
       if(mem->backed_fd >= 0)
          close(mem->backed_fd);
+      break;
+#endif
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   case LVP_DEVICE_MEMORY_TYPE_ZIRCON_VMO:
+   {
+      zx_status_t status = zx_vmar_unmap(zx_vmar_root_self(), (zx_vaddr_t)mem->map, mem->map_size);
+      if (status != ZX_OK) {
+         fprintf(stderr, "lvp_FreeMemory: zx_vmar_unmap() failed with status: %d\n", status);
+      }
+
+      status = zx_handle_close(mem->vmo_handle);
+      if (status != ZX_OK) {
+         fprintf(stderr, "lvp_FreeMemory: failed to close VMO handle: %u status: %d\n",
+                 mem->vmo_handle, status);
+      }
+   }
       break;
 #endif
    case LVP_DEVICE_MEMORY_TYPE_USER_PTR:
@@ -2465,3 +2587,90 @@ VKAPI_ATTR void VKAPI_CALL lvp_GetDeviceGroupPeerMemoryFeaturesKHR(
 {
    *pPeerMemoryFeatures = 0;
 }
+
+#ifdef VK_USE_PLATFORM_FUCHSIA
+
+VKAPI_ATTR VkResult VKAPI_CALL lvp_GetMemoryZirconHandleFUCHSIA(
+   VkDevice device,
+   const VkMemoryGetZirconHandleInfoFUCHSIA* pGetZirconHandleInfo,
+   zx_handle_t* pZirconHandle)
+{
+   LVP_FROM_HANDLE(lvp_device_memory, memory, pGetZirconHandleInfo->memory);
+
+   assert(pGetZirconHandleInfo->sType == VK_STRUCTURE_TYPE_MEMORY_GET_ZIRCON_HANDLE_INFO_FUCHSIA);
+   assert(pGetZirconHandleInfo->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
+
+   zx_status_t status = zx_handle_duplicate(memory->vmo_handle, ZX_RIGHT_SAME_RIGHTS, pZirconHandle);
+   VkResult result = VK_SUCCESS;
+   switch (status) {
+      case ZX_OK:
+         return VK_SUCCESS;
+      case ZX_ERR_BAD_HANDLE:
+         result = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+         goto fail;
+      case ZX_ERR_INVALID_ARGS:
+      case ZX_ERR_ACCESS_DENIED:
+         result = VK_ERROR_UNKNOWN;
+         goto fail;
+      case ZX_ERR_NO_MEMORY:
+         result = VK_ERROR_OUT_OF_HOST_MEMORY;
+         goto fail;
+      default:
+         /* Unexpected, zx_handle_duplicate() shouldn't ever return this status. */
+         fprintf(stderr,
+                 "lvp_GetMemoryZirconHandleFUCHSIA zx_handle_duplicate() unexpected failure "
+                 "handle: %u status: %d\n",
+                 memory->vmo_handle, status);
+         *pZirconHandle = ZX_HANDLE_INVALID;
+         assert(false);
+         return VK_ERROR_UNKNOWN;
+   }
+
+   fail:
+      *pZirconHandle = ZX_HANDLE_INVALID;
+      fprintf(stderr,
+               "lvp_GetMemoryZirconHandleFUCHSIA zx_handle_duplicate() failure "
+               "handle: %u status: %d\n",
+               memory->vmo_handle, status);
+      return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL lvp_GetMemoryZirconHandlePropertiesFUCHSIA(
+   VkDevice _device,
+   VkExternalMemoryHandleTypeFlagBits handleType,
+   zx_handle_t zirconHandle,
+   VkMemoryZirconHandlePropertiesFUCHSIA* pMemoryZirconHandleProperties)
+{
+   LVP_FROM_HANDLE(lvp_device, device, _device);
+
+   assert(pMemoryZirconHandleProperties->sType ==
+          VK_STRUCTURE_TYPE_MEMORY_ZIRCON_HANDLE_PROPERTIES_FUCHSIA);
+
+   if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA) {
+      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+   }
+
+   struct zx_info_handle_basic handle_info;
+   zx_status_t status = zx_object_get_info(zirconHandle, ZX_INFO_HANDLE_BASIC, &handle_info,
+                                           sizeof(handle_info), NULL, NULL);
+
+   if (status != ZX_OK) {
+      fprintf(stderr, "lvp_GetMemoryZirconHandlePropertiesFUCHSIA zx_object_get_info failed: %d\n",
+              status);
+      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+   }
+
+   const uint32_t kNeededFlags = ZX_RIGHT_MAP | ZX_RIGHT_READ | ZX_RIGHT_WRITE;
+   bool is_mappable = (handle_info.rights & kNeededFlags) == kNeededFlags ? true : false;
+
+   if (!is_mappable) {
+      pMemoryZirconHandleProperties->memoryTypeBits = 0;
+   } else {
+      // There is only one memoryType so select it.
+      pMemoryZirconHandleProperties->memoryTypeBits = 1;
+   }
+
+   return VK_SUCCESS;
+}
+
+#endif

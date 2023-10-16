@@ -179,6 +179,9 @@ struct lvp_device {
    struct lvp_instance *                       instance;
    struct lvp_physical_device *physical_device;
    struct pipe_screen *pscreen;
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   zx_handle_t sysmem_connection;
+#endif
    bool poison_mem;
 };
 
@@ -188,6 +191,9 @@ enum lvp_device_memory_type {
    LVP_DEVICE_MEMORY_TYPE_DEFAULT,
    LVP_DEVICE_MEMORY_TYPE_USER_PTR,
    LVP_DEVICE_MEMORY_TYPE_OPAQUE_FD,
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   LVP_DEVICE_MEMORY_TYPE_ZIRCON_VMO,
+#endif
 };
 
 struct lvp_device_memory {
@@ -197,7 +203,12 @@ struct lvp_device_memory {
    VkDeviceSize                                 map_size;
    void *                                       map;
    enum lvp_device_memory_type memory_type;
-   int                                          backed_fd;
+   union {
+      int                                          backed_fd;
+   #ifdef VK_USE_PLATFORM_FUCHSIA
+      zx_handle_t                                  vmo_handle;
+   #endif
+   };
 };
 
 struct lvp_pipe_sync {
