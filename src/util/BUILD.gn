@@ -150,8 +150,8 @@ mesa_source_set("util") {
     ]
     deps += [
       "$mesa_build_root/src/os",
+      "//sdk/lib/syslog/structured_backend",
       "//sdk/lib/zxio",
-      "//zircon/system/ulib/syslog:syslog-static",
       "//zircon/system/ulib/zx",
     ]
   } else {

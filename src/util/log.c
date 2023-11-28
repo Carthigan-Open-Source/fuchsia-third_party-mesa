@@ -26,7 +26,8 @@
 #ifdef ANDROID
 #include <android/log.h>
 #elif __Fuchsia__
-#include <lib/syslog/global.h>
+#include <lib/syslog/structured_backend/fuchsia_syslog.h>
+#include <lib/magma_client/include/lib/magma/magma_logging.h>
 #else
 #include <stdio.h>
 #endif
@@ -53,12 +54,12 @@ level_to_android(enum mesa_log_level l)
 #endif
 
 #ifdef __Fuchsia__
-static fx_log_severity_t level_to_fuchsia(enum mesa_log_level l) {
+static FuchsiaLogSeverity level_to_fuchsia(enum mesa_log_level l) {
   switch (l) {
-    case MESA_LOG_ERROR: return FX_LOG_ERROR;
-    case MESA_LOG_WARN: return FX_LOG_WARNING;
-    case MESA_LOG_INFO: return FX_LOG_INFO;
-    case MESA_LOG_DEBUG: return FX_LOG_DEBUG;
+    case MESA_LOG_ERROR: return FUCHSIA_LOG_ERROR;
+    case MESA_LOG_WARN: return FUCHSIA_LOG_WARNING;
+    case MESA_LOG_INFO: return FUCHSIA_LOG_INFO;
+    case MESA_LOG_DEBUG: return FUCHSIA_LOG_DEBUG;
   }
 }
 #endif
@@ -95,7 +96,7 @@ mesa_log_v(enum mesa_log_level level, const char *tag, const char *format,
 #ifdef ANDROID
    __android_log_vprint(level_to_android(level), tag, format, va);
 #elif __Fuchsia__
-   _FX_LOGVF(level_to_fuchsia(level), tag, __FILE__, __LINE__, format, va);
+   magma_fuchsia_log(level_to_fuchsia(level), tag, __FILE__, __LINE__, format, va);
 #else
 #if !DETECT_OS_WINDOWS
    flockfile(stderr);

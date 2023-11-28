@@ -72,7 +72,4 @@ mesa_source_set("common") {
   ]
 
   defines = [ "USE_MAGMA=1" ]
-  if (is_fuchsia) {
-    deps += [ "//zircon/system/ulib/syslog:syslog-static" ]
-  }
 }
