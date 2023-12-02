@@ -27,7 +27,6 @@
 #include <android/log.h>
 #elif __Fuchsia__
 #include <lib/syslog/structured_backend/fuchsia_syslog.h>
-#include <lib/magma_client/include/lib/magma/magma_logging.h>
 #else
 #include <stdio.h>
 #endif
@@ -37,6 +36,10 @@
 #include "util/detect_os.h"
 #include "util/log.h"
 #include "util/ralloc.h"
+
+#if USE_MAGMA
+#include <lib/magma_client/include/lib/magma/magma_logging.h>
+#endif
 
 #ifdef ANDROID
 static inline android_LogPriority
@@ -95,17 +98,17 @@ mesa_log_v(enum mesa_log_level level, const char *tag, const char *format,
 {
 #ifdef ANDROID
    __android_log_vprint(level_to_android(level), tag, format, va);
-#elif __Fuchsia__
+#elif USE_MAGMA
    magma_fuchsia_log(level_to_fuchsia(level), tag, __FILE__, __LINE__, format, va);
 #else
-#if !DETECT_OS_WINDOWS
+#if !DETECT_OS_WINDOWS && !__Fuchsia__
    flockfile(stderr);
 #endif
    fprintf(stderr, "%s: %s: ", tag, level_to_str(level));
    vfprintf(stderr, format, va);
    if (format[strlen(format) - 1] != '\n')
       fprintf(stderr, "\n");
-#if !DETECT_OS_WINDOWS
+#if !DETECT_OS_WINDOWS && !__Fuchsia__
    funlockfile(stderr);
 #endif
 #endif

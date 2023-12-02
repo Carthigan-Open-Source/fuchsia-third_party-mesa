@@ -27,7 +27,7 @@ mesa_source_set("magma_wait") {
   sources = [ "test_magma_wait.cpp" ]
 
   deps = [
-    "$mesa_build_root/src/util",
+    "$mesa_build_root/src/util:magma_util",
     "//sdk/lib/fdio",
     "//third_party/googletest:gtest",
     "//zircon/system/ulib/zx",

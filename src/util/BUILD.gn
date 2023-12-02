@@ -47,11 +47,6 @@ mesa_source_set("headers") {
     "list.h",
     "log.h",
     "macros.h",
-    "magma/inflight_list.h",
-    "magma/magma_wait.h",
-    "magma/u_magma.h",
-    "magma/u_magma_map.h",
-    "magma/u_magma_mmap.h",
     "memstream.h",
     "mesa-sha1.h",
     "os_dirent.h",
@@ -97,7 +92,6 @@ mesa_source_set("util") {
     ":gen",
     ":headers",
     "$mesa_build_root/include:c_compat",
-    "//sdk/lib/magma_client:magma_headers",
   ]
 
   public_configs = [ ":util_public_config" ]
@@ -111,11 +105,6 @@ mesa_source_set("util") {
     "half_float.c",
     "hash_table.c",
     "log.c",
-    "magma/inflight_list.c",
-    "magma/magma_wait.c",
-    "magma/u_magma.c",
-    "magma/u_magma_map.c",
-    "magma/u_magma_mmap.c",
     "memstream.c",
     "mesa-sha1.c",
     "os_file.c",
@@ -165,6 +154,17 @@ mesa_source_set("util") {
     "//build/config:Wno-conversion",
     "//build/config:Wno-strict-prototypes",
   ]
+}
+
+mesa_source_set("magma_util") {
+  public_deps = [
+    ":util",
+    "$mesa_build_root/src/util/magma",
+  ]
+
+  defines = [ "USE_MAGMA=1" ]
+
+  public_configs = [ ":util_public_config" ]
 }
 
 mesa_python_stdout_to_file_action("format_srgb") {
