@@ -48,6 +48,13 @@ mesa_source_set("format") {
     "u_format_yuv.c",
     "u_format_zs.c",
   ]
+
+  if (target_cpu == "arm64") {
+    sources += [
+      "u_format_unpack_neon.c",
+    ]
+  }
+
   include_dirs = [
     "$mesa_build_root/src/mesa/",
   ]
