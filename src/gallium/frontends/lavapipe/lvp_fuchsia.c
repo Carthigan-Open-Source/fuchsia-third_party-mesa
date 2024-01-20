@@ -21,11 +21,19 @@
  * IN THE SOFTWARE.
  */
 
+#include "lvp_fuchsia.h"
+
 #include "macros.h"
+
 #include "os/fuchsia.h"
+
 #include "vulkan/vulkan_core.h"
 
- /* Called by Vulkan-Loader. */
+VkResult lvp_fuchsia_device_init(struct lvp_device *device) {
+    return lvp_fuchsia_get_magma_sysmem_connection(&device->sysmem_connection);
+}
+
+/* Called by Vulkan-Loader. */
 
 typedef VkResult(VKAPI_PTR* PFN_vkOpenInNamespaceAddr)(const char* pName, uint32_t handle);
 

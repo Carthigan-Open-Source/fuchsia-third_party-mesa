@@ -58,7 +58,7 @@ static bool lvp_is_filter_minmax_format_supported(VkFormat format)
    }
 }
 
-static void
+void
 lvp_physical_device_get_format_properties(struct lvp_physical_device *physical_device,
                                           VkFormat format,
                                           VkFormatProperties3 *out_properties)

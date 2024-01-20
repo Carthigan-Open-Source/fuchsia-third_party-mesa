@@ -99,6 +99,7 @@ mesa_source_set("lavapipe") {
   public_configs = [ ":lavapipe_config" ]
 
   deps = [
+    ":fuchsia_buffer_collection_extension",
     ":lvp_entrypoints",
     "$mesa_build_root/src:sha1",
     "$mesa_build_root/src/compiler/nir",
@@ -142,5 +143,45 @@ mesa_source_set("lavapipe") {
     "lvp_query.c",
     "lvp_util.c",
     "lvp_wsi.c",
+  ]
+}
+
+# Implements VK_FUCHSIA_buffer_collection.
+#
+# Unlike most ICDs, the Lavapipe ICD runs entirely on the CPU in the client process, without the
+# need to communicate with the privileged system driver.  Therefore it would seem that Magma, whose
+# job is to provide a framework to communicate with the system driver, is unnecessary in Fuchsia.
+# This is true.  However, to support VK_FUCHSIA_buffer_collection, Lavapipe must interact with
+# sysmem.  Magma provides sysmem utilities which make this job much easier.
+mesa_source_set("fuchsia_buffer_collection_extension") {
+  sources = [ "lvp_fuchsia_buffer_collection.c" ]
+
+  deps = [
+    # See target-level comment for rationale of use of Magma in Lavapipe.
+    "$magma_build_root/src/libmagma:magma_sysmem",
+    "$mesa_build_root/include:vulkan",
+    "//src/graphics/magma/lib/magma/platform/zircon:logger_for_stderr",
+  ]
+
+  if (target_os == "fuchsia") {
+    deps += [
+      "$mesa_build_root/src/vulkan/runtime:zircon",
+      "$mesa_build_root/src/vulkan/wsi:stub",
+    ]
+  } else {
+    deps += [
+      "$mesa_build_root/src/vulkan/runtime",
+      "$mesa_build_root/src/vulkan/wsi",
+    ]
+  }
+
+  public_deps = [
+    # See target-level comment for rationale of use of Magma in Lavapipe.
+    "//sdk/lib/magma_client:magma_headers",
+  ]
+
+  configs = [
+    ":lavapipe_config",
+    "//third_party/mesa:LLVMHeader_config",
   ]
 }

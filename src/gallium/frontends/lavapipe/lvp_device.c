@@ -47,6 +47,8 @@
 #if defined(VK_USE_PLATFORM_FUCHSIA)
 #include <zircon/process.h>
 #include <zircon/syscalls.h>
+#include "lvp_fuchsia.h"
+#include "lvp_fuchsia_buffer_collection.h"
 #include "lvp_fuchsia_memory.h"
 #include "vulkan/runtime/vk_zircon_syncobj.h"
 #endif
@@ -201,8 +203,13 @@ static const struct vk_device_extension_table lvp_device_extensions_supported = 
    .GOOGLE_decorate_string                = true,
    .GOOGLE_hlsl_functionality1            = true,
 #if defined(PIPE_MEMORY_FUCHSIA)
+   // TODO(https://fxbug.dev/331684866): vkext test requires EXT_queue_family_foreign.  It seems
+   // sufficient merely to claim support here (with no other changes).  However, this may result
+   // in bugs that our tests don't catch.
+   .EXT_queue_family_foreign              = true,
    .FUCHSIA_external_memory               = true,
    .FUCHSIA_external_semaphore            = true,
+   .FUCHSIA_buffer_collection             = true,
 #endif
 };
 
@@ -1656,6 +1663,14 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_CreateDevice(
 
    device->pscreen = physical_device->pscreen;
 
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   result = lvp_fuchsia_device_init(device);
+   if (result != VK_SUCCESS) {
+      vk_free(&device->vk.alloc, device);
+      return result;
+   }
+#endif
+
    assert(pCreateInfo->queueCreateInfoCount == 1);
    assert(pCreateInfo->pQueueCreateInfos[0].queueFamilyIndex == 0);
    assert(pCreateInfo->pQueueCreateInfos[0].queueCount == 1);
@@ -1735,6 +1750,7 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
    ASSERTED const VkImportMemoryFdInfoKHR *import_info = NULL;
 #ifdef VK_USE_PLATFORM_FUCHSIA
    const VkImportMemoryZirconHandleInfoFUCHSIA *zircon_handle_info = NULL;
+   const VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection = NULL;
 #endif
    const VkImportMemoryHostPointerInfoEXT *host_ptr_info = NULL;
    VkResult error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -1769,6 +1785,10 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_ZIRCON_HANDLE_INFO_FUCHSIA:
          zircon_handle_info = (void *)ext;
          assert(zircon_handle_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
+         break;
+
+      case VK_STRUCTURE_TYPE_IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA:
+         fuchsia_buffer_collection = (void *)ext;
          break;
 #endif
 
@@ -1831,32 +1851,29 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
    else if (zircon_handle_info) {
       assert(zircon_handle_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
 
-      /* TODO(https://fxbug.dev/321122796):
-         Verify whether Lavapipe needs allocations to be page-aligned. */
       VkDeviceSize aligned_alloc_size =
          align_u64(pAllocateInfo->allocationSize, zx_system_get_page_size());
 
-      uint64_t vmo_size = 0;
-      error = lvp_fuchsia_get_vmo_size(zircon_handle_info->handle, &vmo_size);
+      VkResult error = lvp_fuchsia_import_vmo(zircon_handle_info->handle, aligned_alloc_size, mem);
       if (error != VK_SUCCESS)
          goto fail;
 
-      assert(vmo_size >= aligned_alloc_size);
+      mem->type_index = pAllocateInfo->memoryTypeIndex;
+   }
+   else if (fuchsia_buffer_collection) {
+      LVP_FROM_HANDLE(lvp_buffer_collection, buffer_collection, fuchsia_buffer_collection->collection);
 
-      zx_vaddr_t vmo_ptr = 0;
-      error = lvp_fuchsia_map_vmo(zircon_handle_info->handle, aligned_alloc_size, &vmo_ptr);
+      VkDeviceSize aligned_alloc_size =
+         align_u64(pAllocateInfo->allocationSize, zx_system_get_page_size());
+
+      VkResult error = fuchsia_allocate_memory_from_buffer_collection(
+         device, buffer_collection, fuchsia_buffer_collection->index, aligned_alloc_size, mem);
       if (error != VK_SUCCESS)
          goto fail;
 
-      mem->pmem = (void*)vmo_ptr;
-      mem->memory_type = LVP_DEVICE_MEMORY_TYPE_ZIRCON_VMO;
-      mem->map_size = aligned_alloc_size;
-      mem->vmo_handle = zircon_handle_info->handle;
       mem->type_index = pAllocateInfo->memoryTypeIndex;
    }
    else if (export_info && export_info->handleTypes) {
-      /* TODO(https://fxbug.dev/321122796):
-      Verify whether Lavapipe needs allocations to be page-aligned. */
       VkDeviceSize aligned_alloc_size =
          align_u64(pAllocateInfo->allocationSize, zx_system_get_page_size());
 

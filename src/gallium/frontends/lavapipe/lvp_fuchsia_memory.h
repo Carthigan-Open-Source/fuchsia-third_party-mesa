@@ -50,6 +50,19 @@ VkResult lvp_fuchsia_map_vmo(zx_handle_t vmo, size_t len, zx_vaddr_t* ptr_out);
 */
 VkResult lvp_fuchsia_get_vmo_size(zx_handle_t vmo, uint64_t* size_out);
 
+
+struct lvp_device_memory;
+
+/* Called by (or on behalf of) lvp_AllocateMemory().  Maps the provide VMO, and populates the
+   provided `memory_out` struct.
+
+   NOTE: the `type_index` field is left untouched; the caller is responsible for setting it.
+*/
+VkResult lvp_fuchsia_import_vmo(
+    zx_handle_t vmo,
+    uint64_t allocation_size,
+    struct lvp_device_memory* memory_out);
+
 #ifdef __cplusplus
 }
 #endif

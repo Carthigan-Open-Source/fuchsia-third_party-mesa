@@ -55,6 +55,10 @@ typedef uint32_t xcb_window_t;
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_icd.h>
 
+#ifdef VK_USE_PLATFORM_FUCHSIA
+#include <vulkan/vulkan_fuchsia.h>
+#endif
+
 #include "lvp_entrypoints.h"
 #include "vk_device.h"
 #include "vk_instance.h"
@@ -184,7 +188,9 @@ struct lvp_device {
    struct lvp_physical_device *physical_device;
    struct pipe_screen *pscreen;
 #ifdef VK_USE_PLATFORM_FUCHSIA
-   zx_handle_t sysmem_connection;
+   /* This is really a magma_sysmem_connection_t,
+      but we want to limit the proliferation of Magma types. */
+   uint64_t sysmem_connection;
 #endif
    bool poison_mem;
 };
@@ -618,6 +624,11 @@ lvp_vk_format_to_pipe_format(VkFormat format)
 
    return vk_format_to_pipe_format(format);
 }
+
+void
+lvp_physical_device_get_format_properties(struct lvp_physical_device *physical_device,
+                                          VkFormat format,
+                                          VkFormatProperties3 *out_properties);
 
 void
 lvp_pipeline_destroy(struct lvp_device *device, struct lvp_pipeline *pipeline);

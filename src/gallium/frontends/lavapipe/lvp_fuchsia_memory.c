@@ -29,6 +29,8 @@
 #include <assert.h>
 #include <stdio.h>
 
+#include "lvp_private.h"
+
 VkResult lvp_fuchsia_map_vmo(zx_handle_t vmo, size_t len, zx_vaddr_t* ptr)
 {
    zx_status_t status = zx_vmar_map(zx_vmar_root_self(), ZX_VM_PERM_READ | ZX_VM_PERM_WRITE,
@@ -84,5 +86,34 @@ VkResult lvp_fuchsia_get_vmo_size(zx_handle_t vmo, uint64_t* size_out)
          assert(false);
          return VK_ERROR_UNKNOWN;
    }
+   return VK_SUCCESS;
+}
+
+VkResult lvp_fuchsia_import_vmo(
+    zx_handle_t vmo,
+    uint64_t allocation_size,
+    struct lvp_device_memory* memory_out)
+{
+   uint64_t vmo_size = 0;
+   VkResult error = lvp_fuchsia_get_vmo_size(vmo, &vmo_size);
+   if (error != VK_SUCCESS)
+      return error;
+
+   assert(vmo_size >= allocation_size);
+
+   zx_vaddr_t vmo_ptr = 0;
+   error = lvp_fuchsia_map_vmo(vmo, allocation_size, &vmo_ptr);
+   if (error != VK_SUCCESS)
+      return error;
+
+   memory_out->pmem = (void*)vmo_ptr;
+
+   /* TODO(https://fxbug.dev/321122796): do we need a different memory type to distinguish VMOs
+      obtained from a sysmem buffer collection? */
+   memory_out->memory_type = LVP_DEVICE_MEMORY_TYPE_ZIRCON_VMO;
+   memory_out->map_size = allocation_size;
+   memory_out->vmo_handle = vmo;
+   memory_out->map = (void*)vmo_ptr;
+
    return VK_SUCCESS;
 }
