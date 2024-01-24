@@ -267,7 +267,7 @@ emit_urb_config(struct blorp_batch *batch,
    };
 
    bool constrained;
-   intel_get_urb_config(batch->blorp->compiler->devinfo,
+   intel_get_urb_config(batch->blorp->compiler->brw->devinfo,
                         blorp_get_l3_config(batch),
                         false, false, &urb_cfg,
                         deref_block_size, &constrained);
@@ -481,7 +481,7 @@ blorp_emit_vertex_elements(struct blorp_batch *batch,
    struct brw_wm_prog_data *wm_prog_data = params->wm_prog_data;
    const unsigned num_varyings =
       wm_prog_data ? wm_prog_data->num_varying_inputs : 0;
-   bool need_ndc = batch->blorp->compiler->devinfo->ver <= 5;
+   bool need_ndc = batch->blorp->compiler->brw->devinfo->ver <= 5;
    const unsigned num_elements = 2 + need_ndc + num_varyings;
 
    struct GENX(VERTEX_ELEMENT_STATE) ve[num_elements];
@@ -890,7 +890,7 @@ blorp_emit_ps_config(struct blorp_batch *batch,
     */
 
 #if GFX_VER >= 8
-   const struct intel_device_info *devinfo = batch->blorp->compiler->devinfo;
+   const struct intel_device_info *devinfo = batch->blorp->compiler->brw->devinfo;
 
    blorp_emit(batch, GENX(3DSTATE_WM), wm);
 
@@ -1012,7 +1012,7 @@ blorp_emit_ps_config(struct blorp_batch *batch,
    }
 
 #elif GFX_VER >= 7
-   const struct intel_device_info *devinfo = batch->blorp->compiler->devinfo;
+   const struct intel_device_info *devinfo = batch->blorp->compiler->brw->devinfo;
 
    blorp_emit(batch, GENX(3DSTATE_WM), wm) {
       switch (params->hiz_op) {
@@ -2177,13 +2177,11 @@ blorp_exec_compute(struct blorp_batch *batch, const struct blorp_params *params)
    blorp_measure_start(batch, params);
 
 #if GFX_VER >= 7
-
+   const struct intel_device_info *devinfo = batch->blorp->compiler->brw->devinfo;
    const struct brw_cs_prog_data *cs_prog_data = params->cs_prog_data;
    const struct brw_stage_prog_data *prog_data = &cs_prog_data->base;
    const struct intel_cs_dispatch_info dispatch =
-      brw_cs_get_dispatch_info(batch->blorp->compiler->devinfo, cs_prog_data,
-                               NULL);
-   const struct intel_device_info *devinfo = batch->blorp->compiler->devinfo;
+      brw_cs_get_dispatch_info(devinfo, cs_prog_data, NULL);
 
    uint32_t group_x0 = params->x0 / cs_prog_data->local_size[0];
    uint32_t group_y0 = params->y0 / cs_prog_data->local_size[1];

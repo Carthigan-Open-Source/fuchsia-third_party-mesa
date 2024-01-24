@@ -10,13 +10,13 @@
 #include "compiler/intel_nir.h"
 #include "dev/intel_debug.h"
 
-struct blorp_program
+static struct blorp_program
 blorp_compile_fs_brw(struct blorp_context *blorp, void *mem_ctx,
                      struct nir_shader *nir,
                      bool multisample_fbo,
                      bool use_repclear)
 {
-   const struct brw_compiler *compiler = blorp->compiler;
+   const struct brw_compiler *compiler = blorp->compiler->brw;
    nir->options = compiler->nir_options[MESA_SHADER_FRAGMENT];
 
    struct brw_wm_prog_data *wm_prog_data = rzalloc(mem_ctx, struct brw_wm_prog_data);
@@ -33,7 +33,7 @@ blorp_compile_fs_brw(struct blorp_context *blorp, void *mem_ctx,
    wm_key.multisample_fbo = multisample_fbo ? BRW_ALWAYS : BRW_NEVER;
    wm_key.nr_color_regions = 1;
 
-   if (blorp->compiler->devinfo->ver < 6) {
+   if (compiler->devinfo->ver < 6) {
       if (nir->info.fs.uses_discard)
          wm_key.iz_lookup |= BRW_WM_IZ_PS_KILL_ALPHATEST_BIT;
 
@@ -63,11 +63,11 @@ blorp_compile_fs_brw(struct blorp_context *blorp, void *mem_ctx,
    };
 }
 
-struct blorp_program
+static struct blorp_program
 blorp_compile_vs_brw(struct blorp_context *blorp, void *mem_ctx,
                      struct nir_shader *nir)
 {
-   const struct brw_compiler *compiler = blorp->compiler;
+   const struct brw_compiler *compiler = blorp->compiler->brw;
 
    nir->options = compiler->nir_options[MESA_SHADER_VERTEX];
 
@@ -118,11 +118,11 @@ lower_base_workgroup_id(nir_builder *b, nir_intrinsic_instr *intrin,
    return true;
 }
 
-struct blorp_program
+static struct blorp_program
 blorp_compile_cs_brw(struct blorp_context *blorp, void *mem_ctx,
                      struct nir_shader *nir)
 {
-   const struct brw_compiler *compiler = blorp->compiler;
+   const struct brw_compiler *compiler = blorp->compiler->brw;
 
    nir->options = compiler->nir_options[MESA_SHADER_COMPUTE];
 
@@ -179,16 +179,17 @@ struct blorp_sf_key {
    struct brw_sf_prog_key key;
 };
 
-bool
+static bool
 blorp_ensure_sf_program_brw(struct blorp_batch *batch,
                             struct blorp_params *params)
 {
    struct blorp_context *blorp = batch->blorp;
+   const struct brw_compiler *compiler = blorp->compiler->brw;
    const struct brw_wm_prog_data *wm_prog_data = params->wm_prog_data;
    assert(params->wm_prog_data);
 
    /* Gfx6+ doesn't need a strips and fans program */
-   if (blorp->compiler->devinfo->ver >= 6)
+   if (compiler->devinfo->ver >= 6)
       return true;
 
    struct blorp_sf_key key = {
@@ -220,10 +221,10 @@ blorp_ensure_sf_program_brw(struct blorp_batch *batch,
    unsigned program_size;
 
    struct intel_vue_map vue_map;
-   brw_compute_vue_map(blorp->compiler->devinfo, &vue_map, slots_valid, false, 1);
+   brw_compute_vue_map(compiler->devinfo, &vue_map, slots_valid, false, 1);
 
    struct brw_sf_prog_data prog_data_tmp;
-   program = brw_compile_sf(blorp->compiler, mem_ctx, &key.key,
+   program = brw_compile_sf(compiler, mem_ctx, &key.key,
                             &prog_data_tmp, &vue_map, &program_size);
 
    bool result =
@@ -251,7 +252,7 @@ struct layer_offset_vs_key {
  * no real concept of "base instance", so we have to do it manually in a
  * vertex shader.
  */
-bool
+static bool
 blorp_params_get_layer_offset_vs_brw(struct blorp_batch *batch,
                                      struct blorp_params *params)
 {
@@ -329,4 +330,19 @@ blorp_params_get_layer_offset_vs_brw(struct blorp_batch *batch,
    return result;
 }
 
+void
+blorp_init_brw(struct blorp_context *blorp, void *driver_ctx,
+               struct isl_device *isl_dev, const struct brw_compiler *brw,
+               const struct blorp_config *config)
+{
+   blorp_init(blorp, driver_ctx, isl_dev, config);
+   assert(brw);
 
+   blorp->compiler->brw = brw;
+   blorp->compiler->compile_fs = blorp_compile_fs_brw;
+   blorp->compiler->compile_vs = blorp_compile_vs_brw;
+   blorp->compiler->compile_cs = blorp_compile_cs_brw;
+   blorp->compiler->ensure_sf_program = blorp_ensure_sf_program_brw;
+   blorp->compiler->params_get_layer_offset_vs =
+      blorp_params_get_layer_offset_vs_brw;
+}
