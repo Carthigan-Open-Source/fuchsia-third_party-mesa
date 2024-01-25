@@ -295,7 +295,7 @@ vk_device_init(struct vk_device *device,
                const VkDeviceCreateInfo *pCreateInfo,
                const VkAllocationCallbacks *alloc);
 
-#if !defined(USE_MAGMA)
+#if !defined(USE_MAGMA) && !defined(__Fuchsia__)
 static inline void
 vk_device_set_drm_fd(struct vk_device *device, int drm_fd)
 {

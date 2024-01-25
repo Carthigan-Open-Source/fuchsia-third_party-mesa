@@ -279,8 +279,16 @@ struct vk_sync_type {
                                    uint32_t handle);
 
    VkResult (*export_magma_handle)(struct vk_device *device,
-                                  struct vk_sync *sync,
-                                  uint32_t* handle_out);
+                                   struct vk_sync *sync,
+                                   uint32_t* handle_out);
+#elif defined(__Fuchsia__)
+   VkResult (*import_zircon_handle)(struct vk_device *device,
+                                    struct vk_sync *sync,
+                                    uint32_t handle);
+
+   VkResult (*export_zircon_handle)(struct vk_device *device,
+                                    struct vk_sync *sync,
+                                    uint32_t* handle_out);
 #endif
 };
 
@@ -379,6 +387,14 @@ VkResult MUST_CHECK vk_sync_import_magma_handle(struct vk_device *device,
 VkResult MUST_CHECK vk_sync_export_magma_handle(struct vk_device *device,
                                                 struct vk_sync *sync,
                                                 uint32_t *handle_out);
+#elif defined(__Fuchsia__)
+VkResult MUST_CHECK vk_sync_import_zircon_handle(struct vk_device *device,
+                                                 struct vk_sync *sync,
+                                                 uint32_t handle);
+
+VkResult MUST_CHECK vk_sync_export_zircon_handle(struct vk_device *device,
+                                                 struct vk_sync *sync,
+                                                 uint32_t *handle_out);
 #endif
 
 VkResult MUST_CHECK vk_sync_move(struct vk_device *device,
