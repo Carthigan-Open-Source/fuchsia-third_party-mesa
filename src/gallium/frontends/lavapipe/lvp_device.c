@@ -45,9 +45,10 @@
 #include "vulkan/vulkan_core.h"
 
 #if defined(VK_USE_PLATFORM_FUCHSIA)
-#include "lvp_fuchsia_memory.h"
 #include <zircon/process.h>
 #include <zircon/syscalls.h>
+#include "lvp_fuchsia_memory.h"
+#include "vulkan/runtime/vk_zircon_syncobj.h"
 #endif
 
 #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
@@ -201,6 +202,7 @@ static const struct vk_device_extension_table lvp_device_extensions_supported = 
    .GOOGLE_hlsl_functionality1            = true,
 #if defined(PIPE_MEMORY_FUCHSIA)
    .FUCHSIA_external_memory               = true,
+   .FUCHSIA_external_semaphore            = true,
 #endif
 };
 
@@ -270,9 +272,15 @@ lvp_physical_device_init(struct lvp_physical_device *device,
       device->drv_options[i] = device->pscreen->get_compiler_options(device->pscreen, PIPE_SHADER_IR_NIR, i);
 
    device->sync_timeline_type = vk_sync_timeline_get_type(&lvp_pipe_sync_type);
-   device->sync_types[0] = &lvp_pipe_sync_type;
-   device->sync_types[1] = &device->sync_timeline_type.sync;
-   device->sync_types[2] = NULL;
+   uint32_t st = 0;
+   device->sync_types[st++] = &lvp_pipe_sync_type;
+   device->sync_types[st++] = &device->sync_timeline_type.sync;
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   device->zircon_sync_type = vk_zircon_syncobj_get_type();
+   device->sync_types[st++] = &device->zircon_sync_type;
+#endif
+   device->sync_types[st] = NULL;
+   assert(st < MAX_SYNC_TYPES);
    device->vk.supported_sync_types = device->sync_types;
 
    device->max_images = device->pscreen->get_shader_param(device->pscreen, PIPE_SHADER_FRAGMENT, PIPE_SHADER_CAP_MAX_SHADER_IMAGES);
@@ -2537,6 +2545,16 @@ VKAPI_ATTR void VKAPI_CALL lvp_GetPhysicalDeviceExternalSemaphoreProperties(
    pExternalSemaphoreProperties->exportFromImportedHandleTypes = 0;
    pExternalSemaphoreProperties->compatibleHandleTypes = 0;
    pExternalSemaphoreProperties->externalSemaphoreFeatures = 0;
+
+#if VK_USE_PLATFORM_FUCHSIA
+   pExternalSemaphoreProperties->compatibleHandleTypes |=
+       VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
+   pExternalSemaphoreProperties->exportFromImportedHandleTypes |=
+       VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
+   pExternalSemaphoreProperties->externalSemaphoreFeatures |=
+       VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT |
+       VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+#endif
 }
 
 static const VkTimeDomainEXT lvp_time_domains[] = {

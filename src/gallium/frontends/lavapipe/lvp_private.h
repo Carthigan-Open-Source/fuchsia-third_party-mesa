@@ -86,6 +86,7 @@ extern "C" {
 #define MAX_PUSH_DESCRIPTORS 32
 #define MAX_DESCRIPTOR_UNIFORM_BLOCK_SIZE 4096
 #define MAX_PER_STAGE_DESCRIPTOR_UNIFORM_BLOCKS 8
+#define MAX_SYNC_TYPES   4
 
 #ifdef _WIN32
 #define lvp_printflike(a, b)
@@ -130,7 +131,10 @@ struct lvp_physical_device {
    uint32_t max_images;
 
    struct vk_sync_timeline_type sync_timeline_type;
-   const struct vk_sync_type *sync_types[3];
+#if VK_USE_PLATFORM_FUCHSIA
+   struct vk_sync_type zircon_sync_type;
+#endif
+   const struct vk_sync_type *sync_types[MAX_SYNC_TYPES];
 
    VkPhysicalDeviceLimits device_limits;
 
