@@ -58,7 +58,7 @@ static struct gbm_magma_device* magma_device(struct gbm_device* device)
 
 static struct gbm_magma_bo* magma_bo(struct gbm_bo* bo) { return (struct gbm_magma_bo*)bo; }
 
-/* TODO(fxbug.dev/91126) - support for all image formats */
+/* TODO(fxbug.dev/42172655) - support for all image formats */
 static int bytes_per_pixel() { return 4; }
 
 static int magma_is_format_supported(struct gbm_device* gbm, uint32_t format, uint32_t usage)
@@ -194,7 +194,7 @@ static struct gbm_bo* magma_bo_import(struct gbm_device* device, uint32_t type, 
       import_data.modifier = DRM_FORMAT_MOD_INVALID;
       break;
    }
-   /* TODO(fxbug.dev/91126) - support for GBM_BO_IMPORT_WL_BUFFER/GBM_BO_IMPORT_EGL_IMAGE */
+   /* TODO(fxbug.dev/42172655) - support for GBM_BO_IMPORT_WL_BUFFER/GBM_BO_IMPORT_EGL_IMAGE */
    default:
       LOG_VERBOSE("Unhandled import type: %u\n", type);
       return NULL;

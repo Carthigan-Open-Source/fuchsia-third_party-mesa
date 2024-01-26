@@ -1294,7 +1294,7 @@ if with_backend_magma
     magma_link_args,
     language : ['c', 'cpp'],
   )
-  # fxbug.dev/85197: don't use the optimized relocation format set by ChromiumOS as default;
+  # fxbug.dev/42166069: don't use the optimized relocation format set by ChromiumOS as default;
   # otherwise dynamic linking crashes when the Vulkan ICD is initialized by the container's loader.
   if meson.get_compiler('c').get_id() == 'clang'
     add_project_link_arguments(

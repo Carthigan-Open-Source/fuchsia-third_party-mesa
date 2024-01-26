@@ -255,7 +255,7 @@ vk_magma_syncobj_export_sync_file(struct vk_device *device,
    assert(false);
    return VK_ERROR_INVALID_EXTERNAL_HANDLE;
 #else
-   // TODO(fxbug.dev/67565) - currently we don't support export to sync files;
+   // TODO(fxbug.dev/42146493) - currently we don't support export to sync files;
    // failing here helps ANGLE avoid external fences for now.
    return VK_ERROR_UNKNOWN;
 #endif

@@ -152,7 +152,7 @@ void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offs
                    uint32_t flags)
 {
    /* The only expected flag is I915_MMAP_WC, which is ignored. */
-   /* TODO(fxbug.dev/132319): honor the I915_MMAP_WC flag. */
+   /* TODO(fxbug.dev/42082415): honor the I915_MMAP_WC flag. */
    assert((flags | I915_MMAP_WC) == I915_MMAP_WC);
 
    struct anv_magma_buffer* buffer_object = get_buffer_object(
