@@ -22,6 +22,8 @@
 import("../../../mesa.gni")
 import("//src/graphics/lib/magma/gnbuild/magma.gni")
 
+assert(is_fuchsia)
+
 declare_args() {
   # TODO(https://fxbug.dev/42146493) - remove once external sync FD extensions fully supported
   anv_enable_external_sync_fd = false
@@ -87,10 +89,6 @@ magma_vulkan_icd("vulkan_intel") {
     ]
   }
 
-  if (is_linux) {
-    deps += [ "//src/graphics/lib/magma/src/libmagma_virt" ]
-  }
-
   configs = [ ":vulkan_icd_config" ]
 }
 
@@ -102,11 +100,6 @@ mesa_source_set("vulkan_internal") {
     "$mesa_build_root/src/vulkan/wsi",
   ]
   cflags_cc = [ "-Wno-c++11-narrowing" ]
-
-  if (is_linux) {
-    # TODO(https://fxbug.dev/42082076): support flexible device path
-    defines = [ "DEV_GPU_PATH_OVERRIDE=\"/dev/magma0\"" ]
-  }
 
   public_configs = [
     ":vulkan_internal_config",
@@ -134,10 +127,6 @@ mesa_source_set("vulkan_internal") {
     "//src/graphics/drivers/msd-intel-gen/include",
     "//sdk/lib/magma_client:magma_headers",
   ]
-
-  if (is_linux) {
-    deps += [ "//third_party/wayland:client" ]
-  }
 
   sources = [
     "$target_gen_dir/anv_entrypoints.c",

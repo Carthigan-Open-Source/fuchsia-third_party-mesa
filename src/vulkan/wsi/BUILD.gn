@@ -95,17 +95,5 @@ mesa_source_set("wsi") {
 
   include_dirs = [ "$target_gen_dir" ]
 
-  if (is_linux) {
-    public_deps += [ "wayland" ]
-    sources += [
-      "wsi_common_drm.c",
-      "wsi_common_wayland.c",
-      "wsi_common_wayland.h",
-    ]
-    defines = [
-      "VK_USE_PLATFORM_WAYLAND_KHR=1",
-      "USE_MAGMA=1"
-    ]
-  }
   configs = [ "//build/config:Wno-conversion" ]
 }
