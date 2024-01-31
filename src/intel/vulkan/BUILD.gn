@@ -110,7 +110,7 @@ mesa_source_set("vulkan_internal") {
 
   public_configs = [
     ":vulkan_internal_config",
-    "$mesa_build_root/src/vulkan/runtime:config",
+    "$mesa_build_root/src/vulkan/runtime:magma_config",
   ]
 
   deps = [
@@ -197,7 +197,7 @@ template("vulkan_gen8") {
 
     configs = [
       ":vulkan_internal_config",
-      "$mesa_build_root/src/vulkan/runtime:config",
+      "$mesa_build_root/src/vulkan/runtime:magma_config",
     ]
 
     sources = [
