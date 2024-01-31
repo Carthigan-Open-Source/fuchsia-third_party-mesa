@@ -647,6 +647,6 @@ vk_common_GetSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
    return VK_SUCCESS;
 }
 
-#else /* Zircon */
+#else  /* Zircon */
 #endif  /* defined(USE_MAGMA) */
-#endif /* defined(__Fuchsia__) */
+#endif  /* defined(__Fuchsia__) */

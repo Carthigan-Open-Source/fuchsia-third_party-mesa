@@ -95,7 +95,6 @@ config("lavapipe_config") {
 mesa_source_set("lavapipe") {
   public_deps = [
     "$mesa_build_root/src/compiler",
-    "$mesa_build_root/src/vulkan/wsi",
   ]
 
   public_configs = [ ":lavapipe_config" ]
@@ -107,9 +106,17 @@ mesa_source_set("lavapipe") {
     "$mesa_build_root/src/gallium/auxiliary",
     "$mesa_build_root/src/gallium/auxiliary/pipe-loader:pipe-loader-llvmpipe",
     "$mesa_build_root/src/util",
-    "$mesa_build_root/src/vulkan/runtime",
     "$mesa_build_root/src/vulkan/util",
   ]
+
+  if(target_os == "fuchsia") {
+    public_deps += [ "$mesa_build_root/src/vulkan/wsi:stub" ]
+    deps += [ "$mesa_build_root/src/vulkan/runtime:zircon" ]
+  } else {
+    public_deps += [ "$mesa_build_root/src/vulkan/wsi" ]
+    deps += [ "$mesa_build_root/src/vulkan/runtime" ]
+  }
+
 
   sources = [
     # target.c is not used by our sibling meson.build, but rather by

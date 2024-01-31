@@ -22,25 +22,103 @@
 import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
-config("config") {
+config("common") {
   include_dirs = [
     "$target_gen_dir",
+    # Needed because generated vk_dispatch_trampolines.h includes 'vulkan/util/vk_dispatch_table.h'
+    "$target_gen_dir/../..",
     ".",
+    "$mesa_build_root/src/vulkan",
+    "$mesa_build_root/src/vulkan/util",
+    "$mesa_build_root/include",
   ]
+}
 
+config("magma_config") {
+  configs = [ ":common" ]
   defines = [ "USE_MAGMA=1" ]
 }
 
-mesa_source_set("runtime") {
-  public_configs = [ ":config" ]
+runtime_headers = [
+  "vk_buffer.h",
+  "vk_command_buffer.h",
+  "vk_command_pool.h",
+  "vk_debug_report.h",
+  "vk_debug_utils.h",
+  "vk_deferred_operation.h",
+  "vk_descriptor_set_layout.h",
+  "vk_descriptor_update_template.h",
+  "vk_descriptors.h",
+  "vk_device.h",
+  "vk_fence.h",
+  "vk_framebuffer.h",
+  "vk_graphics_state.h",
+  "vk_image.h",
+  "vk_instance.h",
+  "vk_log.h",
+  "vk_nir.h",
+  "vk_object.h",
+  "vk_physical_device.h",
+  "vk_pipeline.h",
+  "vk_pipeline_cache.h",
+  "vk_pipeline_layout.h",
+  "vk_queue.h",
+  "vk_sampler.h",
+  "vk_semaphore.h",
+  "vk_shader_module.h",
+  "vk_standard_sample_locations.h",
+  "vk_sync.h",
+  "vk_sync_binary.h",
+  "vk_sync_dummy.h",
+  "vk_sync_timeline.h",
+]
 
+runtime_sources = [
+    "vk_buffer.c",
+    "vk_cmd_copy.c",
+    "vk_cmd_enqueue.c",
+    "vk_command_buffer.c",
+    "vk_command_pool.c",
+    "vk_debug_report.c",
+    "vk_debug_utils.c",
+    "vk_deferred_operation.c",
+    "vk_descriptor_set_layout.c",
+    "vk_descriptor_update_template.c",
+    "vk_descriptors.c",
+    "vk_device.c",
+    "vk_fence.c",
+    "vk_framebuffer.c",
+    "vk_graphics_state.c",
+    "vk_image.c",
+    "vk_instance.c",
+    "vk_log.c",
+    "vk_nir.c",
+    "vk_object.c",
+    "vk_object.h",
+    "vk_physical_device.c",
+    "vk_pipeline.c",
+    "vk_pipeline_cache.c",
+    "vk_pipeline_layout.c",
+    "vk_queue.c",
+    "vk_render_pass.c",
+    "vk_sampler.c",
+    "vk_semaphore.c",
+    "vk_shader_module.c",
+    "vk_standard_sample_locations.c",
+    "vk_sync.c",
+    "vk_sync_binary.c",
+    "vk_sync_dummy.c",
+    "vk_sync_timeline.c",
+    "vk_synchronization2.c",
+]
+
+runtime_public_deps = [
+  "$mesa_build_root/include:c_compat",
+  "$mesa_build_root/include:vulkan",
+]
+
+mesa_source_set("generated") {
   public_deps = [
-    "$mesa_build_root/include:c_compat",
-    "$mesa_build_root/include:vulkan",
-    "//sdk/lib/magma_client:magma_headers",
-  ]
-
-  deps = [
     ":vk_cmd_enqueue_entrypoints",
     ":vk_cmd_queue",
     ":vk_common_entrypoints",
@@ -49,93 +127,41 @@ mesa_source_set("runtime") {
     "$mesa_build_root/src/compiler/nir",
     "$mesa_build_root/src/util",
     "$mesa_build_root/src/vulkan/util",
-    "//sdk/lib/magma_client:magma_headers",
   ]
+}
 
-  include_dirs = [
-    # Needed because generated vk_dispatch_trampolines.h includes 'vulkan/util/vk_dispatch_table.h'
-    "$target_gen_dir/../..",
-  ]
+mesa_source_set("runtime") {
+  public_configs = [ ":magma_config" ]
+
+  deps = [ ":generated" ]
+  public_deps = runtime_public_deps + [ "//sdk/lib/magma_client:magma_headers" ]
 
   sources = [
     "$target_gen_dir/vk_cmd_enqueue_entrypoints.c",
-    "$target_gen_dir/vk_cmd_enqueue_entrypoints.h",
     "$target_gen_dir/vk_cmd_queue.c",
-    "$target_gen_dir/vk_cmd_queue.h",
     "$target_gen_dir/vk_common_entrypoints.c",
-    "$target_gen_dir/vk_common_entrypoints.h",
     "$target_gen_dir/vk_dispatch_trampolines.c",
-    "$target_gen_dir/vk_dispatch_trampolines.h",
     "$target_gen_dir/vk_physical_device_features.c",
-    "vk_buffer.c",
-    "vk_buffer.h",
-    "vk_cmd_copy.c",
-    "vk_cmd_enqueue.c",
-    "vk_command_buffer.c",
-    "vk_command_buffer.h",
-    "vk_command_pool.c",
-    "vk_command_pool.h",
-    "vk_debug_report.c",
-    "vk_debug_report.h",
-    "vk_debug_utils.c",
-    "vk_debug_utils.h",
-    "vk_deferred_operation.c",
-    "vk_deferred_operation.h",
-    "vk_descriptor_set_layout.c",
-    "vk_descriptor_set_layout.h",
-    "vk_descriptor_update_template.c",
-    "vk_descriptor_update_template.h",
-    "vk_descriptors.c",
-    "vk_descriptors.h",
-    "vk_device.c",
-    "vk_device.h",
-    "vk_fence.c",
-    "vk_fence.h",
-    "vk_framebuffer.c",
-    "vk_framebuffer.h",
-    "vk_graphics_state.c",
-    "vk_graphics_state.h",
-    "vk_image.c",
-    "vk_image.h",
-    "vk_instance.c",
-    "vk_instance.h",
-    "vk_log.c",
-    "vk_log.h",
     "vk_magma_syncobj.c",
-    "vk_magma_syncobj.h",
-    "vk_nir.c",
-    "vk_nir.h",
-    "vk_object.c",
-    "vk_object.h",
-    "vk_physical_device.c",
-    "vk_physical_device.h",
-    "vk_pipeline.c",
-    "vk_pipeline.h",
-    "vk_pipeline_cache.c",
-    "vk_pipeline_cache.h",
-    "vk_pipeline_layout.c",
-    "vk_pipeline_layout.h",
-    "vk_queue.c",
-    "vk_queue.h",
-    "vk_render_pass.c",
-    "vk_sampler.c",
-    "vk_sampler.h",
-    "vk_semaphore.c",
-    "vk_semaphore.h",
-    "vk_shader_module.c",
-    "vk_shader_module.h",
-    "vk_standard_sample_locations.c",
-    "vk_standard_sample_locations.h",
-    "vk_sync.c",
-    "vk_sync.h",
-    "vk_sync_binary.c",
-    "vk_sync_binary.h",
-    "vk_sync_dummy.c",
-    "vk_sync_dummy.h",
-    "vk_sync_timeline.c",
-    "vk_sync_timeline.h",
-    "vk_synchronization2.c",
-  ]
+    "vk_magma_syncobj.h"
+  ] + runtime_sources + runtime_headers
+
+  configs = [ "//build/config:Wno-strict-prototypes" ]
+}
+
+mesa_source_set("zircon") {
+  public_configs = [ ":common" ]
+
+  deps = [ ":generated" ]
+  public_deps = runtime_public_deps
+
+  sources = [
+    "$target_gen_dir/vk_cmd_enqueue_entrypoints.c",
+    "$target_gen_dir/vk_cmd_queue.c",
+    "$target_gen_dir/vk_common_entrypoints.c",
+    "$target_gen_dir/vk_dispatch_trampolines.c",
+    "$target_gen_dir/vk_physical_device_features.c",
+  ] + runtime_sources + runtime_headers
 
   configs = [ "//build/config:Wno-strict-prototypes" ]
 }
