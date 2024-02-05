@@ -69,7 +69,7 @@ int getZirconProtectionFlags(unsigned Flags)
 
 LavapipeMemoryMapper::LavapipeMemoryMapper()
 {
-    auto client_end_or = component::Connect<fuchsia_vulkan_loader::Loader>();
+    const zx::result client_end_or = component::Connect<fuchsia_vulkan_loader::Loader>();
     if (client_end_or.is_error()) {
         fprintf(stderr, "LavapipeMemoryMapper failed to connect to Vulkan Loader: %s\n",
                 client_end_or.status_string());
@@ -84,7 +84,7 @@ LavapipeMemoryMapper::LavapipeMemoryMapper()
         return;
     }
 
-    vmex_ = std::move(result.value().resource);
+    vmex_ = std::move(result.value()->resource);
     if (!vmex_) {
         fprintf(stderr, "LavapipeMemoryMapper VMEX request succeeded but it is NULL!\n");
     }
