@@ -273,7 +273,7 @@ anv_SetBufferCollectionBufferConstraintsFUCHSIA(VkDevice vk_device,
    status = magma_sysmem_connection_create_buffer_constraints(sysmem_connection,
                                                               &format_constraints, &constraints);
    if (status != MAGMA_STATUS_OK)
-      return VK_ERROR_OUT_OF_HOST_MEMORY;
+      return ANV_MAGMA_DRET(VK_ERROR_OUT_OF_HOST_MEMORY);
 
    status =
        magma_buffer_collection_set_constraints2(buffer_collection->buffer_collection, constraints);
@@ -281,7 +281,7 @@ anv_SetBufferCollectionBufferConstraintsFUCHSIA(VkDevice vk_device,
    magma_buffer_constraints_release2(constraints);
 
    if (status != MAGMA_STATUS_OK)
-      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+      return ANV_MAGMA_DRET(VK_ERROR_FORMAT_NOT_SUPPORTED);
 
    return VK_SUCCESS;
 }
