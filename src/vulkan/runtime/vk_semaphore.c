@@ -581,6 +581,7 @@ vk_common_GetSemaphoreFdKHR(VkDevice _device,
 #endif /* !defined(_WIN32) */
 
 #if defined(__Fuchsia__)
+#if defined(USE_MAGMA)
 
 VkResult
 vk_common_ImportSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
@@ -646,4 +647,6 @@ vk_common_GetSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
    return VK_SUCCESS;
 }
 
+#else /* Zircon */
+#endif  /* defined(USE_MAGMA) */
 #endif /* defined(__Fuchsia__) */
