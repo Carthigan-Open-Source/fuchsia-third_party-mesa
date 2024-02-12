@@ -59,6 +59,26 @@ mesa_python_action("wsi_entrypoints") {
   ]
 }
 
+# For non-Linux platforms.
+mesa_source_set("stub") {
+  public_configs = [ ":wsi_config" ]
+  public_deps = [ "$mesa_build_root/src/vulkan/util" ]
+  deps = [
+    ":wsi_entrypoints",
+    "$mesa_build_root/src/util:headers",
+  ]
+  sources = [
+    "$target_gen_dir/wsi_common_entrypoints.c",
+    "$target_gen_dir/wsi_common_entrypoints.h",
+    "wsi_common.c",
+    "wsi_common.h",
+  ]
+
+  include_dirs = [ "$target_gen_dir", "$mesa_build_root/src/vulkan/runtime" ]
+
+  configs = [ "//build/config:Wno-conversion" ]
+}
+
 mesa_source_set("wsi") {
   public_configs = [ ":wsi_config" ]
   public_deps = [ "$mesa_build_root/src/vulkan/util" ]
