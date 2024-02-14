@@ -51,6 +51,9 @@ vk_magma_syncobj_init(struct vk_device *device,
    magma_status_t status;
    if (initial_value && initial_value != 1) {
       assert((initial_value >> 32) == 0);
+
+      // |initial_value| has been overloaded such that the Zircon handle
+      // is passed through it which in turn is passed to the import below.
       status = magma_connection_import_semaphore2(
          device->magma_connection->connection,
          (uint32_t)initial_value, /*flags=*/0, &sobj->semaphore, &sobj->id);
