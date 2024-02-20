@@ -366,8 +366,7 @@ with_backend_magma = _backend.contains('magma')
 
 if with_backend_magma
   if get_option('magma-gfxstream')
-      gfxstream_proj = subproject('gfxstream')
-      dep_magma = gfxstream_proj.get_variable('lib_magma_gfxstream_dep')
+    dep_magma = dependency('magma')
   else
     # If magma not found in the sysroot, assume it's a subproject
     dep_magma = dependency('libmagma_virt', required: false)
