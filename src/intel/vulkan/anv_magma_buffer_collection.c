@@ -802,9 +802,7 @@ VkResult anv_memory_params_from_buffer_collection(VkDevice vk_device,
    if (status != MAGMA_STATUS_OK)
       return ANV_MAGMA_DRET(VK_ERROR_DEVICE_LOST);
    uint32_t coherency_domain;
-   if (status == MAGMA_STATUS_OK) {
-      status = magma_collection_info_get_coherency_domain(collection_info, &coherency_domain);
-   }
+   status = magma_collection_info_get_coherency_domain(collection_info, &coherency_domain);
    magma_collection_info_release(collection_info);
 
    if (status != MAGMA_STATUS_OK)
