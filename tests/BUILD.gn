@@ -37,7 +37,7 @@ executable("mesa_unit_tests") {
   sources = [ "main.cc" ]
 
   deps = [
-    "$magma_build_root/src/libmagma",
+    "//src/graphics/lib/magma/src/libmagma",
     "$mesa_build_root/src/util/tests/futex",
     "$mesa_build_root/src/util/tests/inflight_list",
     "$mesa_build_root/src/util/tests/os_dirent",
@@ -54,7 +54,7 @@ executable("mesa_integration_tests") {
   sources = [ "main.cc" ]
 
   deps = [
-    "$magma_build_root/src/libmagma",
+    "//src/graphics/lib/magma/src/libmagma",
     "$mesa_build_root/src/util/tests/magma_wait",
     "//third_party/googletest:gtest",
   ]

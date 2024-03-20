@@ -67,7 +67,7 @@ mesa_source_set("common") {
     # Don't depend on libmagma here, do that on executable targets only
     "$mesa_build_root/src:sha1",
     "$mesa_build_root/src/util",
-    "$msd_intel_gen_build_root/include",
+    "//src/graphics/drivers/msd-intel-gen/include",
     "//sdk/lib/magma_client:magma_headers",
   ]
 

@@ -19,7 +19,7 @@ mesa_source_set("gbm_src") {
   ]
 
   deps = [
-    "$magma_build_root/src/libmagma_virt",
+    "//src/graphics/lib/magma/src/libmagma_virt",
   ]
 
   cflags_c = [ "-Wno-strict-prototypes" ]

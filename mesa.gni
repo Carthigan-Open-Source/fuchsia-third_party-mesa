@@ -20,7 +20,6 @@
 # IN THE SOFTWARE.
 
 import("//build/python/python_binary.gni")
-import("//src/graphics/lib/magma/gnbuild/magma.gni")
 import("//third_party/mako/py_srcs.gni")
 
 mesa_build_root = "//third_party/mesa"
