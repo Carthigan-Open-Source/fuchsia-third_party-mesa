@@ -19,7 +19,6 @@
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 # IN THE SOFTWARE.
 
-import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
 config("config_util") {
@@ -73,8 +72,7 @@ mesa_python_action("gen_enum_to_str") {
 
   script = "gen_enum_to_str.py"
 
-  inputs =
-      [ "$mesa_build_root/src/vulkan/registry/vk.xml" ] + third_party_mako_srcs
+  inputs = [ "$mesa_build_root/src/vulkan/registry/vk.xml" ]
 
   args = [
     "--xml",
@@ -96,7 +94,7 @@ mesa_python_action("vk_dispatch_table") {
     "vk_extensions.py",
     "$mesa_build_root/src/vulkan/registry/vk.xml",
     "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
-  ] + third_party_mako_srcs
+  ]
 
   args = [
     "--xml",
@@ -116,8 +114,7 @@ mesa_python_action("vk_extensions") {
 
   script = "vk_extensions_gen.py"
 
-  inputs =
-      [ "vk_extensions.py", "$mesa_build_root/src/vulkan/registry/vk.xml" ] + third_party_mako_srcs
+  inputs = [ "vk_extensions.py", "$mesa_build_root/src/vulkan/registry/vk.xml" ]
 
   args = [
     "--xml",

@@ -19,7 +19,6 @@
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 # IN THE SOFTWARE.
 
-import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
 mesa_source_set("gallivm") {
@@ -463,8 +462,7 @@ mesa_python_action("tr_util_gen") {
 
   script = "driver_trace/enums2names.py"
 
-  inputs = [ "$mesa_build_root/src/gallium/include/pipe/p_defines.h" ] +
-           third_party_mako_srcs
+  inputs = [ "$mesa_build_root/src/gallium/include/pipe/p_defines.h" ]
 
   args = [
     rebase_path("$mesa_build_root", root_build_dir) +

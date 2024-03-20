@@ -19,7 +19,6 @@
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 # IN THE SOFTWARE.
 
-import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
 config("ds_config") {
@@ -63,7 +62,6 @@ mesa_python_action("gen_tracepoints") {
   ]
 
   inputs = [ "//third_party/mesa/src/util/perf/u_trace.py" ]
-  inputs += third_party_mako_srcs
 
   args = [
     "-p",

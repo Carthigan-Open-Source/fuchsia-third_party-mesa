@@ -21,6 +21,7 @@
 
 import("//build/python/python_binary.gni")
 import("//src/graphics/lib/magma/gnbuild/magma.gni")
+import("//third_party/mako/py_srcs.gni")
 
 mesa_build_root = "//third_party/mesa"
 
@@ -137,7 +138,9 @@ template("mesa_python_stdout_to_file_action") {
   }
 }
 
-# Executes a python script with PYTHONPATH=${magma_python_path}
+mako_python_path = rebase_path("//third_party/mako")
+
+# Executes a python script with PYTHONPATH=${mako_python_path}
 #
 # Parameters
 # Same as for action().
@@ -156,7 +159,7 @@ template("mesa_python_action") {
 
     args = [
       rebase_path(python_exe_src, root_build_dir),
-      magma_python_path,
+      mako_python_path,
 
       # path to write stdout to, which we don't need.
       "/dev/stdout",
@@ -170,9 +173,10 @@ template("mesa_python_action") {
       invoker.script,
 
       # Some file that we can use as a signal that the other files
-      # in magma_python_path have changed.
-      "${magma_python_path}/doc/build/changelog.rst",
-    ]
+      # in mako_python_path have changed.
+      "${mako_python_path}/doc/build/changelog.rst",
+    ] + third_party_mako_srcs
+
     if (defined(invoker.inputs)) {
       inputs += invoker.inputs
     }

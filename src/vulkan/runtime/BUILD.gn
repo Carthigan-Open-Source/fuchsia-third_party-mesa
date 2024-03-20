@@ -19,7 +19,6 @@
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 # IN THE SOFTWARE.
 
-import("//third_party/mako/py_srcs.gni")
 import("../../../mesa.gni")
 
 config("common") {
@@ -175,11 +174,11 @@ mesa_python_action("vk_cmd_queue") {
   script = "$mesa_build_root/src/vulkan/util/vk_cmd_queue_gen.py"
 
   inputs = [
-             "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
-             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
-             "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
-             "$mesa_build_root/src/vulkan/registry/vk.xml",
-           ] + third_party_mako_srcs
+    "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
+    "$mesa_build_root/src/vulkan/util/vk_extensions.py",
+    "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
+    "$mesa_build_root/src/vulkan/registry/vk.xml",
+  ]
 
   args = [
     "--xml",
@@ -204,11 +203,11 @@ mesa_python_action("vk_common_entrypoints") {
   script = "$mesa_build_root/src/vulkan/util/vk_entrypoints_gen.py"
 
   inputs = [
-             "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
-             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
-             "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
-             "$mesa_build_root/src/vulkan/registry/vk.xml",
-           ] + third_party_mako_srcs
+    "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
+    "$mesa_build_root/src/vulkan/util/vk_extensions.py",
+    "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
+    "$mesa_build_root/src/vulkan/registry/vk.xml",
+  ]
 
   args = [
     "--xml",
@@ -237,11 +236,11 @@ mesa_python_action("vk_cmd_enqueue_entrypoints") {
   script = "$mesa_build_root/src/vulkan/util/vk_entrypoints_gen.py"
 
   inputs = [
-             "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
-             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
-             "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
-             "$mesa_build_root/src/vulkan/registry/vk.xml",
-           ] + third_party_mako_srcs
+    "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
+    "$mesa_build_root/src/vulkan/util/vk_extensions.py",
+    "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
+    "$mesa_build_root/src/vulkan/registry/vk.xml",
+  ]
 
   args = [
     "--xml",
@@ -272,11 +271,11 @@ mesa_python_action("vk_dispatch_trampolines") {
   script = "$mesa_build_root/src/vulkan/util/vk_dispatch_trampolines_gen.py"
 
   inputs = [
-             "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
-             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
-             "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
-             "$mesa_build_root/src/vulkan/registry/vk.xml",
-           ] + third_party_mako_srcs
+    "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
+    "$mesa_build_root/src/vulkan/util/vk_extensions.py",
+    "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
+    "$mesa_build_root/src/vulkan/registry/vk.xml",
+  ]
 
   args = [
     "--xml",
@@ -296,8 +295,7 @@ mesa_python_action("vk_physical_device_features") {
 
   script = "$mesa_build_root/src/vulkan/runtime/vk_physical_device_features.py"
 
-  inputs =
-      [ "$mesa_build_root/src/vulkan/registry/vk.xml" ] + third_party_mako_srcs
+  inputs = [ "$mesa_build_root/src/vulkan/registry/vk.xml" ]
 
   args = [
     "--xml",

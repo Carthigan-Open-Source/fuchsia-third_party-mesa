@@ -20,7 +20,6 @@
 # IN THE SOFTWARE.
 
 import("../../../mesa.gni")
-import("//third_party/mako/py_srcs.gni")
 
 config("wsi_config") {
   include_dirs = [
@@ -38,11 +37,11 @@ mesa_python_action("wsi_entrypoints") {
   script = "$mesa_build_root/src/vulkan/util/vk_entrypoints_gen.py"
 
   inputs = [
-             "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
-             "$mesa_build_root/src/vulkan/util/vk_extensions.py",
-             "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
-             "$mesa_build_root/src/vulkan/registry/vk.xml",
-           ] + third_party_mako_srcs
+    "$mesa_build_root/src/vulkan/util/vk_dispatch_table_gen.py",
+    "$mesa_build_root/src/vulkan/util/vk_extensions.py",
+    "$mesa_build_root/src/vulkan/util/vk_entrypoints.py",
+    "$mesa_build_root/src/vulkan/registry/vk.xml",
+  ]
 
   args = [
     "--xml",
