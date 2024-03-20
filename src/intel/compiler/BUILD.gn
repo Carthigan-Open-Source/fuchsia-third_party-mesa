@@ -183,6 +183,6 @@ mesa_python_stdout_to_file_action("gen_brw_nir_trig_workarounds") {
   libraries = [ "//third_party/mako" ]
   args = [
     "--import-path",
-    "$magma_python_path:" + rebase_path("$mesa_build_root/src/compiler/nir"),
+    rebase_path("$mesa_build_root/src/compiler/nir"),
   ]
 }

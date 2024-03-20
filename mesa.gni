@@ -114,6 +114,11 @@ template("mesa_python_stdout_to_file_action") {
            "${py_binary_target} should only have one output")
     py_binary = py_binary[0]
     sources = [ py_binary ]
+    if (defined(invoker.sources)) {
+      # invoker.sources needed here for scripts that import at runtime
+      # (eg brw_nir_trig_workarounds.py)
+      sources += invoker.sources
+    }
 
     # Ensure scripts can import other scripts in the same directory
     # Note - I'm not sure why the ../ is necessary.
