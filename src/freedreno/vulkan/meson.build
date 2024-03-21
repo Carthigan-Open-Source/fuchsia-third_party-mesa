@@ -110,6 +110,8 @@ endif
 if freedreno_kmds.contains('magma')
   tu_flags += '-DTU_HAS_MAGMA'
   tu_deps += dep_magma
+  tu_deps += idep_u_magma
+  libtu_files += files('tu_knl_magma.cc')
 endif
 
 tu_tracepoints = custom_target(

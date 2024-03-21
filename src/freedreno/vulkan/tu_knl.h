@@ -200,6 +200,7 @@ VkResult tu_knl_drm_msm_load(struct tu_instance *instance,
 VkResult tu_knl_drm_virtio_load(struct tu_instance *instance,
                                 int fd, struct _drmVersion *version,
                                 struct tu_physical_device **out);
+VkResult tu_knl_magma_load(struct tu_instance *instance, int fd);
 
 VkResult
 tu_enumerate_devices(struct vk_instance *vk_instance);
