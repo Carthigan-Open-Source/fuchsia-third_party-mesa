@@ -253,7 +253,6 @@ mesa_source_set("util") {
       "os_dirent_fuchsia.cpp",
     ]
     deps += [
-      "$mesa_build_root/src/os",
       "//sdk/lib/syslog/structured_backend",
       "//sdk/lib/zxio",
       "//zircon/system/ulib/zx",
@@ -286,10 +285,20 @@ mesa_source_set("util") {
 mesa_source_set("magma_util") {
   public_deps = [
     ":util",
+    "$mesa_build_root/src/os",
     "$mesa_build_root/src/util/magma",
   ]
 
   defines = [ "USE_MAGMA=1" ]
+
+  public_configs = [ ":util_public_config" ]
+}
+
+mesa_source_set("zircon_util") {
+  public_deps = [
+    ":util",
+    "$mesa_build_root/src/os:zircon_os",
+  ]
 
   public_configs = [ ":util_public_config" ]
 }
