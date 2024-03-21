@@ -22,11 +22,19 @@
 
 #include "util/libdrm.h"
 
+#if DETECT_OS_FUCHSIA
+#include <limits.h>
+#include "util/fuchsia/fuchsia.h"
+#endif
+
 #include "tu_device.h"
 #include "tu_knl.h"
 #include "tu_queue.h"
 #include "tu_rmv.h"
 
+#if defined(TU_HAS_MAGMA)
+#include "util/magma/u_magma.h"
+#endif
 
 VkResult
 tu_bo_init_new_explicit_iova(struct tu_device *dev,
@@ -347,6 +355,60 @@ tu_enumerate_devices(struct vk_instance *vk_instance)
    VkResult result = tu_knl_kgsl_load(instance, fd);
    if (result != VK_SUCCESS) {
       close(fd);
+      return result;
+   }
+
+   if (TU_DEBUG(STARTUP))
+      mesa_logi("Found compatible device '%s'.", path);
+
+   return result;
+#elif defined(TU_HAS_MAGMA)
+   struct tu_instance *instance =
+      container_of(vk_instance, struct tu_instance, vk);
+
+   magma_handle_t dir_channel = 0;
+#if DETECT_OS_FUCHSIA
+   if (!fuchsia_open(MAGMA_DEVICE_NAMESPACE, &dir_channel)) {
+      mesa_loge("fuchsia_open(%s) failed", MAGMA_DEVICE_NAMESPACE);
+      return VK_SUCCESS;
+   }
+#endif
+
+   uint32_t device_path_count = 1;
+   uint32_t device_path_size = PATH_MAX;
+   char* device_paths = reinterpret_cast<char*>(calloc(device_path_count, device_path_size));
+
+   magma_status_t status = magma_enumerate_devices(MAGMA_DEVICE_NAMESPACE, dir_channel,
+      &device_path_count, device_path_size, device_paths);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_loge("magma_enumerate_devices failed: %d", status);
+      free(device_paths);
+      return VK_SUCCESS;
+   }
+
+   VkResult result = VK_ERROR_INCOMPATIBLE_DRIVER;
+   char* path = device_paths;
+   for (uint32_t i = 0; i < device_path_count; i++) {
+      char* path = device_paths + i * device_path_size;
+      mesa_logd("Opening magma device at: %s", path);
+
+      int fd = u_magma_open(path);
+      if (fd < 0) {
+         mesa_loge("Unable to open device: %s", path);
+         result = VK_ERROR_INCOMPATIBLE_DRIVER;
+         break;
+      }
+
+      // Always takes ownership of fd (closes on error)
+      result = tu_knl_magma_load(instance, fd);
+      if (result == VK_SUCCESS) {
+         break;
+      }
+   }
+
+   free(device_paths);
+
+   if (result != VK_SUCCESS) {
       return result;
    }
 
