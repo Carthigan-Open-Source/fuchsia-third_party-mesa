@@ -49,6 +49,10 @@
 #include <vndk/hardware_buffer.h>
 #endif
 
+#ifdef TU_HAS_MAGMA
+#include "util/magma/u_magma.h"
+#endif
+
 uint64_t os_page_size = 4096;
 
 static int
@@ -1661,7 +1665,11 @@ tu_physical_device_finish(struct tu_physical_device *device)
    tu_wsi_finish(device);
 #endif
 
+#ifdef TU_HAS_MAGMA
+   u_magma_close(device->local_fd);
+#else
    close(device->local_fd);
+#endif
    if (device->master_fd != -1)
       close(device->master_fd);
 
