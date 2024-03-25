@@ -8,20 +8,33 @@
 
 #include "tu_device.h"
 #include "tu_knl.h"
+#include "tu_util.h"
 #include "util/magma/u_magma.h"
+#include <util/log.h>
+
+static constexpr char* kLogTag = "tu_knl_magma";
 
 static VkResult
 knl_device_init(struct tu_device *dev)
 {
-   // Nothing to do.
+   magma_status_t status = magma_device_create_connection(u_magma_device_from_fd(dev->physical_device->local_fd), &dev->vk.magma_connection);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_ERROR, kLogTag, "magma_device_create_connection failed: %d", status);
+      return VK_ERROR_INITIALIZATION_FAILED;
+   }
+
+   mesa_log(MESA_LOG_INFO, kLogTag, "created magma connection");
+
+   // Just copy the fd, device has no ownership
+   dev->fd = dev->physical_device->local_fd;
+
    return VK_SUCCESS;
 }
 
 static void
 knl_device_finish(struct tu_device *dev)
 {
-   // Nothing to do.
-   tu_stub();
+   // Magma connection released by vulkan runtime.
 }
 
 static int
@@ -50,14 +63,23 @@ knl_submitqueue_new(struct tu_device *dev,
                      int priority,
                      uint32_t *queue_id)
 {
-   tu_stub();
+   if (priority > 0) {
+      tu_finishme("magma submitqueue non-zero priority");
+   }
+
+   magma_status_t status = magma_connection_create_context(dev->vk.magma_connection, queue_id);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_context failed: %d", status);
+      return -1;
+   }
+
    return 0;
 }
 
 static void
 knl_submitqueue_close(struct tu_device *dev, uint32_t queue_id)
 {
-    tu_stub();
+   magma_connection_release_context(dev->vk.magma_connection, queue_id);
 }
 
 static VkResult
