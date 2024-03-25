@@ -8,20 +8,33 @@
 
 #include "tu_device.h"
 #include "tu_knl.h"
+#include "tu_util.h"
 #include "util/magma/u_magma.h"
+#include <util/log.h>
+
+static constexpr char* kLogTag = "tu_knl_magma";
 
 static VkResult
 knl_device_init(struct tu_device *dev)
 {
-   // Nothing to do.
+   magma_status_t status = magma_device_create_connection(u_magma_device_from_fd(dev->physical_device->local_fd), &dev->vk.magma_connection);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_ERROR, kLogTag, "magma_device_create_connection failed: %d", status);
+      return VK_ERROR_INITIALIZATION_FAILED;
+   }
+
+   mesa_log(MESA_LOG_INFO, kLogTag, "created magma connection");
+
+   // Just copy the fd, device has no ownership
+   dev->fd = dev->physical_device->local_fd;
+
    return VK_SUCCESS;
 }
 
 static void
 knl_device_finish(struct tu_device *dev)
 {
-   // Nothing to do.
-   tu_stub();
+   // Magma connection released by vulkan runtime.
 }
 
 static int
@@ -50,14 +63,37 @@ knl_submitqueue_new(struct tu_device *dev,
                      int priority,
                      uint32_t *queue_id)
 {
-   tu_stub();
+   // We are given `priority` as a value from [0-2] where lower is more
+   // important.
+   magma_priority_t magma_priority = MAGMA_PRIORITY_MEDIUM;
+   switch (priority) {
+      case 0:
+         magma_priority = MAGMA_PRIORITY_HIGH;
+         break;
+      case 1:
+         magma_priority = MAGMA_PRIORITY_MEDIUM;
+         break;
+      case 2:
+         magma_priority = MAGMA_PRIORITY_LOW;
+         break;
+      default:
+         mesa_log(MESA_LOG_ERROR, kLogTag, "Unknown priority seen: %d", priority);
+   }
+
+   magma_status_t status = magma_connection_create_context2(
+      dev->vk.magma_connection, magma_priority, queue_id);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_context2 failed: %d", status);
+      return -1;
+   }
+
    return 0;
 }
 
 static void
 knl_submitqueue_close(struct tu_device *dev, uint32_t queue_id)
 {
-    tu_stub();
+   magma_connection_release_context(dev->vk.magma_connection, queue_id);
 }
 
 static VkResult
@@ -190,7 +226,7 @@ tu_knl_magma_load(struct tu_instance *instance, int fd)
    device->has_set_iova = true;
    device->va_start = va_start;
    device->va_size = va_size;
-   device->submitqueue_priority_count = 1;
+   device->submitqueue_priority_count = 3;
    device->has_cached_coherent_memory = false;
    device->heap.size = tu_get_system_heap_size(device);
    device->heap.used = 0u;
