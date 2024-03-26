@@ -11,8 +11,44 @@
 #include "tu_util.h"
 #include "util/magma/u_magma.h"
 #include <util/log.h>
+#include <util/magma/u_magma_map.h>
+#include <util/magma/u_magma_mmap.h>
 
 static constexpr char* kLogTag = "tu_knl_magma";
+
+struct scope_lock {
+   scope_lock(mtx_t* mutex) : mutex_(mutex) { mtx_lock(mutex_); }
+
+   ~scope_lock() {
+      if (mutex_) {
+         mtx_unlock(mutex_);
+      }
+   }
+
+   mtx_t* mutex_ = nullptr;
+};
+
+struct tu_magma_buffer {
+   magma_buffer_t buffer_ = 0;
+   magma_buffer_id_t buffer_id_ = 0;
+};
+
+// Returns a 32bit handle referencing the buffer instance (thread safe).
+static uint32_t
+get_handle(struct u_magma_map* map, tu_magma_buffer* buffer)
+{
+   uint64_t object = reinterpret_cast<uintptr_t>(buffer);
+   return u_magma_map_get(map, object);
+}
+
+// Returns a buffer instance corresponding to the given handle.
+static tu_magma_buffer*
+lookup_handle(struct u_magma_map* map, uint32_t handle) {
+   tu_magma_buffer* buffer = nullptr;
+   uint64_t* object_ptr = reinterpret_cast<uintptr_t*>(&buffer);
+   bool found = u_magma_map_query(map, handle, object_ptr);
+   return found ? buffer : nullptr;
+}
 
 static VkResult
 knl_device_init(struct tu_device *dev)
@@ -23,7 +59,9 @@ knl_device_init(struct tu_device *dev)
       return VK_ERROR_INITIALIZATION_FAILED;
    }
 
-   mesa_log(MESA_LOG_INFO, kLogTag, "created magma connection");
+   u_magma_map_init(&dev->magma_buffer_map);
+
+   mesa_logd("created magma connection");
 
    // Just copy the fd, device has no ownership
    dev->fd = dev->physical_device->local_fd;
@@ -35,6 +73,7 @@ static void
 knl_device_finish(struct tu_device *dev)
 {
    // Magma connection released by vulkan runtime.
+   u_magma_map_release(&dev->magma_buffer_map);
 }
 
 static int
@@ -82,18 +121,196 @@ knl_submitqueue_close(struct tu_device *dev, uint32_t queue_id)
    magma_connection_release_context(dev->vk.magma_connection, queue_id);
 }
 
+static void
+knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
+{
+   mesa_logd("knl_bo_finish gem_handle %u", bo->gem_handle);
+
+   if (!p_atomic_dec_zero(&bo->refcnt))
+      return;
+
+   tu_magma_buffer* buffer = lookup_handle(&dev->magma_buffer_map, bo->gem_handle);
+   assert(buffer);
+
+   {
+      uint32_t gem_handle = bo->gem_handle;
+      bo->gem_handle = 0;
+      u_magma_map_put(&dev->magma_buffer_map, gem_handle);
+   }
+
+   // Release the vma after releasing the buffer so if another thread reuses the address,
+   // the system driver will see the release first.
+   magma_connection_release_buffer(dev->vk.magma_connection, buffer->buffer_);
+
+   util_vma_heap_free(&dev->vma, bo->iova, bo->size);
+
+   vk_free(&dev->instance->vk.alloc, buffer);
+}
+
+static VkResult
+allocate_userspace_iova(struct tu_device *dev,
+                        magma_buffer_t magma_buffer,
+                        uint64_t size,
+                        enum tu_bo_alloc_flags flags,
+                        uint64_t *iova)
+{
+   {
+      scope_lock lock(&dev->vma_mutex);
+
+      dev->vma.alloc_high = false;
+
+      const uint64_t kAlignment = os_page_size;
+      *iova = util_vma_heap_alloc(&dev->vma, size, kAlignment);
+
+      if (!*iova) {
+         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+      }
+   }
+
+   const uint64_t kMapFlags = MAGMA_MAP_FLAG_READ |
+      ((flags & TU_BO_ALLOC_GPU_READ_ONLY) ? 0 : MAGMA_MAP_FLAG_WRITE);
+   constexpr uint64_t kOffset = 0;
+
+   magma_status_t status = magma_connection_map_buffer(dev->vk.magma_connection, *iova,
+      magma_buffer, kOffset, size, kMapFlags);
+
+   if (status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_map_buffer failed: %d", status);
+      util_vma_heap_free(&dev->vma, *iova, size);
+
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+
+   return VK_SUCCESS;
+}
+
+static VkResult
+tu_bo_init(struct tu_device *dev,
+           struct tu_bo *bo,
+           uint32_t gem_handle,
+           magma_buffer_t magma_buffer,
+           uint64_t size,
+           enum tu_bo_alloc_flags flags,
+           const char *name)
+{
+   assert(dev->physical_device->has_set_iova);
+
+   uint64_t iova = 0;
+   VkResult result = allocate_userspace_iova(dev, magma_buffer, size, flags, &iova);
+   if (result != VK_SUCCESS) {
+      return result;
+   }
+
+   name = tu_debug_bos_add(dev, size, name);
+
+   {
+      scope_lock lock(&dev->bo_mutex);
+
+      uint32_t idx = dev->bo_count++;
+
+      // TODO: add to bo_list for use as resources on command submission
+      *bo = (struct tu_bo) {
+         .gem_handle = gem_handle,
+         .size = size,
+         .iova = iova,
+         .name = name,
+         .refcnt = 1,
+         .bo_list_idx = idx,
+      };
+   }
+
+   return VK_SUCCESS;
+}
+
 static VkResult
 knl_bo_init(struct tu_device *dev,
             struct vk_object_base *base,
-             struct tu_bo **out_bo,
-             uint64_t size,
-             uint64_t client_iova,
-             VkMemoryPropertyFlags mem_property,
-             enum tu_bo_alloc_flags flags,
-             const char *name)
+            struct tu_bo **out_bo,
+            uint64_t size,
+            uint64_t client_iova,
+            VkMemoryPropertyFlags mem_property,
+            enum tu_bo_alloc_flags flags,
+            const char *name)
 {
-    tu_stub();
-    return VK_ERROR_INITIALIZATION_FAILED;
+   assert((flags & TU_BO_ALLOC_REPLAYABLE) == 0);
+   assert(!client_iova);
+
+   magma_buffer_t magma_buffer = {};
+   magma_buffer_id_t magma_buffer_id = {};
+   uint64_t actual_size = 0;
+
+   magma_status_t status = magma_connection_create_buffer(dev->vk.magma_connection,
+      size, &actual_size, &magma_buffer, &magma_buffer_id);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_buffer failed: %d", status);
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+
+   // No support for cached memory yet.
+   assert((mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) == 0);
+
+   // Important to set the cache policy immediately after creating the buffer
+   // in order to support magma-on-drm; there, the kernel ioctl to create a gem
+   // object requires the cache policy, so the buffer isn't fully created until
+   // after this step.
+   magma_buffer_set_cache_policy(magma_buffer, MAGMA_CACHE_POLICY_WRITE_COMBINING);
+
+   magma_buffer_set_name(magma_buffer, name);
+
+   auto buffer = (tu_magma_buffer *)vk_alloc(&dev->instance->vk.alloc,
+      sizeof(tu_magma_buffer), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+
+   buffer->buffer_ = magma_buffer;
+   buffer->buffer_id_ = magma_buffer_id;
+
+   uint32_t gem_handle = get_handle(&dev->magma_buffer_map, buffer);
+
+   struct tu_bo* bo = tu_device_lookup_bo(dev, gem_handle);
+   assert(bo && bo->gem_handle == 0);
+
+   memset(bo, 0, sizeof(*bo));
+
+   VkResult result = tu_bo_init(dev, bo, gem_handle, buffer->buffer_, size, flags, name);
+   if (result != VK_SUCCESS) {
+      knl_bo_finish(dev, bo);
+      return result;
+   }
+
+   *out_bo = bo;
+
+   mesa_logd("knl_bo_init gem_handle %u id %lu", bo->gem_handle, buffer->buffer_id_);
+
+   return result;
+}
+
+static VkResult
+knl_bo_map(struct tu_device *dev, struct tu_bo *bo, void *placed_addr)
+{
+   assert(!placed_addr);
+
+   if (bo->map) {
+      return VK_SUCCESS;
+   }
+
+   tu_magma_buffer* buffer = lookup_handle(&dev->magma_buffer_map,
+      bo->gem_handle);
+   assert(buffer);
+
+   magma_handle_t magma_handle = {};
+   magma_status_t status = magma_buffer_get_handle(buffer->buffer_, &magma_handle);
+   assert(status == MAGMA_STATUS_OK);
+
+   void *map = u_magma_mmap_handle(magma_handle, /*offset=*/0, bo->size);
+
+   close(magma_handle);
+
+   if (map == MAP_FAILED) {
+      return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
+   }
+
+   bo->map = map;
+
+   return VK_SUCCESS;
 }
 
 static VkResult
@@ -114,21 +331,8 @@ knl_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo)
    return -0;
 }
 
-static VkResult
-knl_bo_map(struct tu_device *dev, struct tu_bo *bo, void *placed_addr)
-{
-    tu_stub();
-    return VK_SUCCESS;
-}
-
 static void
 knl_bo_allow_dump(struct tu_device *dev, struct tu_bo *bo)
-{
-    tu_stub();
-}
-
-static void
-knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
 {
     tu_stub();
 }

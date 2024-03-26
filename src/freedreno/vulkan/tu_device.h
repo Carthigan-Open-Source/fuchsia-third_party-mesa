@@ -24,6 +24,11 @@
 #include "util/vma.h"
 #include "util/u_vector.h"
 
+#ifdef TU_HAS_MAGMA
+#include <lib/magma/magma.h>
+#include <util/magma/u_magma_map.h>
+#endif
+
 /* queue types */
 #define TU_QUEUE_GENERAL 0
 
@@ -408,6 +413,10 @@ struct tu_device
 
 #ifdef TU_HAS_VIRTIO
    struct tu_virtio_device *vdev;
+#endif
+
+#ifdef TU_HAS_MAGMA
+   struct u_magma_map magma_buffer_map;
 #endif
 
    uint32_t submit_count;
