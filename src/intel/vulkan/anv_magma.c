@@ -151,8 +151,8 @@ void anv_gem_close(struct anv_device* device, uint32_t gem_handle)
 void* anv_gem_mmap(struct anv_device* device, uint32_t gem_handle, uint64_t offset, uint64_t size,
                    uint32_t flags)
 {
-   /* The only expected flag is I915_MMAP_WC, which is ignored. */
-   /* TODO(fxbug.dev/42082415): honor the I915_MMAP_WC flag. */
+   // The only expected flag is I915_MMAP_WC, which is ignored.
+   // TODO(https://fxbug.dev/42082415): honor the I915_MMAP_WC flag.
    assert((flags | I915_MMAP_WC) == I915_MMAP_WC);
 
    struct anv_magma_buffer* buffer_object = get_buffer_object(
@@ -203,9 +203,7 @@ int anv_gem_set_caching(struct anv_device* device, uint32_t gem_handle, uint32_t
    return 0;
 }
 
-/**
- * On error, \a timeout_ns holds the remaining time.
- */
+// On error, \a timeout_ns holds the remaining time.
 int anv_gem_wait(struct anv_device* device, uint32_t gem_handle, int64_t* timeout_ns)
 {
    struct anv_connection* connection = get_anv_connection(device->vk.magma_connection);

@@ -36,7 +36,7 @@
 using llvm::sys::MemoryBlock;
 using llvm::sys::Process;
 
-/* TODO(b/321122796): Replace fprintf() with Mesa-idiomatic logging. */
+// TODO(https://fxbug.dev/321122796): Replace fprintf() with Mesa-idiomatic logging.
 
 namespace {
 
@@ -58,7 +58,7 @@ int getZirconProtectionFlags(unsigned Flags)
    case llvm::sys::Memory::MF_EXEC:
       return ZX_VM_FLAG_PERM_EXECUTE;
    default:
-      /* TODO(b/321122796): use Mesa-idiomatic logging. */
+      // TODO(https://fxbug.dev/321122796): use Mesa-idiomatic logging.
       llvm_unreachable("Illegal memory protection flag specified!");
    }
    // Provide a default return value as required by some compilers.
@@ -150,7 +150,7 @@ LavapipeMemoryMapper::allocateMappedMemory(llvm::SectionMemoryManager::Allocatio
         }
     }
 
-    /* If anything below here fails, delete the VMO before returning to avoid leakage. */
+    // If anything below here fails, delete the VMO before returning to avoid leakage.
     zx::vmo VMO_raii(VMO);
 
     const char* vmo_name = "[lavapipe-llvm]";

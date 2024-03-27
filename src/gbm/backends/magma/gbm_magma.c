@@ -58,7 +58,7 @@ static struct gbm_magma_device* magma_device(struct gbm_device* device)
 
 static struct gbm_magma_bo* magma_bo(struct gbm_bo* bo) { return (struct gbm_magma_bo*)bo; }
 
-/* TODO(fxbug.dev/42172655) - support for all image formats */
+// TODO(https://fxbug.dev/42172655) - support for all image formats
 static int bytes_per_pixel() { return 4; }
 
 static int magma_is_format_supported(struct gbm_device* gbm, uint32_t format, uint32_t usage)
@@ -100,12 +100,11 @@ static struct gbm_bo* magma_bo_create(struct gbm_device* device, uint32_t width,
       return NULL;
    }
 
-   /* DRM formats match GBM formats */
+   // DRM formats match GBM formats
    uint32_t drm_format = format;
 
-   /* gbm_bo_create_with_modifiers doesn't let the user specify usage, so if modifiers are
-    * provided we assume the user may want their buffer to be presentable.
-    */
+   // gbm_bo_create_with_modifiers doesn't let the user specify usage, so if modifiers are
+   // provided we assume the user may want their buffer to be presentable.
    bool presentable = (usage & GBM_BO_USE_SCANOUT) || (count > 0);
 
    magma_image_create_info_t create_info = {
@@ -194,7 +193,7 @@ static struct gbm_bo* magma_bo_import(struct gbm_device* device, uint32_t type, 
       import_data.modifier = DRM_FORMAT_MOD_INVALID;
       break;
    }
-   /* TODO(fxbug.dev/42172655) - support for GBM_BO_IMPORT_WL_BUFFER/GBM_BO_IMPORT_EGL_IMAGE */
+   // TODO(https://fxbug.dev/42172655) - support for GBM_BO_IMPORT_WL_BUFFER/GBM_BO_IMPORT_EGL_IMAGE
    default:
       LOG_VERBOSE("Unhandled import type: %u\n", type);
       return NULL;
@@ -347,7 +346,7 @@ static void* magma_bo_map(struct gbm_bo* bo, uint32_t x, uint32_t y, uint32_t wi
    size_t offset = y * bo->v0.stride + x * bytes_per_pixel();
    size_t length = (height - 1) * bo->v0.stride + width * bytes_per_pixel();
 
-   /* Don't pass offset to mmap because it must be page aligned */
+   // Don't pass offset to mmap because it must be page aligned
    void* addr = mmap(NULL, offset + length, map_flags, MAP_SHARED, fd, 0 /*offset*/);
 
    close(fd);

@@ -316,7 +316,7 @@ get_device_extensions(const struct anv_physical_device *device,
       .EXT_index_type_uint8                  = true,
       .EXT_inline_uniform_block              = true,
       .EXT_line_rasterization                = true,
-#if !defined(USE_MAGMA) // TODO(fxbug.dev/42082629)
+#if !defined(USE_MAGMA) // TODO(https://fxbug.dev/42082629)
       /* Enable the extension only if we have support on both the local &
        * system memory
        */
@@ -2780,7 +2780,7 @@ void anv_GetPhysicalDeviceProperties2(
          break;
       }
 
-#if !defined(USE_MAGMA) // TODO(fxbug.dev/42082629)
+#if !defined(USE_MAGMA) // TODO(https://fxbug.dev/42082629)
       case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT: {
          VkPhysicalDevicePCIBusInfoPropertiesEXT *properties =
             (VkPhysicalDevicePCIBusInfoPropertiesEXT *)ext;
@@ -4320,7 +4320,7 @@ VkResult anv_AllocateMemory(
              fd_info->handleType ==
                VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
 
-      /* TODO(fxbug.dev/42154140) - don't pass size once lseek is available */
+      /* TODO(https://fxbug.dev/42154140) - don't pass size once lseek is available */
       result = anv_device_import_bo_with_size(device, fd_info->fd, aligned_alloc_size, alloc_flags,
                                     client_address, &mem->bo);
       if (result != VK_SUCCESS)
@@ -4366,8 +4366,8 @@ VkResult anv_AllocateMemory(
 
       // The uint32_t isn't a unique handle per object, so the cache
       // lookup in the import will always fail.
-      // TODO(fxbug.dev/42079792) - get a unique id for this object and use that as the cache key;
-      // then clients will be able to import a buffer more than once.
+      // TODO(https://fxbug.dev/42079792) - get a unique id for this object and use that as the
+      // cache key; then clients will be able to import a buffer more than once.
       uint32_t buffer;
       uint64_t import_size;
       int status = anv_gem_import_fuchsia_buffer(
@@ -4414,8 +4414,8 @@ VkResult anv_AllocateMemory(
 
       // The uint32_t isn't a unique handle per object, so the cache
       // lookup in the import will always fail.
-      // TODO(fxbug.dev/42079792) - get a unique id for this object and use that as the cache key;
-      // then clients will be able to import a buffer more than once.
+      // TODO(https://fxbug.dev/42079792) - get a unique id for this object and use that as the
+      // cache key; then clients will be able to import a buffer more than once.
       uint32_t buffer;
       uint64_t import_size;
       int status = anv_gem_import_fuchsia_buffer(device, handle, &buffer, &import_size);
@@ -4477,7 +4477,7 @@ VkResult anv_AllocateMemory(
       if (image->magma_linux.is_external && !image->magma_linux.gem_handle) {
          uint64_t drm_format = 0;
          switch (image->vk.format) {
-            /* TODO(fxbug.dev/42151277) - proper SRGB handling */
+            /* TODO(https://fxbug.dev/42151277) - proper SRGB handling */
             case VK_FORMAT_R8G8B8A8_UNORM:
             case VK_FORMAT_R8G8B8A8_SRGB:
                drm_format = DRM_FORMAT_ABGR8888;

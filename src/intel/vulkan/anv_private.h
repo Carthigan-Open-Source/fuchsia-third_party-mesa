@@ -1364,7 +1364,7 @@ VkResult anv_device_import_bo(struct anv_device *device, int fd,
                               enum anv_bo_alloc_flags alloc_flags,
                               uint64_t client_address,
                               struct anv_bo **bo);
-/* TODO(fxbug.dev/42154140) - don't pass size once lseek is available */
+/* TODO(https://fxbug.dev/42154140) - don't pass size once lseek is available */
 VkResult anv_device_import_bo_with_size(struct anv_device *device, int fd, uint64_t import_size,
                               enum anv_bo_alloc_flags alloc_flags,
                               uint64_t client_address,

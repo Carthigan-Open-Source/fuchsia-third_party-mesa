@@ -267,7 +267,7 @@ intel_gem_create_context_engines(int fd,
    return 0;
 }
 
-/* TODO(fxbug.dev/42083241): replace this stub with a functioning implementation. */
+// TODO(https://fxbug.dev/42083241): replace this stub with a functioning implementation.
 bool intel_gem_read_render_timestamp(int fd, uint64_t *value)
 {
    *value = 0;

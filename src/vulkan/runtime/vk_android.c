@@ -139,8 +139,8 @@ vk_common_QueueSignalReleaseImageANDROID(VkQueue _queue,
                                                         &get_fd, &tmp_fd);
       if (result != VK_SUCCESS) {
 #if defined(USE_MAGMA)
-         // TODO(fxbug.dev/42146493) - just skip this synchronization until magma
-         // semaphore export supports sync files.
+         /* TODO(https://fxbug.dev/42146493) - just skip this synchronization until magma
+            semaphore export supports sync files. */
          return VK_SUCCESS;
 #endif
          if (fd >= 0)

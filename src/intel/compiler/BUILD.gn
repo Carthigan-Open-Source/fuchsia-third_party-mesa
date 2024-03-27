@@ -47,7 +47,7 @@ config("warnings") {
     "-Wno-write-strings",
     "-Wno-unused-but-set-variable",
 
-    # TODO(fxbug.dev/42084851): Remove -Wno-unknown-warning-option after the next Clang roll.
+    # TODO(https://fxbug.dev/42084851): Remove -Wno-unknown-warning-option after the next Clang roll.
     "-Wno-unknown-warning-option",
     "-Wno-vla-cxx-extension",
   ]

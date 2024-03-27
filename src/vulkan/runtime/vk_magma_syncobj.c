@@ -120,7 +120,7 @@ vk_magma_syncobj_wait_many(struct vk_device *device,
 {
    assert((wait_flags & VK_SYNC_WAIT_PENDING) == 0);
 
-   /* Syncobj timeouts are signed */
+   // Syncobj timeouts are signed
    abs_timeout_ns = MIN2(abs_timeout_ns, (uint64_t)INT64_MAX);
 
    STACK_ARRAY(magma_semaphore_t, semaphores, wait_count);
@@ -258,7 +258,7 @@ vk_magma_syncobj_export_sync_file(struct vk_device *device,
    assert(false);
    return VK_ERROR_INVALID_EXTERNAL_HANDLE;
 #else
-   // TODO(fxbug.dev/42146493) - currently we don't support export to sync files;
+   // TODO(https://fxbug.dev/42146493) - currently we don't support export to sync files;
    // failing here helps ANGLE avoid external fences for now.
    return VK_ERROR_UNKNOWN;
 #endif

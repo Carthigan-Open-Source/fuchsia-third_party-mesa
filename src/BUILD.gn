@@ -87,7 +87,7 @@ config("common_config") {
     defines += [ "DEBUG=1" ]
   }
 
-  # TODO(fxbug.dev/42077149) fix these warnings and remove the -Wno*
+  # TODO(https://fxbug.dev/42077149) fix these warnings and remove the -Wno*
   cflags = [
     "-Wno-missing-field-initializers",
     "-Wno-initializer-overrides",
@@ -115,7 +115,7 @@ config("common_config") {
     "-Wno-int-in-bool-context",
     "-Wno-conversion",
     "-Wno-deprecated-anon-enum-enum-conversion",
-    # TODO(fxbug.dev/42055484): Fix the warning below and remove -Wno-deprecated-builtins:
+    # TODO(https://fxbug.dev/42055484): Fix the warning below and remove -Wno-deprecated-builtins:
     # src/compiler/glsl/list.h:58:4: error: builtin __has_trivial_destructor is deprecated.
     "-Wno-unknown-warning-option",
     "-Wno-deprecated-builtins",

@@ -219,7 +219,7 @@ mesa_source_set("util") {
     "u_mm.c",
     "u_mm.h",
 
-    # TODO(b/301509045): enable Perfetto support.
+    # TODO(https://fxbug.dev/301509045): enable Perfetto support.
     # "u_perfetto.c",
     # "u_perfetto.h",
     "u_pointer.h",

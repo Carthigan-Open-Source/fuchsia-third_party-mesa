@@ -340,9 +340,10 @@ wsi_configure_native_image(const struct wsi_swapchain *chain,
    if (num_modifier_lists == 0) {
       /* If we don't have modifiers, fall back to the legacy "scanout" flag */
 #if USE_MAGMA
-      // TODO(fxbug.dev/42143708) - this workaround forces Y tiling because
-      // wayland bridge assumes it, for best performance in the default
-      // composition case.
+      /* TODO(https://fxbug.dev/42143708) - this workaround forces Y tiling because
+         wayland bridge assumes it, for best performance in the default
+         composition case.
+      */
       info->wsi.scanout = false;
 #else
       info->wsi.scanout = true;

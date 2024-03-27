@@ -1617,7 +1617,7 @@ anv_image_init_from_create_info(struct anv_device *device,
    if (external_create_info) {
       uint64_t drm_format = 0;
       switch (pCreateInfo->format) {
-         /* TODO(fxbug.dev/42151277) - proper SRGB handling */
+         // TODO(https://fxbug.dev/42151277) - proper SRGB handling
          case VK_FORMAT_R8G8B8A8_UNORM:
          case VK_FORMAT_R8G8B8A8_SRGB:
             drm_format = DRM_FORMAT_ABGR8888;

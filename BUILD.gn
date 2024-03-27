@@ -54,10 +54,10 @@ config("build_config") {
   }
 }
 
-# TODO(b/321122796): temporary, this should be replaced by `//src/lib/llvm:LLVMHeader_config` at
-# some point, once that one uses platform-specific headers, not just the ${host_platform} ones.
-# This also works around a versioning problem: the sandbox version of LLVM used by Mesa is newer
-# than the prebuilt headers.
+# TODO(https://fxbug.dev/321122796): temporary, this should be replaced by
+# `//src/lib/llvm:LLVMHeader_config` at some point, once that one uses platform-specific headers,
+# not just the ${host_platform} ones.  This also works around a versioning problem: the sandbox
+# version of LLVM used by Mesa is newer than the prebuilt headers.
 config("LLVMHeader_config") {
   cflags = [ "-isystem" + rebase_path("//prebuilt/third_party/llvm/${current_platform}/include",
                                       root_build_dir) ]

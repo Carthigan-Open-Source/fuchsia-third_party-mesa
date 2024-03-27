@@ -231,7 +231,7 @@ os_get_total_physical_memory(uint64_t *size)
    const long phys_pages = sysconf(_SC_PHYS_PAGES);
    const long page_size = sysconf(_SC_PAGE_SIZE);
 
-   /* TODO(fxbug.dev/42072376) - remove when starnix supported */
+   /* TODO(https://fxbug.dev/42072376) - remove when starnix supported */
 #if DETECT_OS_ANDROID
    if (phys_pages <= 0) {
       /* Assume 8GB */
@@ -299,7 +299,7 @@ os_get_available_system_memory(uint64_t *size)
       return false;
 
    char *str = strstr(meminfo, "MemAvailable:");
-   /* TODO(fxbug.dev/42072376) - remove when starnix supported */
+   /* TODO(https://fxbug.dev/42072376) - remove when starnix supported */
 #if DETECT_OS_ANDROID
    if (!str) {
       /* Assume 4 GB */

@@ -120,7 +120,7 @@ mesa_source_set("gallivm") {
   deps = [
     ":gen",
     "$mesa_build_root/src/compiler/nir",
-    # TODO(b/321122796):
+    # TODO(https://fxbug.dev/321122796):
     # These are for marking JIT memory as executable in lp_bld_fuchsia_memory_mapper.cpp.
     # Perhaps this functionality should be moved into a separate target?
     "//sdk/fidl/fuchsia.vulkan.loader:fuchsia.vulkan.loader_cpp",
