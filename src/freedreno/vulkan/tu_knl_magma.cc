@@ -12,7 +12,9 @@
 #include "tu_knl.h"
 #include "tu_util.h"
 #include "util/magma/u_magma.h"
-#include <util/log.h>
+#include "util/log.h"
+#include "vk_magma_syncobj.h"
+
 #include <util/magma/u_magma_map.h>
 #include <util/magma/u_magma_mmap.h>
 
@@ -52,6 +54,9 @@ lookup_handle(struct u_magma_map* map, uint32_t handle) {
    return found ? buffer : nullptr;
 }
 
+// Notifications currently unused.
+static void notification_callback(void* context) {}
+
 static VkResult
 knl_device_init(struct tu_device *dev)
 {
@@ -62,6 +67,10 @@ knl_device_init(struct tu_device *dev)
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_device_create_connection failed: %d", status);
       return VK_ERROR_INITIALIZATION_FAILED;
    }
+
+   dev->vk.magma_connection.notification_channel =
+      magma_connection_get_notification_channel_handle(dev->vk.magma_connection.connection);
+   dev->vk.magma_connection.notification_callback = notification_callback;
 
    u_magma_map_init(&dev->magma_buffer_map);
 
@@ -411,10 +420,13 @@ knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
       assert(queue->device->implicit_sync_bo_count == 0);
 
       uint32_t magma_resource_count = queue->device->bo_count;
+      uint32_t wait_count = vk_submit->wait_count;
+      uint32_t signal_count = vk_submit->signal_count;
 
       void* tmp_alloc = vk_zalloc(&queue->device->vk.alloc,
          magma_resource_count * sizeof(magma_exec_resource_t) +
-         magma_command_count * sizeof(magma_exec_command_buffer_t),
+         magma_command_count * sizeof(magma_exec_command_buffer_t) +
+         (wait_count + signal_count) * sizeof(uint64_t),
          8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
       if (!tmp_alloc) {
          return VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -423,6 +435,7 @@ knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
       auto magma_resources = static_cast<magma_exec_resource_t*>(tmp_alloc);
       auto magma_command_buffers = reinterpret_cast<magma_exec_command_buffer_t*>(
          magma_resources + magma_resource_count);
+      auto semaphore_ids = reinterpret_cast<uint64_t*>(magma_command_buffers + magma_command_count);
 
       for (uint32_t i = 0; i < queue->device->bo_count; i++) {
          tu_magma_buffer* buffer = lookup_handle(&queue->device->magma_buffer_map,
@@ -464,14 +477,26 @@ knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
          }
       }
 
+      uint32_t semaphore_index = 0;
+      for (uint32_t i = 0; i < wait_count; i++) {
+         vk_magma_syncobj* syncobj = vk_sync_as_magma_syncobj(vk_submit->waits[i].sync);
+         semaphore_ids[semaphore_index] = syncobj->id;
+         semaphore_index++;
+      }
+      for (uint32_t i = 0; i < signal_count; i++) {
+         vk_magma_syncobj* syncobj = vk_sync_as_magma_syncobj(vk_submit->signals[i].sync);
+         semaphore_ids[semaphore_index] = syncobj->id;
+         semaphore_index++;
+      }
+
       magma_command_descriptor_t command_desc = {
          .resource_count = magma_resource_count,
          .command_buffer_count = magma_command_count,
-         .wait_semaphore_count = 0,
-         .signal_semaphore_count = 0,
+         .wait_semaphore_count = wait_count,
+         .signal_semaphore_count = signal_count,
          .resources = magma_resources,
          .command_buffers = magma_command_buffers,
-         .semaphore_ids = nullptr,
+         .semaphore_ids = semaphore_ids,
          .flags = 0,
       };
 
@@ -562,12 +587,10 @@ tu_knl_magma_load(struct tu_instance *instance, int fd)
    device->heap.size = tu_get_system_heap_size(device);
    device->heap.used = 0u;
    device->heap.flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
-
-   // TODO: hook into magma sync objs
-   //device->timeline_type = vk_sync_timeline_get_type(&vk_kgsl_sync_type);
-   device->sync_types[0] = NULL;
-   device->sync_types[1] = NULL;
-   device->sync_types[2] = NULL;
+   device->syncobj_type = vk_magma_syncobj_get_type();
+   device->sync_types[0] = &device->syncobj_type;
+   device->sync_types[1] = nullptr;
+   device->sync_types[2] = nullptr;
 
    instance->knl = &magma_drm_knl_funcs;
 
