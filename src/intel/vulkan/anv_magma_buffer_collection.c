@@ -437,12 +437,12 @@ VkResult anv_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
       const struct anv_physical_device* physical_device = device->physical;
       const struct intel_device_info* devinfo = &physical_device->info;
       const struct anv_format* anv_format = anv_get_format(format);
-      if (has_format_modifier) {
+      if (format_modifier == MAGMA_FORMAT_MODIFIER_LINEAR) {
          pProperties->formatFeatures = get_image_format_features(devinfo, format, anv_format,
-                                                                     VK_IMAGE_TILING_OPTIMAL, NULL);
+                                                                 VK_IMAGE_TILING_LINEAR, NULL);
       } else {
          pProperties->formatFeatures = get_image_format_features(devinfo, format, anv_format,
-                                                                     VK_IMAGE_TILING_LINEAR, NULL);
+                                                                 VK_IMAGE_TILING_OPTIMAL, NULL);
       }
    }
 
