@@ -375,7 +375,11 @@ struct tu_device
    struct util_vma_heap vma;
 
    /* bo list for submits: */
+#ifdef TU_HAS_MAGMA
+   struct tu_bo** submit_bo_list;
+#else
    struct drm_msm_gem_submit_bo *submit_bo_list;
+#endif
    /* map bo handles to bo list index: */
    uint32_t submit_bo_count, submit_bo_list_size;
    /* bo list for dumping: */
