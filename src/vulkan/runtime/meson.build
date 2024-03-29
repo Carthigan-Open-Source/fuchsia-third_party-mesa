@@ -65,7 +65,8 @@ if with_platform_android
 endif
 
 if with_vk_magma
-  vulkan_lite_runtime_deps += dep_magma
+  vulkan_lite_runtime_files += files('vk_magma_syncobj.c', 'vk_magma_syncobj.h')
+  vulkan_lite_runtime_deps += idep_u_magma
 endif
 
 if host_machine.system() == 'fuchsia'

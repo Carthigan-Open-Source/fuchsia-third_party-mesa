@@ -293,8 +293,8 @@ vk_device_finish(struct vk_device *device)
 #endif /* DETECT_OS_ANDROID */
 
 #if defined(USE_MAGMA)
-   if (device->magma_connection) {
-      magma_connection_release(device->magma_connection);
+   if (device->magma_connection.connection) {
+      magma_connection_release(device->magma_connection.connection);
    }
 #endif
 

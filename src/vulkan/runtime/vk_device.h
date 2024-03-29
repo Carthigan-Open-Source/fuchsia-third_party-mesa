@@ -102,6 +102,16 @@ struct vk_device_memory_report {
    void *data;
 };
 
+#if defined(USE_MAGMA)
+struct vk_magma_connection {
+   magma_connection_t connection;
+   magma_handle_t notification_channel;
+
+   /* A callback to service the notification channel while waiting for syncobjs. */
+   void (*notification_callback)(void* context);
+};
+#endif
+
 /** Base struct for VkDevice */
 struct vk_device {
    struct vk_object_base base;
@@ -246,7 +256,7 @@ struct vk_device {
                                       struct vk_sync **sync_out);
 
 #if defined(USE_MAGMA)
-   magma_connection_t magma_connection;
+   struct vk_magma_connection magma_connection;
 #endif
    /* Set by vk_device_set_drm_fd() */
    struct util_sync_provider *sync;
