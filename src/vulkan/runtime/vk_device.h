@@ -95,6 +95,18 @@ enum vk_queue_submit_mode {
    VK_QUEUE_SUBMIT_MODE_THREADED_ON_DEMAND,
 };
 
+#if defined(USE_MAGMA)
+struct vk_magma_connection {
+   magma_connection_t connection;
+   magma_handle_t notification_channel;
+
+   /* A callback to service the notification channel while waiting for syncobjs.
+    * The context should be the enclosing struct vk_magma_connection.
+    */
+   void (*notification_callback)(void* context);
+};
+#endif
+
 /** Base struct for VkDevice */
 struct vk_device {
    struct vk_object_base base;
@@ -197,7 +209,7 @@ struct vk_device {
                                       struct vk_sync **sync_out);
 
 #if defined(USE_MAGMA)
-   magma_connection_t magma_connection;
+   struct vk_magma_connection magma_connection;
 #else
    /* Set by vk_device_set_drm_fd() */
    int drm_fd;

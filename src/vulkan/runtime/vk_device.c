@@ -150,7 +150,7 @@ vk_device_init(struct vk_device *device,
    list_inithead(&device->queues);
 
 #if defined(USE_MAGMA)
-   device->magma_connection = 0;
+   // Members of vk_magma_connection already cleared
 #else
    device->drm_fd = -1;
 #endif
@@ -224,8 +224,8 @@ vk_device_finish(struct vk_device *device)
 #endif /* DETECT_OS_ANDROID */
 
 #if defined(USE_MAGMA)
-   if (device->magma_connection) {
-      magma_connection_release(device->magma_connection);
+   if (device->magma_connection.connection) {
+      magma_connection_release(device->magma_connection.connection);
    }
 #endif
 

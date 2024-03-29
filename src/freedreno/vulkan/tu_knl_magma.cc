@@ -55,7 +55,9 @@ lookup_handle(struct u_magma_map* map, uint32_t handle) {
 static VkResult
 knl_device_init(struct tu_device *dev)
 {
-   magma_status_t status = magma_device_create_connection(u_magma_device_from_fd(dev->physical_device->local_fd), &dev->vk.magma_connection);
+   magma_status_t status = magma_device_create_connection(
+      u_magma_device_from_fd(dev->physical_device->local_fd),
+      &dev->vk.magma_connection.connection);
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_device_create_connection failed: %d", status);
       return VK_ERROR_INITIALIZATION_FAILED;
@@ -108,7 +110,8 @@ knl_submitqueue_new(struct tu_device *dev,
       tu_finishme("magma submitqueue non-zero priority");
    }
 
-   magma_status_t status = magma_connection_create_context(dev->vk.magma_connection, queue_id);
+   magma_status_t status = magma_connection_create_context(
+      dev->vk.magma_connection.connection, queue_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_context failed: %d", status);
       return -1;
@@ -120,7 +123,7 @@ knl_submitqueue_new(struct tu_device *dev,
 static void
 knl_submitqueue_close(struct tu_device *dev, uint32_t queue_id)
 {
-   magma_connection_release_context(dev->vk.magma_connection, queue_id);
+   magma_connection_release_context(dev->vk.magma_connection.connection, queue_id);
 }
 
 static void
@@ -160,7 +163,7 @@ knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
 
    // Release the vma after releasing the buffer so if another thread reuses the address,
    // the system driver will see the release first.
-   magma_connection_release_buffer(dev->vk.magma_connection, buffer->buffer_);
+   magma_connection_release_buffer(dev->vk.magma_connection.connection, buffer->buffer_);
 
    util_vma_heap_free(&dev->vma, bo->iova, bo->size);
 
@@ -191,7 +194,7 @@ allocate_userspace_iova(struct tu_device *dev,
       ((flags & TU_BO_ALLOC_GPU_READ_ONLY) ? 0 : MAGMA_MAP_FLAG_WRITE);
    constexpr uint64_t kOffset = 0;
 
-   magma_status_t status = magma_connection_map_buffer(dev->vk.magma_connection, *iova,
+   magma_status_t status = magma_connection_map_buffer(dev->vk.magma_connection.connection, *iova,
       magma_buffer, kOffset, size, kMapFlags);
 
    if (status != MAGMA_STATUS_OK) {
@@ -275,7 +278,7 @@ knl_bo_init(struct tu_device *dev,
    magma_buffer_id_t magma_buffer_id = {};
    uint64_t actual_size = 0;
 
-   magma_status_t status = magma_connection_create_buffer(dev->vk.magma_connection,
+   magma_status_t status = magma_connection_create_buffer(dev->vk.magma_connection.connection,
       size, &actual_size, &magma_buffer, &magma_buffer_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_buffer failed: %d", status);
@@ -472,8 +475,8 @@ knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
          .flags = 0,
       };
 
-      magma_status_t status = magma_connection_execute_command(queue->device->vk.magma_connection,
-         queue->msm_queue_id, &command_desc);
+      magma_status_t status = magma_connection_execute_command(
+         queue->device->vk.magma_connection.connection, queue->msm_queue_id, &command_desc);
 
       if (status != MAGMA_STATUS_OK) {
          mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_execute_command failed: %d", status);

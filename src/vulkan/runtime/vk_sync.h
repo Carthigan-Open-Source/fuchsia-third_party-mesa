@@ -295,6 +295,15 @@ struct vk_sync_type {
                                        const void *security_attributes,
                                        uint32_t access,
                                        const wchar_t *name);
+#if defined(USE_MAGMA)
+   VkResult (*import_magma_handle)(struct vk_device *device,
+                                   struct vk_sync *sync,
+                                   uint32_t handle);
+
+   VkResult (*export_magma_handle)(struct vk_device *device,
+                                   struct vk_sync *sync,
+                                   uint32_t* handle_out);
+#endif
 };
 
 enum vk_sync_flags {
