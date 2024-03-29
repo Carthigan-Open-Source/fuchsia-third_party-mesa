@@ -6,7 +6,9 @@
 #include <lib/magma/magma.h>
 #include "magma-qcom-adreno-defs.h"
 
+#include "tu_cmd_buffer.h"
 #include "tu_device.h"
+#include "tu_dynamic_rendering.h"
 #include "tu_knl.h"
 #include "tu_util.h"
 #include "util/magma/u_magma.h"
@@ -133,6 +135,24 @@ knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
    assert(buffer);
 
    {
+      scope_lock lock(&dev->bo_mutex);
+
+      // The last element in the list is moved into the hole created by
+      // removing the element at bo_list_idx.
+      assert(dev->bo_count > 0);
+
+      // The list index of the bo removed becomes the list index of the last in the list.
+      uint32_t bo_list_idx = bo->bo_list_idx;
+      mesa_logd("bo->bo_list_idx %u dev->bo_count %u", bo->bo_list_idx, dev->bo_count);
+
+      assert(bo_list_idx < dev->bo_count);
+      dev->bo_count--;
+
+      dev->bo_list[bo_list_idx] = dev->bo_list[dev->bo_count];
+      dev->bo_list[bo_list_idx]->bo_list_idx = bo_list_idx;
+   }
+
+   {
       uint32_t gem_handle = bo->gem_handle;
       bo->gem_handle = 0;
       u_magma_map_put(&dev->magma_buffer_map, gem_handle);
@@ -208,7 +228,23 @@ tu_bo_init(struct tu_device *dev,
 
       uint32_t idx = dev->bo_count++;
 
-      // TODO: add to bo_list for use as resources on command submission
+      // grow the bo list if needed
+      if (idx >= dev->bo_list_size) {
+         uint32_t new_len = idx + 64;
+         auto new_ptr = reinterpret_cast<struct tu_bo**>(
+            vk_realloc(&dev->vk.alloc, dev->bo_list, new_len * sizeof(*dev->bo_list),
+               8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE));
+         if (!new_ptr) {
+            dev->bo_count--;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+         }
+
+         dev->bo_list = new_ptr;
+         dev->bo_list_size = new_len;
+      }
+
+      dev->bo_list[idx] = bo;
+
       *bo = (struct tu_bo) {
          .gem_handle = gem_handle,
          .size = size,
@@ -347,8 +383,106 @@ knl_device_wait_u_trace(struct tu_device *dev, struct tu_u_trace_syncobj *syncob
 static VkResult
 knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
 {
-    tu_stub();
-    return VK_SUCCESS;
+   static_assert(offsetof(struct tu_cmd_buffer, vk) == 0);
+
+   auto tu_command_buffers = reinterpret_cast<struct tu_cmd_buffer**>(vk_submit->command_buffers);
+
+   uint32_t command_buffer_count = vk_submit->command_buffer_count;
+
+   tu_insert_dynamic_cmdbufs(queue->device, &tu_command_buffers,
+      &command_buffer_count);
+
+   uint32_t magma_command_count = 0;
+   for (uint32_t i = 0; i < vk_submit->command_buffer_count; i++) {
+      magma_command_count += tu_command_buffers[i]->cs.entry_count;
+   }
+
+   mesa_logd("vk_submit->command_buffer_count %u magma_command_count %u",
+      vk_submit->command_buffer_count, magma_command_count);
+
+   {
+      // All known buffers are provided as resources.
+      // Process resources while locking out other threads from creating/releasing buffers.
+      scope_lock lock(&queue->device->bo_mutex);
+
+      assert(queue->device->implicit_sync_bo_count == 0);
+
+      uint32_t magma_resource_count = queue->device->bo_count;
+
+      void* tmp_alloc = vk_zalloc(&queue->device->vk.alloc,
+         magma_resource_count * sizeof(magma_exec_resource_t) +
+         magma_command_count * sizeof(magma_exec_command_buffer_t),
+         8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+      if (!tmp_alloc) {
+         return VK_ERROR_OUT_OF_HOST_MEMORY;
+      }
+
+      auto magma_resources = static_cast<magma_exec_resource_t*>(tmp_alloc);
+      auto magma_command_buffers = reinterpret_cast<magma_exec_command_buffer_t*>(
+         magma_resources + magma_resource_count);
+
+      for (uint32_t i = 0; i < queue->device->bo_count; i++) {
+         tu_magma_buffer* buffer = lookup_handle(&queue->device->magma_buffer_map,
+            queue->device->bo_list[i]->gem_handle);
+         assert(buffer);
+
+         // Initialize offset/length to the whole buffer.
+         // Command buffers may update offset/length when processed below.
+         magma_resources[i] = {
+            .buffer_id = buffer->buffer_id_,
+            .offset = 0,
+            .length = queue->device->bo_list[i]->size,
+         };
+      }
+
+      uint32_t magma_command_index = 0;
+      for (uint32_t i = 0; i < vk_submit->command_buffer_count; i++) {
+
+         for (uint32_t entry_idx = 0; entry_idx < tu_command_buffers[i]->cs.entry_count;
+               entry_idx++) {
+            struct tu_cs_entry *entry = &tu_command_buffers[i]->cs.entries[entry_idx];
+
+            uint32_t resource_index = entry->bo->bo_list_idx;
+            assert(resource_index < magma_resource_count);
+            assert(magma_resources[resource_index].offset == 0);
+
+            magma_resources[resource_index].offset = entry->offset;
+
+            assert(entry->size <= magma_resources[resource_index].length);
+            magma_resources[resource_index].length = entry->size;
+
+            assert(magma_command_index < magma_command_count);
+            magma_command_buffers[magma_command_index] = {
+               .resource_index = resource_index,
+               .start_offset = 0,
+            };
+
+            magma_command_index++;
+         }
+      }
+
+      magma_command_descriptor_t command_desc = {
+         .resource_count = magma_resource_count,
+         .command_buffer_count = magma_command_count,
+         .wait_semaphore_count = 0,
+         .signal_semaphore_count = 0,
+         .resources = magma_resources,
+         .command_buffers = magma_command_buffers,
+         .semaphore_ids = nullptr,
+         .flags = 0,
+      };
+
+      magma_status_t status = magma_connection_execute_command(queue->device->vk.magma_connection,
+         queue->msm_queue_id, &command_desc);
+
+      if (status != MAGMA_STATUS_OK) {
+         mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_execute_command failed: %d", status);
+      }
+
+      vk_free(&queue->device->vk.alloc, tmp_alloc);
+   }
+
+   return VK_SUCCESS;
 }
 
 static const struct tu_knl magma_drm_knl_funcs = {
