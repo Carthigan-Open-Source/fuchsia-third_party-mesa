@@ -148,6 +148,7 @@ mesa_source_set("runtime") {
   configs = [ "//build/config:Wno-strict-prototypes" ]
 }
 
+
 mesa_source_set("zircon") {
   public_configs = [ ":common" ]
 
@@ -160,8 +161,6 @@ mesa_source_set("zircon") {
     "$target_gen_dir/vk_common_entrypoints.c",
     "$target_gen_dir/vk_dispatch_trampolines.c",
     "$target_gen_dir/vk_physical_device_features.c",
-    "vk_zircon_syncobj.c",
-    "vk_zircon_syncobj.h"
   ] + runtime_sources + runtime_headers
 
   configs = [ "//build/config:Wno-strict-prototypes" ]

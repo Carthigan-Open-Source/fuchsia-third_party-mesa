@@ -135,9 +135,6 @@ struct lvp_physical_device {
    uint32_t max_images;
 
    struct vk_sync_timeline_type sync_timeline_type;
-#if VK_USE_PLATFORM_FUCHSIA
-   struct vk_sync_type zircon_sync_type;
-#endif
    const struct vk_sync_type *sync_types[MAX_SYNC_TYPES];
 
    VkPhysicalDeviceLimits device_limits;
@@ -221,6 +218,32 @@ struct lvp_device_memory {
    };
 };
 
+#ifdef VK_USE_PLATFORM_FUCHSIA
+struct lvp_pipe_sync_fuchsia {
+  struct vk_sync base;
+
+  /* |signaled| is a zx event handle in the Fuchsia case.
+   * The name signaled chosen to be consistent with lvp_pipe_sync
+   * |signaled| field below. */
+  zx_handle_t signaled;
+
+  struct pipe_fence_handle *fence;
+};
+
+extern const struct vk_sync_type lvp_pipe_sync_fuchsia_type;
+
+void lvp_pipe_sync_fuchsia_signal_with_fence(struct lvp_device *device,
+                                             struct lvp_pipe_sync_fuchsia *sync,
+                                             struct pipe_fence_handle *fence);
+
+static inline struct lvp_pipe_sync_fuchsia *
+vk_sync_as_lvp_pipe_sync_fuchsia(struct vk_sync *sync)
+{
+   assert(sync->type == &lvp_pipe_sync_fuchsia_type);
+   return container_of(sync, struct lvp_pipe_sync_fuchsia, base);
+}
+#endif
+
 struct lvp_pipe_sync {
    struct vk_sync base;
 
@@ -228,6 +251,7 @@ struct lvp_pipe_sync {
    cnd_t changed;
 
    bool signaled;
+
    struct pipe_fence_handle *fence;
 };
 
@@ -236,7 +260,6 @@ extern const struct vk_sync_type lvp_pipe_sync_type;
 void lvp_pipe_sync_signal_with_fence(struct lvp_device *device,
                                      struct lvp_pipe_sync *sync,
                                      struct pipe_fence_handle *fence);
-
 static inline struct lvp_pipe_sync *
 vk_sync_as_lvp_pipe_sync(struct vk_sync *sync)
 {

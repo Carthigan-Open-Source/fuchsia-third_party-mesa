@@ -109,15 +109,6 @@ mesa_source_set("lavapipe") {
     "$mesa_build_root/src/vulkan/util",
   ]
 
-  if(target_os == "fuchsia") {
-    public_deps += [ "$mesa_build_root/src/vulkan/wsi:stub" ]
-    deps += [ "$mesa_build_root/src/vulkan/runtime:zircon" ]
-  } else {
-    public_deps += [ "$mesa_build_root/src/vulkan/wsi" ]
-    deps += [ "$mesa_build_root/src/vulkan/runtime" ]
-  }
-
-
   sources = [
     # target.c is not used by our sibling meson.build, but rather by
     # //mesa/src/gallium/targets/lavapipe/meson.build.  We include it here because it's not worth
@@ -144,6 +135,16 @@ mesa_source_set("lavapipe") {
     "lvp_util.c",
     "lvp_wsi.c",
   ]
+
+  if(target_os == "fuchsia") {
+    public_deps += [ "$mesa_build_root/src/vulkan/wsi:stub" ]
+    deps += [ "$mesa_build_root/src/vulkan/runtime:zircon" ]
+    sources += [ "lvp_pipe_sync_fuchsia.c" ]
+  } else {
+    public_deps += [ "$mesa_build_root/src/vulkan/wsi" ]
+    deps += [ "$mesa_build_root/src/vulkan/runtime" ]
+  }
+
 }
 
 # Implements VK_FUCHSIA_buffer_collection.

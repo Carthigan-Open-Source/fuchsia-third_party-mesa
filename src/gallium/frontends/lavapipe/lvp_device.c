@@ -50,7 +50,6 @@
 #include "lvp_fuchsia.h"
 #include "lvp_fuchsia_buffer_collection.h"
 #include "lvp_fuchsia_memory.h"
-#include "vulkan/runtime/vk_zircon_syncobj.h"
 #endif
 
 #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
@@ -280,12 +279,12 @@ lvp_physical_device_init(struct lvp_physical_device *device,
 
    device->sync_timeline_type = vk_sync_timeline_get_type(&lvp_pipe_sync_type);
    uint32_t st = 0;
+#if VK_USE_PLATFORM_FUCHSIA
+   device->sync_types[st++] = &lvp_pipe_sync_fuchsia_type;
+#else
    device->sync_types[st++] = &lvp_pipe_sync_type;
-   device->sync_types[st++] = &device->sync_timeline_type.sync;
-#ifdef VK_USE_PLATFORM_FUCHSIA
-   device->zircon_sync_type = vk_zircon_syncobj_get_type();
-   device->sync_types[st++] = &device->zircon_sync_type;
 #endif
+   device->sync_types[st++] = &device->sync_timeline_type.sync;
    device->sync_types[st] = NULL;
    assert(st < MAX_SYNC_TYPES);
    device->vk.supported_sync_types = device->sync_types;
@@ -1565,9 +1564,15 @@ lvp_queue_submit(struct vk_queue *vk_queue,
       queue->ctx->flush(queue->ctx, &queue->last_fence, 0);
 
    for (uint32_t i = 0; i < submit->signal_count; i++) {
+#ifdef VK_USE_PLATFORM_FUCHSIA
+      struct lvp_pipe_sync_fuchsia *sync =
+         vk_sync_as_lvp_pipe_sync_fuchsia(submit->signals[i].sync);
+      lvp_pipe_sync_fuchsia_signal_with_fence(queue->device, sync, queue->last_fence);
+#else
       struct lvp_pipe_sync *sync =
          vk_sync_as_lvp_pipe_sync(submit->signals[i].sync);
       lvp_pipe_sync_signal_with_fence(queue->device, sync, queue->last_fence);
+#endif
    }
    destroy_pipelines(queue);
 
