@@ -50,6 +50,7 @@
 #include "lp_state.h"
 #include "lp_rast.h"
 
+#include "frontend/drm_image_format_modifier.h"
 #include "frontend/sw_winsys.h"
 #include "git_sha1.h"
 
@@ -72,6 +73,7 @@ static unsigned id_counter = 0;
 static boolean
 llvmpipe_texture_layout(struct llvmpipe_screen *screen,
                         struct llvmpipe_resource *lpr,
+                        const struct drm_image_format_modifier* modifier,
                         boolean allocate)
 {
    struct pipe_resource *pt = &lpr->base;
@@ -133,11 +135,18 @@ llvmpipe_texture_layout(struct llvmpipe_screen *screen,
                                           align(height, align_y));
       block_size = util_format_get_blocksize(pt->format);
 
-      if (util_format_is_compressed(pt->format))
+      if (modifier) {
+         /* Mipmaps aren't supported when DRM layout is specified.  Only linear layout supported. */
+         assert(pt->last_level == 0 );
+         assert(modifier->modifier == DRM_FORMAT_MOD_LINEAR);
+         assert (modifier->row_pitch % (util_format_get_blocksize(pt->format) * align_x) == 0);
+         lpr->row_stride[0] = modifier->row_pitch;
+      } else if (util_format_is_compressed(pt->format)) {
          lpr->row_stride[level] = nblocksx * block_size;
-      else
+      } else {
          lpr->row_stride[level] = align(nblocksx * block_size,
                                         util_get_cpu_caps()->cacheline);
+      }
 
       lpr->img_stride[level] = (uint64_t)lpr->row_stride[level] * nblocksy;
 
@@ -201,7 +210,7 @@ llvmpipe_can_create_resource(struct pipe_screen *screen,
    struct llvmpipe_resource lpr;
    memset(&lpr, 0, sizeof(lpr));
    lpr.base = *res;
-   if (!llvmpipe_texture_layout(llvmpipe_screen(screen), &lpr, false))
+   if (!llvmpipe_texture_layout(llvmpipe_screen(screen), &lpr, NULL, false))
       return false;
 
    return lpr.size_required <= LP_MAX_TEXTURE_SIZE;
@@ -236,6 +245,7 @@ llvmpipe_displaytarget_layout(struct llvmpipe_screen *screen,
 static struct pipe_resource *
 llvmpipe_resource_create_all(struct pipe_screen *_screen,
                              const struct pipe_resource *templat,
+                             const struct drm_image_format_modifier* modifier,
                              const void *map_front_private,
                              bool alloc_backing)
 {
@@ -260,7 +270,7 @@ llvmpipe_resource_create_all(struct pipe_screen *_screen,
             goto fail;
       } else {
          /* texture map */
-         if (!llvmpipe_texture_layout(screen, lpr, alloc_backing))
+         if (!llvmpipe_texture_layout(screen, lpr, modifier, alloc_backing))
             goto fail;
       }
    } else {
@@ -321,7 +331,7 @@ llvmpipe_resource_create_front(struct pipe_screen *_screen,
                                const struct pipe_resource *templat,
                                const void *map_front_private)
 {
-   return llvmpipe_resource_create_all(_screen, templat,
+   return llvmpipe_resource_create_all(_screen, templat, NULL,
                                        map_front_private, true);
 }
 
@@ -340,7 +350,24 @@ llvmpipe_resource_create_unbacked(struct pipe_screen *_screen,
                                   uint64_t *size_required)
 {
    struct pipe_resource *pt =
-      llvmpipe_resource_create_all(_screen, templat, NULL, false);
+      llvmpipe_resource_create_all(_screen, templat, NULL, NULL, false);
+   if (!pt)
+      return pt;
+   struct llvmpipe_resource *lpr = llvmpipe_resource(pt);
+   lpr->backable = true;
+   *size_required = lpr->size_required;
+   return pt;
+}
+
+
+static struct pipe_resource *
+llvmpipe_resource_create_unbacked_drm(struct pipe_screen *_screen,
+                                      const struct pipe_resource *templat,
+                                      const struct drm_image_format_modifier* modifier,
+                                      uint64_t *size_required)
+{
+   struct pipe_resource *pt =
+      llvmpipe_resource_create_all(_screen, templat, modifier, NULL, false);
    if (!pt)
       return pt;
    struct llvmpipe_resource *lpr = llvmpipe_resource(pt);
@@ -401,7 +428,7 @@ llvmpipe_resource_from_memobj(struct pipe_screen *pscreen,
 
    if (llvmpipe_resource_is_texture(&lpr->base)) {
       /* texture map */
-      if (!llvmpipe_texture_layout(screen, lpr, false))
+      if (!llvmpipe_texture_layout(screen, lpr, NULL, false))
          goto fail;
       if (lpmo->size < lpr->size_required)
          goto fail;
@@ -662,7 +689,7 @@ llvmpipe_resource_from_user_memory(struct pipe_screen *_screen,
    lpr->base.screen = _screen;
 
    if (llvmpipe_resource_is_texture(&lpr->base)) {
-      if (!llvmpipe_texture_layout(screen, lpr, false))
+      if (!llvmpipe_texture_layout(screen, lpr, NULL, false))
          goto fail;
 
       lpr->tex_data = user_memory;
@@ -1180,6 +1207,7 @@ llvmpipe_init_screen_resource_funcs(struct pipe_screen *screen)
    screen->can_create_resource = llvmpipe_can_create_resource;
 
    screen->resource_create_unbacked = llvmpipe_resource_create_unbacked;
+   screen->resource_create_unbacked_drm = llvmpipe_resource_create_unbacked_drm;
 
    screen->memobj_create_from_handle = llvmpipe_memobj_create_from_handle;
    screen->memobj_destroy = llvmpipe_memobj_destroy;

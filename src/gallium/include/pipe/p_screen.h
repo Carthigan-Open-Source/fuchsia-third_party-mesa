@@ -51,6 +51,7 @@ extern "C" {
 
 
 /** Opaque types */
+struct drm_image_format_modifier;
 struct winsys_handle;
 struct pipe_fence_handle;
 struct pipe_resource;
@@ -622,6 +623,16 @@ struct pipe_screen {
    struct pipe_resource * (*resource_create_unbacked)(struct pipe_screen *,
                                                       const struct pipe_resource *templat,
                                                       uint64_t *size_required);
+
+   /**
+    * Create a resource, and retrieve the required size for it but don't
+    * allocate any backing memory.
+    */
+   struct pipe_resource * (*resource_create_unbacked_drm)(
+         struct pipe_screen *,
+         const struct pipe_resource *templat,
+         const struct drm_image_format_modifier* modifier,
+         uint64_t *size_required);
 
    /**
     * Allocate backing memory to be bound to resources.

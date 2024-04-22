@@ -26,7 +26,9 @@
 #include "lvp_fuchsia.h"
 #include "lvp_fuchsia_memory.h"
 #include "lvp_private.h"
+#include "lp_rast.h"
 
+#include "drm-uapi/drm_fourcc.h"
 #include "os/fuchsia.h"
 #include "vk_alloc.h"
 #include "vk_object.h"
@@ -349,9 +351,22 @@ static VkResult get_image_format_constraints(
 {
    LVP_FROM_HANDLE(lvp_device, device, vk_device);
 
-   /* TODO(https://fxbug.dev/332422422): Revisit these values. */
-   const uint32_t kBytesPerRowDivisor = 4;
+   /* TODO(https://fxbug.dev/332422422): Revisit this value. */
    const uint32_t kMinBytesPerRow = 16;
+
+   /* Take max of cacheline size and block size.
+
+      This computation follows that of `align_x` in llvmpipe_texture_layout(): we assert the we're
+      not dealing with a compressed format, and therefore LP_RASTER_BLOCK_SIZE is OK to use.
+   */
+   const enum pipe_format p_format =  lvp_vk_format_to_pipe_format(format);
+   assert(!util_format_is_compressed(p_format));
+   const unsigned int pixel_block_byte_size =
+      LP_RASTER_BLOCK_SIZE * util_format_get_blocksize(p_format);
+   const unsigned int cacheline_size = util_get_cpu_caps()->cacheline;
+   const uint32_t kBytesPerRowDivisor = cacheline_size > pixel_block_byte_size
+      ? cacheline_size
+      : pixel_block_byte_size;
 
    assert(image_create_info->extent.width);
    magma_image_format_constraints_t image_constraints = {.width = image_create_info->extent.width,
@@ -565,6 +580,105 @@ VkResult lvp_SetBufferCollectionImageConstraintsFUCHSIA(
    collection->constraints = buffer_constraints;
 
    return VK_SUCCESS;
+}
+
+// Takes ownership of the buffer format collection_info.
+static VkResult lvp_image_params_from_collection_info(
+    magma_collection_info_t collection_info, uint32_t width, uint32_t height,
+    VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
+    VkSubresourceLayout subresource_layout_out[MAGMA_MAX_IMAGE_PLANES])
+{
+   magma_bool_t has_format_modifier;
+   uint64_t format_modifier;
+   magma_status_t status = MAGMA_STATUS_OK;
+   magma_image_plane_t magma_planes[MAGMA_MAX_IMAGE_PLANES];
+
+   status = magma_collection_info_get_plane_info_with_size(collection_info, width, height,
+                                                           magma_planes);
+   if (status != MAGMA_STATUS_OK) {
+      fprintf(stderr, "Lavapipe: failed magma_collection_info_get_plane_info_with_size\n");
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+   }
+
+   status = magma_collection_info_get_format_modifier(collection_info, &has_format_modifier,
+                                                      &format_modifier);
+   if (status != MAGMA_STATUS_OK) {
+      fprintf(stderr, "Lavapipe: failed magma_collection_info_get_format_modifier\n");
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+   }
+
+   uint32_t magma_format;
+   status = magma_collection_info_get_format(collection_info, &magma_format);
+   if (status != MAGMA_STATUS_OK) {
+      fprintf(stderr, "Lavapipe: failed magma_collection_info_get_format\n");
+      return VK_ERROR_FORMAT_NOT_SUPPORTED;
+   }
+
+   uint64_t drm_format_modifier = DRM_FORMAT_MOD_LINEAR;
+   if (has_format_modifier) {
+      switch (format_modifier) {
+      case MAGMA_FORMAT_MODIFIER_LINEAR:
+         break;
+      default:
+         assert(false);
+      }
+   }
+
+   uint32_t planes = 1;
+   switch (magma_format) {
+   case MAGMA_FORMAT_I420:
+      planes = 3;
+      break;
+
+   case MAGMA_FORMAT_NV12:
+      planes = 2;
+      break;
+
+   default:
+      break;
+   }
+
+   for (uint32_t i = 0; i < MAGMA_MAX_IMAGE_PLANES; i++) {
+      subresource_layout_out[i].rowPitch = magma_planes[i].bytes_per_row;
+      subresource_layout_out[i].offset = magma_planes[i].byte_offset;
+      subresource_layout_out[i].size = magma_planes[i].bytes_per_row * height;
+   }
+
+   modifier_info_out->sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT;
+   modifier_info_out->pNext = NULL;
+   modifier_info_out->drmFormatModifier = drm_format_modifier;
+   modifier_info_out->drmFormatModifierPlaneCount = planes;
+   modifier_info_out->pPlaneLayouts = subresource_layout_out;
+
+   return VK_SUCCESS;
+}
+
+VkResult lvp_image_params_from_buffer_collection(
+    struct lvp_device* device, VkBufferCollectionFUCHSIA vk_collection, const VkExtent3D* extent,
+    VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
+    /* The declaration in lvp_private.h says `VkSubresourceLayout subresource_layout_out[4]`.  We
+       know that 4 == MAGMA_MAX_IMAGE_PLANES, we just don't want to expose magma declarations in
+       lvp_private.h */
+    VkSubresourceLayout subresource_layout_out[MAGMA_MAX_IMAGE_PLANES])
+{
+   LVP_FROM_HANDLE(lvp_buffer_collection, collection, vk_collection);
+
+   magma_sysmem_connection_t sysmem_connection = device->sysmem_connection;
+   if (!sysmem_connection) {
+      return LVP_LOG_VK_ERROR(VK_ERROR_UNKNOWN);
+   }
+
+   magma_collection_info_t collection_info;
+   magma_status_t status = magma_buffer_collection_get_collection_info(collection->buffer_collection,
+                                                                       &collection_info);
+   if (status != MAGMA_STATUS_OK)
+      return LVP_LOG_VK_ERROR(VK_ERROR_UNKNOWN);
+
+   uint32_t width = extent ? extent->width : 0u;
+   uint32_t height = extent ? extent->height : 0;
+
+   return lvp_image_params_from_collection_info(collection_info, width, height, modifier_info_out,
+                                                subresource_layout_out);
 }
 
 VkResult

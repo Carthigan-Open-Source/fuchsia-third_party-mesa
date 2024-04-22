@@ -670,6 +670,16 @@ void
 lvp_inline_uniforms(nir_shader *shader, const struct lvp_pipeline *pipeline, const uint32_t *uniform_values, uint32_t ubo);
 void *
 lvp_pipeline_compile(struct lvp_pipeline *pipeline, nir_shader *base_nir);
+
+#if VK_USE_PLATFORM_FUCHSIA
+
+VkResult lvp_image_params_from_buffer_collection(
+    struct lvp_device* device, VkBufferCollectionFUCHSIA vk_collection, const VkExtent3D* extent,
+    VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
+    VkSubresourceLayout subresource_layout_out[4]);
+
+#endif
+
 #ifdef __cplusplus
 }
 #endif

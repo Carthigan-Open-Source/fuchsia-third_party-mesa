@@ -22,25 +22,18 @@
  */
 
 #include "lvp_private.h"
+#include "frontend/drm_image_format_modifier.h"
 #include "util/format/u_format.h"
 #include "util/u_inlines.h"
 #include "pipe/p_state.h"
 
-static VkResult
-lvp_image_create(VkDevice _device,
-                 const VkImageCreateInfo *pCreateInfo,
-                 const VkAllocationCallbacks* alloc,
-                 VkImage *pImage)
+#if VK_USE_PLATFORM_FUCHSIA
+#include "drm-uapi/drm_fourcc.h"
+#endif
+
+static VkResult lvp_image_init(struct lvp_device* device, const VkImageCreateInfo *pCreateInfo,
+                               struct lvp_image *image)
 {
-   LVP_FROM_HANDLE(lvp_device, device, _device);
-   struct lvp_image *image;
-
-   assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
-
-   image = vk_image_create(&device->vk, pCreateInfo, alloc, sizeof(*image));
-   if (image == NULL)
-      return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
-
    image->alignment = 16;
    {
       struct pipe_resource template;
@@ -96,14 +89,86 @@ lvp_image_create(VkDevice _device,
       template.last_level = pCreateInfo->mipLevels - 1;
       template.nr_samples = pCreateInfo->samples;
       template.nr_storage_samples = pCreateInfo->samples;
-      image->bo = device->pscreen->resource_create_unbacked(device->pscreen,
-                                                            &template,
-                                                            &image->size);
+
+      const struct VkImageDrmFormatModifierExplicitCreateInfoEXT *mod_explicit_info =
+         vk_find_struct_const(pCreateInfo->pNext, IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
+      if (mod_explicit_info) {
+         struct drm_image_format_modifier modifier;
+         modifier.modifier = mod_explicit_info->drmFormatModifier;
+         assert(mod_explicit_info->drmFormatModifierPlaneCount == 1);
+         modifier.offset = mod_explicit_info->pPlaneLayouts[0].offset;
+         modifier.size = mod_explicit_info->pPlaneLayouts[0].size;
+         modifier.row_pitch = mod_explicit_info->pPlaneLayouts[0].rowPitch;
+
+         image->bo = device->pscreen->resource_create_unbacked_drm(device->pscreen,
+                                                                   &template,
+                                                                   &modifier,
+                                                                   &image->size);
+      } else {
+         image->bo = device->pscreen->resource_create_unbacked(device->pscreen,
+                                                               &template,
+                                                               &image->size);
+      }
+
       if (!image->bo)
          return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
    }
-   *pImage = lvp_image_to_handle(image);
 
+   return VK_SUCCESS;
+}
+
+static VkResult
+lvp_image_create(VkDevice _device,
+                 const VkImageCreateInfo *pCreateInfo,
+                 const VkAllocationCallbacks* alloc,
+                 VkImage *pImage)
+{
+   LVP_FROM_HANDLE(lvp_device, device, _device);
+   struct lvp_image *image;
+
+   assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+
+   image = vk_image_create(&device->vk, pCreateInfo, alloc, sizeof(*image));
+   if (image == NULL)
+      return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+
+#if VK_USE_PLATFORM_FUCHSIA
+   const struct VkBufferCollectionImageCreateInfoFUCHSIA* buffer_collection_fuchsia =
+       vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIA);
+   if (buffer_collection_fuchsia) {
+      VkImageDrmFormatModifierExplicitCreateInfoEXT modifier_info;
+
+      VkSubresourceLayout subresource_layout[4] = {};
+      VkResult result = lvp_image_params_from_buffer_collection(
+          device, buffer_collection_fuchsia->collection, &pCreateInfo->extent, &modifier_info,
+          subresource_layout);
+      if (result != VK_SUCCESS)
+         return result;
+
+      VkImageCreateInfo local_create_info = *pCreateInfo;
+
+      // Add modifier_info to beginning of structure chain.
+      modifier_info.pNext = pCreateInfo->pNext;
+      local_create_info.pNext = &modifier_info;
+      local_create_info.tiling = modifier_info.drmFormatModifier == DRM_FORMAT_MOD_LINEAR
+                                     ? VK_IMAGE_TILING_LINEAR
+                                     : VK_IMAGE_TILING_OPTIMAL;
+
+      result = lvp_image_init(device, &local_create_info, image);
+      if (result != VK_SUCCESS)
+        return result;
+
+      *pImage = lvp_image_to_handle(image);
+      return VK_SUCCESS;
+   }
+#endif  /* VK_USE_PLATFORM_FUCHSIA */
+
+
+   VkResult result = lvp_image_init(device, pCreateInfo, image);
+   if (result != VK_SUCCESS)
+      return result;
+
+   *pImage = lvp_image_to_handle(image);
    return VK_SUCCESS;
 }
 
