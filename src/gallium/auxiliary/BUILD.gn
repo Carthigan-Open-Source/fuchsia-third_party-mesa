@@ -491,6 +491,8 @@ mesa_python_action("u_tracepoints_gen") {
   script = "util/u_tracepoints.py"
   outputs = [ output_path ]
 
+  inputs = [ "$mesa_build_root/src/util/perf/u_trace.py" ]
+
   args = [
     "-p",
     rebase_path("$mesa_build_root/src/util/perf", root_build_dir),
