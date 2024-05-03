@@ -24,6 +24,7 @@
 #pragma once
 
 #include "cmd_builder.h"
+#include "vpe11_command.h"
 
 #ifdef __cplusplus
 extern "C" {
