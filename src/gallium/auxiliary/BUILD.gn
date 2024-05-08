@@ -130,10 +130,16 @@ mesa_source_set("gallivm") {
   # Suppress warnings.
   configs = [
     "$mesa_build_root:build_config",
-    "//build/config:Wno-unused-but-set-variable",
     "//build/config:Wno-strict-prototypes",
+    "//build/config:Wno-unused-but-set-variable",
     "//third_party/mesa:LLVMHeader_config",
   ]
+
+  # Unlike the Fuchsia default, ASAN builds don't have "no_rtti".  This causes problems when linking
+  # with the LLVM prebuilts, which are built without RTTI.
+  if (is_asan) {
+    configs += [ "//build/config:no_rtti" ]
+  }
 }
 
 mesa_source_set("auxiliary") {
