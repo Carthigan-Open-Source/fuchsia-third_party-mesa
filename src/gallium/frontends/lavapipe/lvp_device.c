@@ -280,11 +280,12 @@ lvp_physical_device_init(struct lvp_physical_device *device,
    device->sync_timeline_type = vk_sync_timeline_get_type(&lvp_pipe_sync_type);
    uint32_t st = 0;
 #if VK_USE_PLATFORM_FUCHSIA
+   // TODO(rosasco): add emulated sync type ?
    device->sync_types[st++] = &lvp_pipe_sync_fuchsia_type;
 #else
    device->sync_types[st++] = &lvp_pipe_sync_type;
-#endif
    device->sync_types[st++] = &device->sync_timeline_type.sync;
+#endif
    device->sync_types[st] = NULL;
    assert(st < MAX_SYNC_TYPES);
    device->vk.supported_sync_types = device->sync_types;

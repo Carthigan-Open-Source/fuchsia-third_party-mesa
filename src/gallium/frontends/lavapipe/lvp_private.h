@@ -227,6 +227,7 @@ struct lvp_pipe_sync_fuchsia {
    * |signaled| field below. */
   zx_handle_t signaled;
 
+  mtx_t lock;
   struct pipe_fence_handle *fence;
 };
 
