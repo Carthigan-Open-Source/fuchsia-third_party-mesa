@@ -92,9 +92,7 @@ config("lavapipe_config") {
 }
 
 mesa_source_set("lavapipe") {
-  public_deps = [
-    "$mesa_build_root/src/compiler",
-  ]
+  public_deps = [ "$mesa_build_root/src/compiler" ]
 
   public_configs = [ ":lavapipe_config" ]
 
@@ -136,7 +134,7 @@ mesa_source_set("lavapipe") {
     "lvp_wsi.c",
   ]
 
-  if(target_os == "fuchsia") {
+  if (target_os == "fuchsia") {
     public_deps += [ "$mesa_build_root/src/vulkan/wsi:stub" ]
     deps += [ "$mesa_build_root/src/vulkan/runtime:zircon" ]
     sources += [ "lvp_pipe_sync_fuchsia.c" ]
@@ -144,7 +142,6 @@ mesa_source_set("lavapipe") {
     public_deps += [ "$mesa_build_root/src/vulkan/wsi" ]
     deps += [ "$mesa_build_root/src/vulkan/runtime" ]
   }
-
 }
 
 # Implements VK_FUCHSIA_buffer_collection.
@@ -158,11 +155,15 @@ mesa_source_set("fuchsia_buffer_collection_extension") {
   sources = [ "lvp_fuchsia_buffer_collection.c" ]
 
   deps = [
+    ":lvp_entrypoints",
+
     # See target-level comment for rationale of use of Magma in Lavapipe.
     "$mesa_build_root/include:vulkan",
     "//src/graphics/lib/magma/src/libmagma:magma_sysmem",
     "//src/graphics/magma/lib/magma/platform/zircon:logger_for_stderr",
   ]
+
+  include_dirs = [ "$root_gen_dir/third_party/mesa/src/gallium/frontends/lavapipe/" ]
 
   if (target_os == "fuchsia") {
     deps += [
