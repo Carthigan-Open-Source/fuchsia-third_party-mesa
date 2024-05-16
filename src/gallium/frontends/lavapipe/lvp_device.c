@@ -277,15 +277,15 @@ lvp_physical_device_init(struct lvp_physical_device *device,
    for (unsigned i = 0; i < ARRAY_SIZE(device->drv_options); i++)
       device->drv_options[i] = device->pscreen->get_compiler_options(device->pscreen, PIPE_SHADER_IR_NIR, i);
 
-   device->sync_timeline_type = vk_sync_timeline_get_type(&lvp_pipe_sync_type);
    uint32_t st = 0;
 #if VK_USE_PLATFORM_FUCHSIA
-   // TODO(rosasco): add emulated sync type ?
    device->sync_types[st++] = &lvp_pipe_sync_fuchsia_type;
+   device->sync_timeline_type = vk_sync_timeline_get_type(&lvp_pipe_sync_fuchsia_type);
 #else
    device->sync_types[st++] = &lvp_pipe_sync_type;
-   device->sync_types[st++] = &device->sync_timeline_type.sync;
+   device->sync_timeline_type = vk_sync_timeline_get_type(&lvp_pipe_sync_type);
 #endif
+   device->sync_types[st++] = &device->sync_timeline_type.sync;
    device->sync_types[st] = NULL;
    assert(st < MAX_SYNC_TYPES);
    device->vk.supported_sync_types = device->sync_types;
