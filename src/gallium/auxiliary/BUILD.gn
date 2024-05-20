@@ -135,9 +135,9 @@ mesa_source_set("gallivm") {
     "//third_party/mesa:LLVMHeader_config",
   ]
 
-  # Unlike the Fuchsia default, ASAN builds don't have "no_rtti".  This causes problems when linking
-  # with the LLVM prebuilts, which are built without RTTI.
-  if (is_asan) {
+  # Unlike the Fuchsia default, ASAN-UBSAN builds don't have "no_rtti".  This causes problems when
+  # linking with the LLVM prebuilts, which are built without RTTI.
+  if (is_ubsan) {
     configs += [ "//build/config:no_rtti" ]
   }
 }
