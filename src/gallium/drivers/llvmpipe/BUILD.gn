@@ -44,7 +44,10 @@ mesa_source_set("llvmpipe") {
     ":llvmpipe_config",
   ]
 
-  deps = [ "$mesa_build_root/src/compiler/nir" ]
+  deps = [
+    "$mesa_build_root/src:sha1",
+    "$mesa_build_root/src/compiler/nir",
+  ]
 
   sources = [
     "lp_bld_alpha.c",
