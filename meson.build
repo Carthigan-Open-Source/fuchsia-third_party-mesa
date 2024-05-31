@@ -283,6 +283,11 @@ if freedreno_kmds.length() != 0 and freedreno_kmds != [ 'msm' ] and with_freedre
   endif
 endif
 
+# Magma is a 'kernel mode' driver interface, used by drivers natively on Fuchsia,
+# and by drivers running in virtualized Linux/Android on Fuchsia.  Details on Magma:
+# https://fuchsia.dev/fuchsia-src/development/graphics/magma
+with_vk_magma = freedreno_kmds.contains('magma')
+
 with_dri = false
 if with_gallium and system_has_kms_drm
   _glx = get_option('glx')
@@ -405,6 +410,13 @@ with_platform_wayland = _platforms.contains('wayland')
 with_platform_haiku = _platforms.contains('haiku')
 with_platform_windows = _platforms.contains('windows')
 with_platform_macos = _platforms.contains('macos')
+
+if host_machine.system() == 'fuchsia'
+  magma_dep = dependency('libmagma', required: with_vk_magma)
+else
+  magma_dep = dependency('libmagma_virt', required: with_vk_magma)
+endif
+dep_magma = declare_dependency(compile_args: ['-DUSE_MAGMA=1'], dependencies: magma_dep)
 
 with_glx = get_option('glx')
 if with_glx == 'auto'
