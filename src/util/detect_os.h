@@ -17,6 +17,8 @@
 
 #if defined(__Fuchsia__)
 #define DETECT_OS_FUCHSIA 1
+/* Fuchsia supports a subset of POSIX */
+#define DETECT_OS_UNIX 1
 #endif
 
 #if defined(__linux__)

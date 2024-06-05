@@ -104,6 +104,8 @@ mesa_source_set("util") {
   public_configs = [ ":util_public_config" ]
 
   sources = [
+    "anon_file.h",
+    "anon_file.c",
     "bigmath.h",
     "bitscan.c",
     "bitscan.h",
