@@ -186,11 +186,17 @@ get_device_extensions(const struct tu_physical_device *device,
       .KHR_dynamic_rendering = true,
       .KHR_dynamic_rendering_local_read = true,
       .KHR_external_fence = true,
+#if DETECT_OS_POSIX
       .KHR_external_fence_fd = true,
+#endif
       .KHR_external_memory = true,
+#if DETECT_OS_POSIX
       .KHR_external_memory_fd = true,
+#endif
       .KHR_external_semaphore = true,
+#if DETECT_OS_POSIX
       .KHR_external_semaphore_fd = true,
+#endif
       .KHR_format_feature_flags2 = true,
       .KHR_fragment_shading_rate = device->info->a6xx.has_attachment_shading_rate,
       .KHR_get_memory_requirements2 = true,
@@ -298,7 +304,9 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_host_image_copy = true,
       .EXT_host_query_reset = true,
       .EXT_image_2d_view_of_3d = true,
+#if DETECT_OS_POSIX
       .EXT_image_drm_format_modifier = true,
+#endif
       .EXT_image_robustness = true,
       .EXT_image_view_min_lod = true,
       .EXT_index_type_uint8 = true,
@@ -308,12 +316,16 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_line_rasterization = true,
       .EXT_load_store_op_none = true,
       .EXT_map_memory_placed = true,
+#if !DETECT_OS_FUCHSIA
       .EXT_memory_budget = true,
+#endif
       .EXT_multi_draw = true,
       .EXT_mutable_descriptor_type = true,
       .EXT_nested_command_buffer = true,
       .EXT_non_seamless_cube_map = true,
+#if DETECT_OS_POSIX
       .EXT_physical_device_drm = !is_kgsl(device->instance),
+#endif
       .EXT_pipeline_creation_cache_control = true,
       .EXT_pipeline_creation_feedback = true,
       .EXT_post_depth_coverage = true,
