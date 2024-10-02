@@ -677,8 +677,13 @@ VkResult lvp_image_params_from_buffer_collection(
    uint32_t width = extent ? extent->width : 0u;
    uint32_t height = extent ? extent->height : 0;
 
-   return lvp_image_params_from_collection_info(collection_info, width, height, modifier_info_out,
-                                                subresource_layout_out);
+   VkResult result = lvp_image_params_from_collection_info(collection_info, width, height,
+                                                           modifier_info_out, subresource_layout_out);
+
+   magma_collection_info_release(collection_info);
+
+   return result;
+
 }
 
 VkResult
