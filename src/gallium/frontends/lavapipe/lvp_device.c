@@ -1672,6 +1672,7 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_CreateDevice(
 #ifdef VK_USE_PLATFORM_FUCHSIA
    result = lvp_fuchsia_device_init(device);
    if (result != VK_SUCCESS) {
+      magma_sysmem_connection_release(device->sysmem_connection);
       vk_free(&device->vk.alloc, device);
       return result;
    }
@@ -1702,6 +1703,9 @@ VKAPI_ATTR void VKAPI_CALL lvp_DestroyDevice(
       device->pscreen->fence_reference(device->pscreen, &device->queue.last_fence, NULL);
    lvp_queue_finish(&device->queue);
    vk_device_finish(&device->vk);
+   #ifdef VK_USE_PLATFORM_FUCHSIA
+   magma_sysmem_connection_release(device->sysmem_connection);
+   #endif
    vk_free(&device->vk.alloc, device);
 }
 

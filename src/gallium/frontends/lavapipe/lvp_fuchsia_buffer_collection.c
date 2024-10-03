@@ -45,13 +45,13 @@ VkResult lvp_fuchsia_get_magma_sysmem_connection(uint64_t* connection_out)
 {
    zx_handle_t client_handle = ZX_HANDLE_INVALID;
    if (!fuchsia_open("/svc/fuchsia.sysmem.Allocator", &client_handle)) {
-      connection_out = 0;
+      *connection_out = 0;
       return LVP_LOG_VK_ERROR(VK_ERROR_NOT_PERMITTED_KHR);
    }
 
    magma_status_t status = magma_sysmem_connection_import(client_handle, connection_out);
    if (status != MAGMA_STATUS_OK) {
-      connection_out = 0;
+      *connection_out = 0;
       return LVP_LOG_VK_ERROR(VK_ERROR_UNKNOWN);
    }
    return VK_SUCCESS;
