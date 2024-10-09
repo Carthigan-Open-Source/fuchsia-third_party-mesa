@@ -44,8 +44,11 @@ vk_sync_fence_import_types(const struct vk_sync_type *type)
    if (type->import_opaque_fd)
       handle_types |= VK_EXTERNAL_FENCE_HANDLE_TYPE_OPAQUE_FD_BIT;
 
-   if (type->import_sync_file)
-      handle_types |= VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
+   // TODO(b/391682652) - remove this workaround.
+   // HACK: removed to prevent Android loader from enabled EXT_swapchain_maintenance1,
+   // which is causing ANGLE to fail (GPU faults on Aurora).
+   // if (type->import_sync_file)
+   //    handle_types |= VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
 
    return handle_types;
 }
