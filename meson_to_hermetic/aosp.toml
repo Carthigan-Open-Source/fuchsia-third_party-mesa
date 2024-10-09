@@ -3,11 +3,11 @@
 build = 'Soong'
 
 [[project_config]]
-name = 'android_aarch64_drivers'
+name = 'android_arm_drivers'
 
 [project_config.host_machine]
-cpu_family = 'aarch64'
-cpu = 'aarch64'
+cpu_family = 'arm'
+cpu = 'arm'
 host_machine = 'android'
 build_machine = 'linux'
 
