@@ -485,3 +485,22 @@ fd6_pipe2depth(enum pipe_format format)
       return ~0;
    }
 }
+
+bool
+fd6_format_texture_supported(struct fd_dev_info* dev_info, enum pipe_format format)
+{
+   if (dev_info->a6xx.is_a702) {
+      switch (format) {
+         case PIPE_FORMAT_RGTC1_UNORM:
+         case PIPE_FORMAT_RGTC1_SNORM:
+         case PIPE_FORMAT_RGTC2_UNORM:
+         case PIPE_FORMAT_RGTC2_SNORM:
+         case PIPE_FORMAT_BPTC_RGBA_UNORM:
+         case PIPE_FORMAT_BPTC_SRGBA:
+         case PIPE_FORMAT_BPTC_RGB_FLOAT:
+         case PIPE_FORMAT_BPTC_RGB_UFLOAT:
+            return false;
+      }
+   }
+   return true;
+}
