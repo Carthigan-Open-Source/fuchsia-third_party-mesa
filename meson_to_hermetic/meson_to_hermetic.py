@@ -585,27 +585,21 @@ def _emit_builtin_target_fuchsia(
     # Needed for subdir sources
     impl.fprint('    "-I %s",' % impl.get_relative_dir())
     impl.fprint('    "-I $(GENDIR)/%s",' % impl.get_relative_dir())
-    sl.copts.append('    "-I %s",' % impl.get_relative_dir())
-    sl.copts.append('    "-I $(GENDIR)/%s",' % impl.get_relative_dir())
     for inc in include_directories:
         for dir in inc.dirs:
             impl.fprint('    "-I %s",' % dir)
             impl.fprint('    "-I $(GENDIR)/%s",' % dir)
-            sl.copts.append('    "-I %s",' % dir)
-            sl.copts.append('    "-I $(GENDIR)/%s",' % dir)
 
     if has_c_files:
         for arg in cflags:
             # Double escape double quotations
             arg = re.sub(r'"', '\\\\\\"', arg)
             impl.fprint("    '%s'," % arg)
-            sl.copts.append(arg)
     else:
         for arg in cppflags:
             # Double escape double quotations
             arg = re.sub(r'"', '\\\\\\"', arg)
             impl.fprint("    '%s'," % arg)
-            sl.copts.append(arg)
 
     impl.fprint('  ],')
 
