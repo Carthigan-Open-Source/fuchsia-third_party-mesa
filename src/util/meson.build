@@ -168,6 +168,10 @@ files_mesa_util = files(
   'mesa_cache_db_multipart.h',
 )
 
+if host_machine.system() == 'fuchsia'
+  files_mesa_util += files('fuchsia.h', 'fuchsia.c')
+endif
+
 files_drirc = files('00-mesa-defaults.conf')
 
 if with_amd_vk
