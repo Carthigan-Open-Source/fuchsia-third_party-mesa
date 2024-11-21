@@ -55,6 +55,9 @@ libmagma = [
 libmagma_virt = [
     # No targets
 ]
+fuchsia_io = [
+    { target_name = '@fuchsia_sdk//fidl/fuchsia.io:fuchsia.io_cpp', target_type = 2 }
+]
 
 # Define new project configs
 # [[project_config]]
