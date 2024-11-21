@@ -10,6 +10,10 @@ if with_platform_android
 subdir('u_gralloc')
 endif
 
+if magma_dep.found()
+  subdir('magma')
+endif
+
 subdir('blake3')
 
 files_mesa_util = files(
