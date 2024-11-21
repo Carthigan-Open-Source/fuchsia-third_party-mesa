@@ -168,10 +168,6 @@ files_mesa_util = files(
   'mesa_cache_db_multipart.h',
 )
 
-if host_machine.system() == 'fuchsia'
-  files_mesa_util += files('fuchsia.h', 'fuchsia.c')
-endif
-
 files_drirc = files('00-mesa-defaults.conf')
 
 if with_amd_vk
@@ -262,6 +258,15 @@ if with_gpuvis
     'perf/u_gpuvis.h',
     'perf/gpuvis_trace_utils.h',
   )
+endif
+
+if host_machine.system() == 'fuchsia'
+  files_mesa_util += files('fuchsia.h',
+    'fuchsia.c',
+    'os_dirent.h',
+    'os_dirent_fuchsia.cpp',
+  )
+  deps_for_libmesa_util += dep_fuchsia_io
 endif
 
 u_trace_py = files('perf/u_trace.py')

@@ -415,8 +415,10 @@ inc_magma_extras=[]
 if host_machine.system() == 'fuchsia'
   magma_dep = dependency('libmagma', required: with_vk_magma)
   inc_magma_extras+=include_directories('fuchsia-build/sysroot_extra/include')
+  dep_fuchsia_io = dependency('fuchsia_io', required: true)
 else
   magma_dep = dependency('libmagma_virt', required: with_vk_magma)
+  dep_fuchsia_io = dependency('fuchsia_io', required: false)
 endif
 
 dep_magma = declare_dependency(compile_args: ['-DUSE_MAGMA=1'],
