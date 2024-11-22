@@ -626,6 +626,9 @@ def _emit_builtin_target_fuchsia(
     sl.target_compatible_with.append("@platforms//os:fuchsia")
     impl.fprint('  visibility = [ "//visibility:public" ],')
     sl.visibility.append("//visibility:public")
+    # Bazel doesn't seem have a 'whole_static_libs' option for targets that link against
+    # static libs; workaround is to specify every static lib as alwaysLink
+    impl.fprint('  alwayslink = True,')
     impl.fprint(')')
 
     meson_translator.meson_state.static_libraries.append(sl)
@@ -640,6 +643,10 @@ def _emit_builtin_target_fuchsia(
         impl.fprint('  deps = [')
         impl.fprint('    "%s",' % target_name)
         impl.fprint('  ],')
+        # Make these targets visible to Fuchsia packaging rules
+        impl.fprint('  visibility = [ "//visibility:public" ],')
+        # Fuchsia Vulkan ICDs may not have shared c++ dependency
+        impl.fprint('  user_link_flags = ["-static-libstdc++"],')
         impl.fprint(')')
         meson_translator.meson_state.static_libraries.append(shared_sl)
 
