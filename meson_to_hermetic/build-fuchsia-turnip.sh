@@ -54,4 +54,4 @@ PYTHONPATH=$BIN_DIR python3 generate_fuchsia_build.py --config=meson_to_hermetic
 
 $BIN_DIR/../tools/bazel --bazelrc=fuchsia-build/third_party/fuchsia-infra-bazel-rules/config/common_config.bazelrc \
     build --config=fuchsia_arm64 --platforms=@fuchsia_sdk//fuchsia/constraints/platforms:fuchsia_arm64 \
-    //:vulkan_freedreno
+    //fuchsia-build/sdk:vulkan_freedreno

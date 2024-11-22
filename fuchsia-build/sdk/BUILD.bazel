@@ -34,7 +34,7 @@ fuchsia_component_manifest(
 )
 
 fuchsia_icd_package(
-    name = "vulkan_turnip",
+    name = "vulkan_freedreno",
     shlib_target = "//:vulkan_freedreno",
     manifest_target = ":icd_manifest",
 )
