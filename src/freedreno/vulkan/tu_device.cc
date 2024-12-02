@@ -43,6 +43,7 @@
 #include "tu_rmv.h"
 #include "tu_tracepoints.h"
 #include "tu_wsi.h"
+#include "tu_magma_buffer_collection.h"
 
 #if DETECT_OS_ANDROID
 #include "util/u_gralloc/u_gralloc.h"
@@ -200,6 +201,11 @@ get_device_extensions(const struct tu_physical_device *device,
       .KHR_external_semaphore = true,
 #if DETECT_OS_POSIX
       .KHR_external_semaphore_fd = true,
+#endif
+#if DETECT_OS_FUCHSIA
+      .FUCHSIA_buffer_collection = true,
+      // TODO(https://fxbug.dev/463710733) implement FUCHSIA_external_memory
+      .FUCHSIA_external_memory = true,
 #endif
       .KHR_format_feature_flags2 = true,
       .KHR_fragment_shading_rate = device->info->a6xx.has_attachment_shading_rate,
@@ -1574,6 +1580,10 @@ tu_physical_device_init(struct tu_physical_device *device,
    device->level1_dcache_size = tu_get_l1_dcache_size();
    device->has_cached_non_coherent_memory =
       device->level1_dcache_size > 0 && !DETECT_ARCH_ARM;
+#if DETECT_OS_FUCHSIA
+   // For sysmem buffers
+   device->has_cached_non_coherent_memory = true;
+#endif
 
    device->memory.type_count = 1;
    device->memory.types[0] =
@@ -3206,6 +3216,9 @@ tu_AllocateMemory(VkDevice _device,
    const VkImportMemoryFdInfoKHR *fd_info =
       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_FD_INFO_KHR);
 
+   const struct VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection =
+      vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA);
+
    if (fd_info && fd_info->handleType) {
       assert(fd_info->handleType ==
                 VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
@@ -3229,6 +3242,24 @@ tu_AllocateMemory(VkDevice _device,
       assert(handle->numFds > 0);
       size_t size = lseek(handle->data[0], 0, SEEK_END);
       result = tu_bo_init_dmabuf(device, &mem->bo, size, handle->data[0]);
+#else
+      result = VK_ERROR_FEATURE_NOT_PRESENT;
+#endif
+   } else if (fuchsia_buffer_collection) {
+#if DETECT_OS_FUCHSIA
+      bool is_cache_coherent;
+      uint32_t handle;
+      uint32_t offset;
+      result = tu_memory_params_from_buffer_collection(_device,
+         fuchsia_buffer_collection->collection, &is_cache_coherent);
+      if (result == VK_SUCCESS) {
+         result = tu_get_buffer_collection_handle(device, fuchsia_buffer_collection->collection,
+            fuchsia_buffer_collection->index, &handle, &offset);
+      }
+      if (result == VK_SUCCESS) {
+         assert(offset == 0);
+         result = tu_bo_init_dmabuf(device, &mem->bo, 0, handle);
+      }
 #else
       result = VK_ERROR_FEATURE_NOT_PRESENT;
 #endif

@@ -126,7 +126,7 @@ tu_format_linear_filtering_supported(struct tu_physical_device *physical_device,
    return !vk_format_is_int(vk_format);
 }
 
-static void
+void
 tu_physical_device_get_format_properties(
    struct tu_physical_device *physical_device,
    VkFormat vk_format,
