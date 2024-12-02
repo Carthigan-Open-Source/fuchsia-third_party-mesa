@@ -37,4 +37,10 @@ struct tu_native_format tu6_format_texture(enum pipe_format format, enum a6xx_ti
 bool tu6_mutable_format_list_ubwc_compatible(const struct fd_dev_info *info,
                                              const VkImageFormatListCreateInfo *fmt_list);
 
+void
+tu_physical_device_get_format_properties(
+   struct tu_physical_device *physical_device,
+   VkFormat vk_format,
+   VkFormatProperties3 *out_properties);
+
 #endif /* TU_FORMATS_H */

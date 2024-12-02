@@ -364,11 +364,44 @@ knl_bo_map(struct tu_device *dev, struct tu_bo *bo, void *placed_addr)
 static VkResult
 knl_bo_init_dmabuf(struct tu_device *dev,
                     struct tu_bo **out_bo,
-                    uint64_t size,
+                    uint64_t _size,
                     int fd)
 {
-    tu_stub();
-    return VK_SUCCESS;
+   magma_handle_t magma_handle = fd;
+   magma_buffer_t magma_buffer = 0;
+   magma_buffer_id_t magma_buffer_id = 0;
+   uint64_t import_size;
+
+   magma_status_t status = magma_connection_import_buffer(dev->vk.magma_connection.connection,
+      magma_handle, &import_size, &magma_buffer, &magma_buffer_id);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_import_buffer failed: %d", status);
+      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+   }
+
+   auto buffer = (tu_magma_buffer *)vk_alloc(&dev->instance->vk.alloc,
+      sizeof(tu_magma_buffer), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+
+   buffer->buffer_ = magma_buffer;
+   buffer->buffer_id_ = magma_buffer_id;
+
+   uint32_t gem_handle = get_handle(&dev->magma_buffer_map, buffer);
+
+   struct tu_bo* bo = tu_device_lookup_bo(dev, gem_handle);
+   assert(bo && bo->gem_handle == 0);
+
+   memset(bo, 0, sizeof(*bo));
+
+   VkResult result = tu_bo_init(dev, bo, gem_handle, buffer->buffer_, import_size,
+      TU_BO_ALLOC_DMABUF, "import");
+   if (result != VK_SUCCESS) {
+      knl_bo_finish(dev, bo);
+      return result;
+   }
+
+   *out_bo = bo;
+
+   return VK_SUCCESS;
 }
 
 static int

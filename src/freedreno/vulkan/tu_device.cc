@@ -41,6 +41,7 @@
 #include "tu_rmv.h"
 #include "tu_tracepoints.h"
 #include "tu_wsi.h"
+#include "tu_magma_buffer_collection.h"
 
 #if DETECT_OS_ANDROID
 #include "util/u_gralloc/u_gralloc.h"
@@ -171,6 +172,12 @@ get_device_extensions(const struct tu_physical_device *device,
       .KHR_external_semaphore = true,
 #ifndef DETECT_OS_FUCHSIA
       .KHR_external_semaphore_fd = true,
+#endif
+#ifdef DETECT_OS_FUCHSIA
+      .FUCHSIA_buffer_collection = true,
+      // FUCHSIA_external_memory included here to satisfy valdation which says it's required
+      // for FUCHSIA_buffer_collection, but we don't implement it because it's not actually used.
+      .FUCHSIA_external_memory = true,
 #endif
       .KHR_format_feature_flags2 = true,
       .KHR_get_memory_requirements2 = true,
@@ -2875,6 +2882,9 @@ tu_AllocateMemory(VkDevice _device,
    const VkImportMemoryFdInfoKHR *fd_info =
       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_FD_INFO_KHR);
 
+   const VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection =
+      vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA);
+
    if (fd_info && fd_info->handleType) {
       assert(fd_info->handleType ==
                 VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
@@ -2901,6 +2911,20 @@ tu_AllocateMemory(VkDevice _device,
 #else
       result = VK_ERROR_FEATURE_NOT_PRESENT;
 #endif
+   } else if (fuchsia_buffer_collection) {
+      bool is_cache_coherent;
+      uint32_t handle;
+      uint32_t offset;
+      result = tu_memory_params_from_buffer_collection(_device,
+         fuchsia_buffer_collection->collection, &is_cache_coherent);
+      if (result == VK_SUCCESS) {
+         result = tu_get_buffer_collection_handle(device, fuchsia_buffer_collection->collection,
+            fuchsia_buffer_collection->index, &handle, &offset);
+      }
+      if (result == VK_SUCCESS) {
+         assert(offset == 0);
+         result = tu_bo_init_dmabuf(device, &mem->bo, 0, handle);
+      }
    } else {
       uint64_t client_address = 0;
       BITMASK_ENUM(tu_bo_alloc_flags) alloc_flags = TU_BO_ALLOC_NO_FLAGS;

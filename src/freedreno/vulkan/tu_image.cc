@@ -29,6 +29,7 @@
 #include "tu_lrz.h"
 #include "tu_rmv.h"
 #include "tu_wsi.h"
+#include "tu_magma_buffer_collection.h"
 
 uint32_t
 tu6_plane_count(VkFormat format)
@@ -784,6 +785,24 @@ tu_CreateImage(VkDevice _device,
 
       plane_layouts = a_plane_layouts;
       modifier = eci.drmFormatModifier;
+   }
+
+   {
+      const struct VkBufferCollectionImageCreateInfoFUCHSIA* buffer_collection_fuchsia =
+         vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIA);
+      if (buffer_collection_fuchsia) {
+         VkImageDrmFormatModifierExplicitCreateInfoEXT modifier_info;
+         VkSubresourceLayout subresource_layout[4] = {};
+
+         VkResult result = tu_image_params_from_buffer_collection(
+            device, buffer_collection_fuchsia->collection, &pCreateInfo->extent, &modifier_info,
+            subresource_layout);
+         if (result != VK_SUCCESS)
+            goto fail;
+
+         plane_layouts = subresource_layout;
+         modifier = modifier_info.drmFormatModifier;
+      }
    }
 
    result = tu_image_init(device, image, pCreateInfo);

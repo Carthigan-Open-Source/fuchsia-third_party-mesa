@@ -35,6 +35,7 @@
 
 #if defined(USE_MAGMA)
 #include <lib/magma/magma.h>
+#include <lib/magma/magma_sysmem.h>
 #endif
 
 #ifdef __cplusplus
@@ -99,6 +100,7 @@ enum vk_queue_submit_mode {
 struct vk_magma_connection {
    magma_connection_t connection;
    magma_handle_t notification_channel;
+   magma_sysmem_connection_t sysmem_connection;
 
    /* A callback to service the notification channel while waiting for syncobjs.
     * The context should be the enclosing struct vk_magma_connection.

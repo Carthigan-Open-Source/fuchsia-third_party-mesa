@@ -227,6 +227,9 @@ vk_device_finish(struct vk_device *device)
    if (device->magma_connection.connection) {
       magma_connection_release(device->magma_connection.connection);
    }
+   if (device->magma_connection.sysmem_connection) {
+      magma_sysmem_connection_release(device->magma_connection.connection);
+   }
 #endif
 
    simple_mtx_destroy(&device->trace_mtx);
