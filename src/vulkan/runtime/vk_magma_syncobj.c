@@ -27,8 +27,21 @@ vk_magma_syncobj_init(struct vk_device *device,
 
    assert((sync->flags & VK_SYNC_IS_TIMELINE) == 0);
 
-   magma_status_t status = magma_connection_create_semaphore(
-      device->magma_connection.connection, &sobj->semaphore, &sobj->id);
+   magma_status_t status = MAGMA_STATUS_OK;
+
+   if (initial_value && initial_value != 1) {
+      /* Special case: initial_value is a handle, this optimizes import
+       * (see vk_common_ImportSemaphoreZirconHandleFUCHSIA)
+       */
+      assert((initial_value >> 32) == 0);
+      magma_handle_t handle = (magma_handle_t) initial_value;
+      status = magma_connection_import_semaphore2(
+         device->magma_connection.connection, handle, /*flags=*/0,
+         &sobj->semaphore, &sobj->id);
+   } else {
+      status = magma_connection_create_semaphore(
+         device->magma_connection.connection, &sobj->semaphore, &sobj->id);
+   }
 
    if (status == MAGMA_STATUS_CONNECTION_LOST) {
       return vk_errorf(device, VK_ERROR_DEVICE_LOST,

@@ -206,6 +206,7 @@ get_device_extensions(const struct tu_physical_device *device,
       .FUCHSIA_buffer_collection = true,
       // TODO(https://fxbug.dev/463710733) implement FUCHSIA_external_memory
       .FUCHSIA_external_memory = true,
+      .FUCHSIA_external_semaphore = true,
 #endif
       .KHR_format_feature_flags2 = true,
       .KHR_fragment_shading_rate = device->info->a6xx.has_attachment_shading_rate,
