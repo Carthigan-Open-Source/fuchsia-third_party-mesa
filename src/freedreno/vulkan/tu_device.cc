@@ -178,6 +178,7 @@ get_device_extensions(const struct tu_physical_device *device,
       // FUCHSIA_external_memory included here to satisfy valdation which says it's required
       // for FUCHSIA_buffer_collection, but we don't implement it because it's not actually used.
       .FUCHSIA_external_memory = true,
+      .FUCHSIA_external_semaphore = true,
 #endif
       .KHR_format_feature_flags2 = true,
       .KHR_get_memory_requirements2 = true,

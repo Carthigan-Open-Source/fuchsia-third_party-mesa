@@ -412,6 +412,16 @@ VkResult MUST_CHECK vk_sync_move(struct vk_device *device,
                                  struct vk_sync *dst,
                                  struct vk_sync *src);
 
+#if defined(USE_MAGMA)
+VkResult MUST_CHECK vk_sync_import_magma_handle(struct vk_device *device,
+                                                struct vk_sync *sync,
+                                                uint32_t handle);
+
+VkResult MUST_CHECK vk_sync_export_magma_handle(struct vk_device *device,
+                                                struct vk_sync *sync,
+                                                uint32_t *handle_out);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

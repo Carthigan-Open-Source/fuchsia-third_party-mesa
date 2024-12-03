@@ -55,6 +55,10 @@ vk_sync_semaphore_import_types(const struct vk_sync_type *type,
       if (type->features & VK_SYNC_FEATURE_TIMELINE)
          handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT;
    }
+#if defined(USE_MAGMA)
+   if (type->import_magma_handle)
+      handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
+#endif
 
    return handle_types;
 }
@@ -76,6 +80,10 @@ vk_sync_semaphore_export_types(const struct vk_sync_type *type,
       if (type->features & VK_SYNC_FEATURE_TIMELINE)
          handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT;
    }
+#if defined(USE_MAGMA)
+   if (type->export_magma_handle)
+      handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
+#endif
 
    return handle_types;
 }
@@ -721,3 +729,76 @@ vk_common_GetSemaphoreFdKHR(VkDevice _device,
 }
 
 #endif /* !defined(_WIN32) */
+
+#if DETECT_OS_FUCHSIA
+VkResult
+vk_common_ImportSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
+                                             const VkImportSemaphoreZirconHandleInfoFUCHSIA* info)
+{
+   assert(info->sType == VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_ZIRCON_HANDLE_INFO_FUCHSIA);
+   assert(info->handleType == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA);
+
+   VK_FROM_HANDLE(vk_device, device, vk_device);
+   VK_FROM_HANDLE(vk_semaphore, semaphore, info->semaphore);
+
+   VkResult result = VK_SUCCESS;
+
+   if (info->flags & VK_SEMAPHORE_IMPORT_TEMPORARY_BIT_KHR) {
+      if (semaphore->temporary) {
+         result = vk_sync_import_magma_handle(device, semaphore->temporary, info->zirconHandle);
+      } else {
+         // Instead of creating a sync object then importing, optimize this to a single step
+         // that creates a sync object using the handle to import.
+         uint64_t initial_value = info->zirconHandle;
+
+         const struct vk_sync_type *sync_type =
+            get_semaphore_sync_type(device->physical, semaphore->type, info->handleType);
+         assert(sync_type);
+
+         result = vk_sync_create(device, sync_type, /*flags=*/ 0,
+                                 initial_value, &semaphore->temporary);
+         if (result != VK_SUCCESS)
+            return result;
+
+         semaphore->temporary->flags |= VK_SYNC_IS_SHAREABLE | VK_SYNC_IS_SHARED;
+      }
+   } else {
+      result = vk_sync_import_magma_handle(device, &semaphore->permanent, info->zirconHandle);
+   }
+
+   return result;
+}
+
+VkResult
+vk_common_GetSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
+                                          const VkSemaphoreGetZirconHandleInfoFUCHSIA* info,
+                                          uint32_t* pZirconHandle)
+{
+   VK_FROM_HANDLE(vk_device, device, vk_device);
+   VK_FROM_HANDLE(vk_semaphore, semaphore, info->semaphore);
+
+   assert(info->sType == VK_STRUCTURE_TYPE_SEMAPHORE_GET_ZIRCON_HANDLE_INFO_FUCHSIA);
+
+   if (info->handleType != VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA)
+      return VK_SUCCESS;
+
+   struct vk_sync *sync = vk_semaphore_get_active_sync(semaphore);
+
+   VkResult result = vk_sync_export_magma_handle(device, sync, pZirconHandle);
+   if (result != VK_SUCCESS) {
+      return result;
+   }
+
+   /* From the Vulkan 1.2.194 spec:
+    *
+    *    "Export operations have the same transference as the specified
+    *    handle type’s import operations. [...] If the semaphore was using
+    *    a temporarily imported payload, the semaphore’s prior permanent
+    *    payload will be restored."
+    */
+   vk_semaphore_reset_temporary(device, semaphore);
+
+   return VK_SUCCESS;
+}
+
+#endif  /* DETECT_OS_FUCHSIA */
