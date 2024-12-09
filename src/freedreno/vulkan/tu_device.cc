@@ -40,6 +40,7 @@
 #include "tu_query_pool.h"
 #include "tu_rmv.h"
 #include "tu_tracepoints.h"
+#include "tu_util.h"
 #include "tu_wsi.h"
 #include "tu_magma_buffer_collection.h"
 
@@ -1273,6 +1274,14 @@ tu_physical_device_init(struct tu_physical_device *device,
       result = vk_startup_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
                                  "cannot generate UUID");
       goto fail_free_name;
+   }
+
+   // A702 is missing some hardware so turnip doesn't enable multiview, which is
+   // required for Vulkan 1.1; however Android and Fuchsia require 1.1 so we enable
+   // TU_DEBUG_NOCONFORM.
+   if (info.a6xx.is_a702) {
+      mesa_logd("enabling TU_DEBUG_NOCONFORM for A702");
+      tu_env.debug |= TU_DEBUG_NOCONFORM;
    }
 
    device->level1_dcache_size = tu_get_l1_dcache_size();
