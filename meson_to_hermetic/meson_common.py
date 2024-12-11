@@ -176,6 +176,9 @@ def set_option(name, value: str):
         if option.name == name:
             option.set(value)
 
+def set_project_option_override(name, value: str):
+    print('set_project_option_override %s value %s' % (name, value))
+    impl.set_project_option_override(name, value)
 
 def get_option(name):
     for option in _gArrayOptions:

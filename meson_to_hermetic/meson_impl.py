@@ -18,6 +18,7 @@ _gProjectCppflags = []
 
 _gProjectVersion = 'unknown'
 _gProjectOptions = []
+_gProjectOptionOverrides = []
 
 # Caches the list of dependencies found in .toml config files
 # Structure:
@@ -488,6 +489,7 @@ class Compiler(ABC):
                 or arg.startswith('-Wno-nonnull-compare')
                 or arg.startswith('-Wno-class-memaccess')
                 or arg.startswith('-Wno-format-truncation')
+                or arg.startswith('/wd4189')
             ):
                 continue
             supported_args.append(arg)
@@ -574,12 +576,23 @@ def project(name, language_list, version, license, meson_version, default_option
 
     for option in default_options:
         value_pair = option.split('=')
-        _gProjectOptions.append(SimpleOption(value_pair[0], value_pair[1]))
+
+        name = value_pair[0]
+        value = value_pair[1]
+
+        for override in _gProjectOptionOverrides:
+            if name == override.name:
+                value = override.value
+                break
+
+        _gProjectOptions.append(SimpleOption(name, value))
 
 
 def get_project_options():
     return _gProjectOptions
 
+def set_project_option_override(name, value):
+    _gProjectOptionOverrides.append(SimpleOption(name, value))
 
 def add_project_arguments(args, language=[], native=False):
     global _gProjectCflags, _gProjectCppflags

@@ -32,9 +32,19 @@ function unwrap_zlib {
 }
 
 REGEN=0
-if [ "$1" == "-regen" ]; then
+BUILDTYPE='release'
+COMPILATION_MODE='opt'
+
+for arg in "$@"; do
+  if [ "$arg" == "-regen" ]; then
     REGEN=1
-fi
+  fi
+  if [ "$arg" == "-debug" ]; then
+    BUILDTYPE='debug'
+    COMPILATION_MODE='dbg'
+  fi
+done
+
 if [ ! -f $PYTHON_BUILD ]; then
     REGEN=1
 fi
@@ -50,8 +60,9 @@ else
 fi
 
 # Always generate Android.bp because it's fast
-PYTHONPATH=$BIN_DIR python3 generate_fuchsia_build.py --config=meson_to_hermetic/fuchsia.toml
+PYTHONPATH=$BIN_DIR python3 generate_fuchsia_build.py --config=meson_to_hermetic/fuchsia.toml --buildtype=$BUILDTYPE
 
 $BIN_DIR/../tools/bazel --bazelrc=fuchsia-build/third_party/fuchsia-infra-bazel-rules/config/common_config.bazelrc \
     build --config=fuchsia_arm64 --platforms=@fuchsia_sdk//fuchsia/constraints/platforms:fuchsia_arm64 \
+    --compilation_mode $COMPILATION_MODE \
     //fuchsia-build/sdk:vulkan_freedreno
