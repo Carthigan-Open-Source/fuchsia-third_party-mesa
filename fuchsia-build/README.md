@@ -8,6 +8,6 @@ Bootstrap:
 
 fuchsia-build/third_party/fuchsia-infra-bazel-rules/scripts/bootstrap.sh
 
-Fetch and build the SDK:
+Fetch the toolchain (separately from the SDK):
 
-tools/bazel build @fuchsia_sdk//:fuchsia_toolchain_sdk
+./.cipd_client ensure -root fuchsia-build/toolchain/clang -ensure-file fuchsia-build/manifests/clang.ensure
