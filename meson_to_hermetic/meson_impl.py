@@ -693,6 +693,7 @@ def dependency(*names, required=True, version=''):
             or name == 'valgrind'
             or name == 'wayland-scanner'
             or name == 'SPIRV-Tools'
+            or name == 'fuchsia_io'
         ):
             return Dependency(name, version, found=False)
 
