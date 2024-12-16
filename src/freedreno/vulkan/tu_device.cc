@@ -163,18 +163,18 @@ get_device_extensions(const struct tu_physical_device *device,
       .KHR_driver_properties = true,
       .KHR_dynamic_rendering = true,
       .KHR_external_fence = true,
-#ifndef DETECT_OS_FUCHSIA
+#if DETECT_OS_POSIX
       .KHR_external_fence_fd = true,
 #endif
       .KHR_external_memory = true,
-#ifndef DETECT_OS_FUCHSIA
+#if DETECT_OS_POSIX
       .KHR_external_memory_fd = true,
 #endif
       .KHR_external_semaphore = true,
-#ifndef DETECT_OS_FUCHSIA
+#if DETECT_OS_POSIX
       .KHR_external_semaphore_fd = true,
 #endif
-#ifdef DETECT_OS_FUCHSIA
+#if DETECT_OS_FUCHSIA
       .FUCHSIA_buffer_collection = true,
       // FUCHSIA_external_memory included here to satisfy valdation which says it's required
       // for FUCHSIA_buffer_collection, but we don't implement it because it's not actually used.
@@ -272,7 +272,7 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_graphics_pipeline_library = true,
       .EXT_host_query_reset = true,
       .EXT_image_2d_view_of_3d = true,
-#ifndef DETECT_OS_FUCHSIA
+#if DETECT_OS_POSIX
       .EXT_image_drm_format_modifier = true,
 #endif
       .EXT_image_robustness = true,
@@ -289,7 +289,7 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_mutable_descriptor_type = true,
       .EXT_nested_command_buffer = true,
       .EXT_non_seamless_cube_map = true,
-#ifndef DETECT_OS_FUCHSIA
+#if DETECT_OS_POSIX
       .EXT_physical_device_drm = !is_kgsl(device->instance),
 #endif
       .EXT_pipeline_creation_cache_control = true,
@@ -2892,7 +2892,7 @@ tu_AllocateMemory(VkDevice _device,
    const VkImportMemoryFdInfoKHR *fd_info =
       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_FD_INFO_KHR);
 
-   const VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection =
+   const struct VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection =
       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA);
 
    if (fd_info && fd_info->handleType) {
@@ -2922,6 +2922,7 @@ tu_AllocateMemory(VkDevice _device,
       result = VK_ERROR_FEATURE_NOT_PRESENT;
 #endif
    } else if (fuchsia_buffer_collection) {
+#if DETECT_OS_FUCHSIA
       bool is_cache_coherent;
       uint32_t handle;
       uint32_t offset;
@@ -2935,6 +2936,9 @@ tu_AllocateMemory(VkDevice _device,
          assert(offset == 0);
          result = tu_bo_init_dmabuf(device, &mem->bo, 0, handle);
       }
+#else
+      result = VK_ERROR_FEATURE_NOT_PRESENT;
+#endif
    } else {
       uint64_t client_address = 0;
       BITMASK_ENUM(tu_bo_alloc_flags) alloc_flags = TU_BO_ALLOC_NO_FLAGS;

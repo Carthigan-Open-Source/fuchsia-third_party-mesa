@@ -111,7 +111,10 @@ if freedreno_kmds.contains('magma')
   tu_flags += '-DTU_HAS_MAGMA'
   tu_deps += dep_magma
   tu_deps += idep_u_magma
-  libtu_files += files('tu_knl_magma.cc', 'tu_magma_buffer_collection.cc')
+  libtu_files += files('tu_knl_magma.cc')
+  if host_machine.system() == 'fuchsia'
+    libtu_files += files('tu_magma_buffer_collection')
+  endif
 endif
 
 tu_tracepoints = custom_target(

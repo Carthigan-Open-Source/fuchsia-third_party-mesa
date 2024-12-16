@@ -787,6 +787,7 @@ tu_CreateImage(VkDevice _device,
       modifier = eci.drmFormatModifier;
    }
 
+#if DETECT_OS_FUCHSIA
    {
       const struct VkBufferCollectionImageCreateInfoFUCHSIA* buffer_collection_fuchsia =
          vk_find_struct_const(pCreateInfo->pNext, BUFFER_COLLECTION_IMAGE_CREATE_INFO_FUCHSIA);
@@ -804,6 +805,7 @@ tu_CreateImage(VkDevice _device,
          modifier = modifier_info.drmFormatModifier;
       }
    }
+#endif
 
    result = tu_image_init(device, image, pCreateInfo);
    if (result != VK_SUCCESS)
