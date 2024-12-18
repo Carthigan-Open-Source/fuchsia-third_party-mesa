@@ -35,8 +35,7 @@
 
 #if defined(USE_MAGMA)
 #include <lib/magma/magma.h>
-#include <lib/magma/magma_sysmem.h>
-#endif
+#endif /* USE_MAGMA */
 
 #ifdef __cplusplus
 extern "C" {
