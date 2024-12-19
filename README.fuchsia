@@ -1,0 +1,7 @@
+Name: Mesa
+URL: https://www.mesa3d.org/
+License File: CREDITS.fuchsia
+Upstream Git: https://gitlab.freedesktop.org/mesa/mesa
+Description:
+
+The Mesa3D graphics library.
