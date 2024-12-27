@@ -803,6 +803,7 @@ def _emit_builtin_target_android(
         impl.fprint('    "%s",' % lib)
         static_lib.header_libs.append(lib)
     impl.fprint('  ],')
+    impl.fprint('  vendor: true,')
     impl.fprint('}')
 
     meson_translator.meson_state.static_libraries.append(static_lib)

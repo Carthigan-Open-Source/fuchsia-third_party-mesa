@@ -55,4 +55,5 @@ cc_static_library {
         "{{ lib }}",
     {% endfor %}
     ],
+    vendor: true,
 }
