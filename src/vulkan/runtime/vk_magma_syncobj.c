@@ -5,11 +5,15 @@
 
 #include "vk_magma_syncobj.h"
 
+#include "util/detect_os.h"
 #include "util/magma/magma_wait.h"
 
 #include "vk_device.h"
 #include "vk_log.h"
 #include "vk_util.h"
+#include "util/log.h"
+
+static const char* kLogTag = "magma_syncobj";
 
 static struct vk_magma_syncobj *
 to_magma_syncobj(struct vk_sync *sync)
@@ -179,6 +183,73 @@ vk_magma_syncobj_export_magma_handle(struct vk_device *device,
    return VK_SUCCESS;
 }
 
+static VkResult
+vk_magma_syncobj_import_sync_file(struct vk_device *device,
+                                  struct vk_sync *sync,
+                                  int fd)
+{
+   struct vk_magma_syncobj *sobj = to_magma_syncobj(sync);
+
+   assert(device->magma_connection.connection);
+   magma_semaphore_t semaphore;
+   magma_semaphore_id_t id;
+   magma_handle_t handle;
+   {
+      int new_fd = dup(fd);
+      if (new_fd < 0) {
+         mesa_log(MESA_LOG_ERROR, kLogTag, "dup(%d) failed: %d", fd, new_fd);
+         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+      }
+      handle = new_fd;
+   }
+
+   magma_status_t status = magma_connection_import_semaphore2(
+      device->magma_connection.connection, handle, MAGMA_IMPORT_SEMAPHORE_ONE_SHOT,
+      &semaphore, &id);
+
+   if (status != MAGMA_STATUS_OK) {
+      return vk_errorf(device, VK_ERROR_UNKNOWN,
+                       "magma_connection_import_semaphore2 failed: %m");
+   }
+
+   magma_connection_release_semaphore(device->magma_connection.connection,
+      sobj->semaphore);
+
+   sobj->semaphore = semaphore;
+   sobj->id = id;
+
+   return VK_SUCCESS;
+}
+
+static VkResult
+vk_magma_syncobj_export_sync_file(struct vk_device *device,
+                                  struct vk_sync *sync,
+                                  int *fd)
+{
+   struct vk_magma_syncobj *sobj = to_magma_syncobj(sync);
+
+   magma_handle_t handle;
+   VkResult result = vk_magma_syncobj_export_magma_handle(device, sync, &handle);
+   if (result != VK_SUCCESS)
+      return result;
+
+   *fd = handle;
+
+   /* Copy transference means after exporting the syncobj state, we need to ensure
+    * the exported-from syncobj is now independent of the exported state.
+    * Since the export of copy transference is considered like a wait operation,
+    * it has the side effect of resetting the semaphore state, so it's fine to just
+    * create a new syncobj.
+    * It's also important to provide independent state because vk_common_GetSemaphoreFdKHR
+    * may do a reset of the syncobj immediately after this codepath returns, and we
+    * don't want that reset to overwrite a possible signal in the exported state.
+    */
+   vk_magma_syncobj_finish(device, sync);
+
+   result = vk_magma_syncobj_init(device, sync, /*initial_value=*/0);
+   return result;
+}
+
 struct vk_sync_type
 vk_magma_syncobj_get_type(void)
 {
@@ -195,8 +266,13 @@ vk_magma_syncobj_get_type(void)
       .signal = vk_magma_syncobj_signal,
       .reset = vk_magma_syncobj_reset,
       .wait_many = vk_magma_syncobj_wait_many,
+#if DETECT_OS_ANDROID
+      .import_sync_file = vk_magma_syncobj_import_sync_file,
+      .export_sync_file = vk_magma_syncobj_export_sync_file,
+#elif DETECT_OS_FUCHSIA
       .import_magma_handle = vk_magma_syncobj_import_magma_handle,
       .export_magma_handle = vk_magma_syncobj_export_magma_handle,
+#endif
    };
 
    return type;
