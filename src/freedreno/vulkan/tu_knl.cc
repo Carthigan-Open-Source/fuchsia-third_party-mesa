@@ -349,10 +349,16 @@ tu_enumerate_devices(struct vk_instance *vk_instance)
       return result;
    }
 #else
-   // For now we only support "magma on DRM" so we just open the DRM device.
-   static const char path[] = "/dev/dri/renderD128";
 
-   int fd = open(path, O_RDWR | O_CLOEXEC);
+#if DETECT_OS_ANDROID
+   static const char path[] = "/dev/magma0";
+#else
+   // For "magma on DRM" we open the DRM device.
+   static const char path[] = "/dev/dri/renderD128";
+#endif
+
+   int fd = u_magma_open(path);
+
    if (fd < 0) {
       if (errno == ENOENT)
          return VK_ERROR_INCOMPATIBLE_DRIVER;
