@@ -67,8 +67,6 @@ tu_hal_open(const struct hw_module_t *mod,
       .GetInstanceProcAddr = tu_GetInstanceProcAddr,
    };
 
-   vk_android_init_ugralloc();
-
    *dev = &hal_dev->common;
    return 0;
 }

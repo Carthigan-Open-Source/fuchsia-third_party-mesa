@@ -1484,6 +1484,8 @@ tu_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
 
    tu_init_dri_options(instance);
 
+   vk_android_init_ugralloc();
+
    *pInstance = tu_instance_to_handle(instance);
 
 #ifdef HAVE_PERFETTO
