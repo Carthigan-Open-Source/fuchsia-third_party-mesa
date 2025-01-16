@@ -174,7 +174,10 @@ knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
    // the system driver will see the release first.
    magma_connection_release_buffer(dev->vk.magma_connection.connection, buffer->buffer_);
 
-   util_vma_heap_free(&dev->vma, bo->iova, bo->size);
+   {
+      scope_lock lock(&dev->vma_mutex);
+      util_vma_heap_free(&dev->vma, bo->iova, bo->size);
+   }
 
    vk_free(&dev->instance->vk.alloc, buffer);
 }
@@ -208,7 +211,10 @@ allocate_userspace_iova(struct tu_device *dev,
 
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_map_buffer failed: %d", status);
-      util_vma_heap_free(&dev->vma, *iova, size);
+      {
+         scope_lock lock(&dev->vma_mutex);
+         util_vma_heap_free(&dev->vma, *iova, size);
+      }
 
       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
    }
