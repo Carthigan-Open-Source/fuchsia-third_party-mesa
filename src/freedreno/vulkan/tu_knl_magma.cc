@@ -373,7 +373,21 @@ knl_bo_init_dmabuf(struct tu_device *dev,
                     uint64_t _size,
                     int fd)
 {
+   // File descriptor ownership is passed only on Fuchsia.
+#if DETECT_OS_FUCHSIA
    magma_handle_t magma_handle = fd;
+#else
+   magma_handle_t magma_handle;
+   {
+      int new_fd = dup(fd);
+      if (new_fd < 0) {
+         mesa_log(MESA_LOG_ERROR, kLogTag, "dup(%d) failed: %d", fd, new_fd);
+         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+      }
+      magma_handle = new_fd;
+   }
+#endif
+
    magma_buffer_t magma_buffer = 0;
    magma_buffer_id_t magma_buffer_id = 0;
    uint64_t import_size;
