@@ -252,6 +252,8 @@ def load_meson_data(config_file: str):
 
 def open_output_file():
     impl.open_output_file(meson_translator.get_output_filename())
+    if meson_translator.host_machine == 'android':
+        impl.fprint('soong_namespace {}\n')
 
 
 def close_output_file():
