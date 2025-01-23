@@ -113,7 +113,7 @@ if freedreno_kmds.contains('magma')
   tu_deps += idep_u_magma
   libtu_files += files('tu_knl_magma.cc')
   if host_machine.system() == 'fuchsia'
-    libtu_files += files('tu_magma_buffer_collection')
+    libtu_files += files('tu_magma_buffer_collection.cc')
   endif
 endif
 
