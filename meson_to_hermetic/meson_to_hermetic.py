@@ -221,6 +221,14 @@ class MesonTranslator:
     def get_output_filename(self) -> str:
         return OUTPUT_FILES[self._build.lower()]
 
+    def get_multilib(self) -> str:
+        if 'magma' in self.config.meson_options['freedreno-kmds']:
+            # magma_virt dependency is 64bit only
+            if self.config.cpu_family == "aarch64":
+                if self.is_soong():
+                    return 'compile_multilib: "64"'
+        return ''
+
     def _init_metadata(self):
         """
         To be called after self._config_file has alredy been assigned.
@@ -649,6 +657,9 @@ def _emit_builtin_target_fuchsia(
         impl.fprint('  visibility = [ "//visibility:public" ],')
         # Fuchsia Vulkan ICDs may not have shared c++ dependency
         impl.fprint('  user_link_flags = ["-static-libstdc++"],')
+        multilib = meson_translator.get_multilib()
+        if multilib != '':
+            impl.fprint('  %s,' % multilib)
         impl.fprint(')')
         meson_translator.meson_state.static_libraries.append(shared_sl)
 
@@ -806,6 +817,9 @@ def _emit_builtin_target_android(
         static_lib.header_libs.append(lib)
     impl.fprint('  ],')
     impl.fprint('  vendor: true,')
+    multilib = meson_translator.get_multilib()
+    if multilib != '':
+        impl.fprint('  %s,' % multilib)
     impl.fprint('}')
 
     meson_translator.meson_state.static_libraries.append(static_lib)
