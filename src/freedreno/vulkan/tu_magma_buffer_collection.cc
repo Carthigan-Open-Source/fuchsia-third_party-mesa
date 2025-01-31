@@ -128,7 +128,7 @@ get_image_format_constraints(VkDevice vk_device, VkFormat format,
    magma_image_format_constraints_t image_constraints = {.width = pImageCreateInfo->extent.width,
                                                          .height = pImageCreateInfo->extent.height,
                                                          .layers = 1,
-                                                         .bytes_per_row_divisor = 1,
+                                                         .bytes_per_row_divisor = 256,
                                                          .min_bytes_per_row = min_bytes_per_row};
 
    bool is_yuv_format = false;
