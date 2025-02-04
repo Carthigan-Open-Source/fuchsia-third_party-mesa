@@ -33,6 +33,8 @@ constexpr int kFileCount = 1000;
 #include <lib/fdio/directory.h>
 #include <lib/zx/channel.h>
 
+namespace fio = fuchsia_io;
+
 static int fuchsia_open_callback(const char* name, zx_handle_t handle)
 {
    return fdio_service_connect(name, handle);
@@ -57,13 +59,16 @@ static bool fuchsia_create_files(String files[kFileCount])
    for (uint32_t i = 0; i < kFileCount; i++) {
       zx::channel channel0, channel1;
       zx_status_t status = zx::channel::create(0, &channel0, &channel1);
-
-      status = fdio_open(files[i].ptr,
-                         static_cast<uint32_t>(fuchsia_io::wire::OpenFlags::kCreate |
-                                               fuchsia_io::wire::OpenFlags::kRightWritable),
-                         channel0.release());
       if (status != ZX_OK) {
-         printf("fdio_open(%s) failed: %d\n", files[i].ptr, status);
+         printf("zx::channel::create failed: %d\n", status);
+         return false;
+      }
+      status = fdio_open3(files[i].ptr,
+                          uint64_t{fio::wire::Flags::kProtocolFile |
+                                   fio::wire::Flags::kFlagMaybeCreate | fio::wire::kPermWritable},
+                          channel0.release());
+      if (status != ZX_OK) {
+         printf("fdio_open3(%s) failed: %d\n", files[i].ptr, status);
          return false;
       }
    }
