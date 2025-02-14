@@ -233,7 +233,7 @@ vk_device_finish(struct vk_device *device)
    }
 #if DETECT_OS_FUCHSIA
    if (device->magma_connection.sysmem_connection) {
-      magma_sysmem_connection_release(device->magma_connection.connection);
+      magma_sysmem_connection_release(device->magma_connection.sysmem_connection);
    }
 #endif /* DETECT_OS_FUCHSIA */
 #endif /* USE_MAGMA */
