@@ -40,18 +40,30 @@ def fuchsia_icd_package(name, shlib_target, manifest_target):
     """
 
     icd_so_filename = "%s.so" % name
+    symbol_file = "%s_symbols.tar" % name
+    stamp_file = "%s_symbols.stamp" % name
 
     native.genrule(
-        name = "_%s_stripped" % name,
-        srcs = [ shlib_target ],
-        outs = ["%s.so" % name],
-        tools = [ "//fuchsia-build/toolchain:llvm-strip" ],
-        cmd = "$(location //fuchsia-build/toolchain:llvm-strip) --strip-all $(location %s) -o $@" % shlib_target,
+        name = "_%s_strip" % name,
+        srcs = [shlib_target],
+        outs = [
+            icd_so_filename,
+            symbol_file,
+            stamp_file,
+        ],
+        tools = [
+            "//fuchsia-build/toolchain:llvm-strip",
+            "//fuchsia-build/tools:buildidtool",
+        ],
+        cmd = "$(location //fuchsia-build/toolchain:llvm-strip) --strip-all $(location %s) -o $(location %s) && \
+            $(location //fuchsia-build/tools:buildidtool) -build-id-dir=symbols -entry .debug=$(location %s) -stamp=$(location %s) && \
+            tar -C symbols --dereference -cf $(location %s) ." %
+              (shlib_target, icd_so_filename, shlib_target, stamp_file, symbol_file),
     )
 
     fuchsia_package_resource(
         name = "_%s_resource" % name,
-        src = ":_%s_stripped" % name,
+        src = icd_so_filename,
         dest = "lib/%s" % icd_so_filename,
         tags = ["manual"],
         visibility = ["//visibility:private"],
