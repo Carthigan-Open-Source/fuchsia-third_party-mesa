@@ -1287,6 +1287,10 @@ tu_physical_device_init(struct tu_physical_device *device,
    device->level1_dcache_size = tu_get_l1_dcache_size();
    device->has_cached_non_coherent_memory =
       device->level1_dcache_size > 0 && !DETECT_ARCH_ARM;
+#if DETECT_OS_FUCHSIA
+   // For sysmem buffers
+   device->has_cached_non_coherent_memory = true;
+#endif
 
    device->memory.type_count = 1;
    device->memory.types[0] =

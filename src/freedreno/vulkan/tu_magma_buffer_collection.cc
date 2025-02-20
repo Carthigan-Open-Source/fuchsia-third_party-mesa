@@ -13,6 +13,7 @@
 #include "vk_object.h"
 #include "vulkan/vulkan.h"
 #include "util/fuchsia.h"
+#include <lib/zx/vmo.h>
 
 #define MAX_FORMAT_INDICES 128
 static const uint32_t kMaxFormatIndices = MAX_FORMAT_INDICES;
@@ -265,6 +266,26 @@ static VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
    }
 }
 
+static zx_status_t is_cached(magma_buffer_collection_t collection, bool* is_cached_out) {
+   zx::vmo vmo;
+   uint32_t vmo_offset;
+
+   magma_status_t status = magma_buffer_collection_get_buffer_handle(collection,
+      /*index=*/0, vmo.reset_and_get_address(), &vmo_offset);
+   if (status != ZX_OK) {
+      return status;
+   }
+
+   zx_info_vmo_t vmo_info;
+   status = vmo.get_info(ZX_INFO_VMO, &vmo_info, sizeof(vmo_info), nullptr, 0);
+   if (status != ZX_OK) {
+      return status;
+   }
+
+   *is_cached_out = vmo_info.cache_policy == ZX_CACHE_POLICY_CACHED;
+   return ZX_OK;
+}
+
 VkResult
 tu_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
                                         VkBufferCollectionFUCHSIA vk_collection,
@@ -395,12 +416,26 @@ tu_GetBufferCollectionPropertiesFUCHSIA(VkDevice vk_device,
    magma_collection_info_release(collection_info);
 
    pProperties->bufferCount = count;
+   pProperties->memoryTypeBits = 0u;
 
-   if (pProperties->bufferCount < 1) {
-      pProperties->memoryTypeBits = 0u;
-   } else {
-      // All memory types supported.
-      pProperties->memoryTypeBits = (1ull << device->physical_device->memory.type_count) - 1;
+   if (pProperties->bufferCount > 0) {
+      bool cached = true;
+      zx_status_t status = is_cached(buffer_collection->buffer_collection, &cached);
+      assert(status == ZX_OK);
+
+      for (uint32_t memory_type_index = 0;
+            memory_type_index < device->physical_device->memory.type_count; memory_type_index++) {
+         bool memory_type_cached = (device->physical_device->memory.types[memory_type_index] &
+            VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
+
+         // Use the first memory type that matches
+         if (cached == memory_type_cached) {
+            pProperties->memoryTypeBits = 1 << memory_type_index;
+            break;
+         }
+      }
+
+      assert(pProperties->memoryTypeBits);
    }
 
    return VK_SUCCESS;
