@@ -37,7 +37,7 @@ namespace fio = fuchsia_io;
 
 static int fuchsia_open_callback(const char* name, zx_handle_t handle)
 {
-   return fdio_service_connect(name, handle);
+   return fdio_open3(name, uint64_t{fuchsia_io::wire::kPermReadable}, handle);
 }
 
 struct String {
