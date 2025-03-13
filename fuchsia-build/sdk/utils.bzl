@@ -24,7 +24,7 @@ IN THE SOFTWARE.
 """Utils that are useful when invoking other build systems."""
 
 load(
-    "@fuchsia_sdk//fuchsia:defs.bzl",
+    "@rules_fuchsia//fuchsia:defs.bzl",
     "fuchsia_package_resource",
 )
 load("@bazel_skylib//rules:write_file.bzl", "write_file")

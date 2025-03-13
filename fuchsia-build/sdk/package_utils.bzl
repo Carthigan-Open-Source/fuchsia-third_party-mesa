@@ -24,7 +24,7 @@ IN THE SOFTWARE.
 """Rules for packaging an ICD into a package."""
 
 load(
-    "@fuchsia_sdk//fuchsia:defs.bzl",
+    "@rules_fuchsia//fuchsia:defs.bzl",
     "fuchsia_component",
     "fuchsia_package",
     "fuchsia_package_resource",

@@ -22,7 +22,7 @@ IN THE SOFTWARE.
 """
 
 load(
-    "@fuchsia_sdk//fuchsia:defs.bzl",
+    "@rules_fuchsia//fuchsia:defs.bzl",
     "fuchsia_component_manifest",
 )
 load(":package_utils.bzl", "fuchsia_icd_package")

@@ -24,13 +24,28 @@ local_repository(
     path = "fuchsia-build/third_party/fuchsia-infra-bazel-rules",
 )
 
+local_repository(
+    name = "platforms",
+    path = "fuchsia-build/third_party/platforms",
+)
+
+load("@platforms//host:extension.bzl", "host_platform_repo")
+
+host_platform_repo(
+    name = "host_platform",
+)
+
 load("@fuchsia_infra//:workspace.bzl", "fuchsia_infra_workspace")
-load("@fuchsia_infra//cipd:defs.bzl", "cipd_repository")
+load("@fuchsia_infra//cipd:defs.bzl", "cipd_repository", "cipd_tool_repository")
 load("@fuchsia_infra//shac:shac.bzl", "shac_deps")
 
 fuchsia_infra_workspace()
 
 shac_deps()
+
+cipd_tool_repository(
+    name = "cipd_tool",
+)
 
 # Fetch the Fuchsia SDK and register it as a repostiory. The version that is
 # used is stored in the manifests/bazel_sdk.ensure file so it can be updated by
@@ -38,25 +53,21 @@ shac_deps()
 # new prebuilts.
 cipd_repository(
     name = "fuchsia_sdk",
+    cipd_bin = "@cipd_tool//:cipd",
     ensure_file = "//fuchsia-build/manifests:bazel_sdk.ensure",
 )
-
-# The fuchsia toolchain contains tools like ffx and fidlc.
-register_toolchains("@fuchsia_sdk//:fuchsia_toolchain_sdk")
-
-load(
-    "@fuchsia_sdk//fuchsia:products.bzl",
-    "fuchsia_products_repository",
-)
-
-fuchsia_products_repository(
-    name = "fuchsia_products",
+cipd_repository(
+    name = "rules_fuchsia",
     cipd_bin = "@cipd_tool//:cipd",
-    ensure_file = "//fuchsia-build/manifests:product_bundles.ensure",
+    ensure_file = "//fuchsia-build/manifests:rules_fuchsia.ensure",
 )
 
+load("@rules_fuchsia//fuchsia:deps.bzl", "register_fuchsia_sdk_toolchain")
+
+register_fuchsia_sdk_toolchain()
+
 load(
-    "@fuchsia_sdk//fuchsia:clang.bzl",
+    "@rules_fuchsia//fuchsia:clang.bzl",
     "fuchsia_clang_repository",
 )
 
@@ -74,16 +85,12 @@ register_clang_toolchains()
 
 load("@fuchsia_infra//infra:host_toolchains.bzl", "configure_fuchsia_clang_host_toolchain")
 
-local_repository(
-    name = "rules_fuchsia",
-    path = "@@fuchsia_sdk/fuchsia_bazel_rules",
-)
-
 # Configure a host toolchain for local execution. This is not used to compile
 # fuchsia targets but is made available so we don't try to access the host gcc
 # which is not available in infrastructure builds. This call must happen after
 # you create a fuchsia_clang repository.
 configure_fuchsia_clang_host_toolchain(name = "host_clang_toolchain")
+
 # gTest.
 local_repository(
     name = "com_google_googletest",
