@@ -300,14 +300,13 @@ knl_bo_init(struct tu_device *dev,
       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
    }
 
-   // No support for cached memory yet.
-   assert((mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) == 0);
-
    // Important to set the cache policy immediately after creating the buffer
    // in order to support magma-on-drm; there, the kernel ioctl to create a gem
    // object requires the cache policy, so the buffer isn't fully created until
    // after this step.
-   magma_buffer_set_cache_policy(magma_buffer, MAGMA_CACHE_POLICY_WRITE_COMBINING);
+   magma_cache_policy_t cache_policy = (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) ?
+      MAGMA_CACHE_POLICY_CACHED : MAGMA_CACHE_POLICY_WRITE_COMBINING;
+   magma_buffer_set_cache_policy(magma_buffer, cache_policy);
 
    magma_buffer_set_name(magma_buffer, name);
 
