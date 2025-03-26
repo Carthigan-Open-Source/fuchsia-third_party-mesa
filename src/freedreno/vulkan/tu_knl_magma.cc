@@ -640,8 +640,10 @@ tu_knl_magma_load(struct tu_instance *instance, int fd)
    device->heap.used = 0u;
    device->heap.flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
    device->syncobj_type = vk_magma_syncobj_get_type();
+   device->timeline_type = vk_sync_timeline_get_type(&device->syncobj_type);
+
    device->sync_types[0] = &device->syncobj_type;
-   device->sync_types[1] = nullptr;
+   device->sync_types[1] = &device->timeline_type.sync;
    device->sync_types[2] = nullptr;
 
    instance->knl = &magma_drm_knl_funcs;
