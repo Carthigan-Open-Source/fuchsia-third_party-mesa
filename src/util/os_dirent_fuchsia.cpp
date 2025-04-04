@@ -52,7 +52,7 @@ public:
          zxio_dirent_iterator_destroy(&iterator);
       }
       if (zxio_init) {
-         zxio_close(&io_storage.io, /*should_wait=*/true);
+         zxio_destroy(&io_storage.io);
       }
    }
 
