@@ -1,3 +1,7 @@
+# Ignore symlinks created by Bazel.
+bazel-*
+
+.cipd
 .cache
 .vscode*
 *.pyc
