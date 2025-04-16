@@ -229,6 +229,11 @@ class MesonTranslator:
                     return 'compile_multilib: "64"'
         return ''
 
+    def get_shlib_nostrip(self) -> str:
+        if self.is_soong():
+            return 'strip: { none: true }'
+        return ''
+
     def _init_metadata(self):
         """
         To be called after self._config_file has alredy been assigned.
@@ -660,6 +665,9 @@ def _emit_builtin_target_fuchsia(
         multilib = meson_translator.get_multilib()
         if multilib != '':
             impl.fprint('  %s,' % multilib)
+        nostrip = meson_translator.get_shlib_nostrip()
+        if nostrip != '':
+            impl.fprint('  %s,' % nostrip)
         impl.fprint(')')
         meson_translator.meson_state.static_libraries.append(shared_sl)
 
@@ -820,6 +828,9 @@ def _emit_builtin_target_android(
     multilib = meson_translator.get_multilib()
     if multilib != '':
         impl.fprint('  %s,' % multilib)
+    nostrip = meson_translator.get_shlib_nostrip()
+    if nostrip != '':
+        impl.fprint('  %s,' % nostrip)
     impl.fprint('}')
 
     meson_translator.meson_state.static_libraries.append(static_lib)
