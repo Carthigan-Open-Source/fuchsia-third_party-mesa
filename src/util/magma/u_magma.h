@@ -31,8 +31,11 @@ extern "C" {
 #include <lib/magma/magma.h>
 #include <stdbool.h>
 
+// Returns a file descriptor, or -1 if an error occurs.
 int u_magma_open(const char* path);
-void u_magma_close(int fd);
+
+// Returns 0 on success, or a negative error code.
+int u_magma_close(int fd);
 
 magma_device_t u_magma_device_from_fd(int fd);
 

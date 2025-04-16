@@ -83,16 +83,22 @@ int u_magma_open(const char* path)
    return u_magma_map_get(&s_device_map, device);
 }
 
-void u_magma_close(int fd) {
-   assert(fd >= 0);
+int u_magma_close(int fd) {
+   if (fd < 0) {
+      return -EBADF;
+   }
 
+   uint32_t handle = fd;
    uint64_t object;
-   if (!u_magma_map_query(&s_device_map, fd, &object))
-      return;
+   if (!u_magma_map_query(&s_device_map, handle, &object)) {
+      return -EBADF;
+   }
 
    magma_device_release((magma_device_t)object);
 
    u_magma_map_put(&s_device_map, fd);
+
+   return 0;
 }
 
 magma_device_t u_magma_device_from_fd(int fd) {
