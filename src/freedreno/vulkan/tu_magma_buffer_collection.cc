@@ -171,6 +171,9 @@ get_image_format_constraints(VkDevice vk_device, VkFormat format,
    case VK_FORMAT_R8G8_UNORM:
       image_constraints.image_format = MAGMA_FORMAT_R8G8;
       break;
+   case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+      image_constraints.image_format = MAGMA_FORMAT_A2B10G10R10;
+      break;
    case VK_FORMAT_R5G6B5_UNORM_PACK16:
       image_constraints.image_format = MAGMA_FORMAT_RGB565;
       break;
@@ -261,6 +264,8 @@ static VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
       return VK_FORMAT_R8_UNORM;
    case MAGMA_FORMAT_R8G8:
       return VK_FORMAT_R8G8_UNORM;
+   case MAGMA_FORMAT_A2B10G10R10:
+      return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
    default:
       return VK_FORMAT_UNDEFINED;
    }
