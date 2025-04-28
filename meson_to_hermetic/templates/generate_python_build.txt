@@ -12,7 +12,7 @@ from meson_to_hermetic.meson_to_hermetic import *
 {{ meson_options }}
 ###
 ### Process command line arguments for setting options
-config_path = ''
+config_data = {}
 
 if __name__ == "__main__":
   for arg in sys.argv[1:]:
@@ -25,14 +25,21 @@ if __name__ == "__main__":
           exit(f'File format for {value} not supported. Please provide a valid file (toml).')
         with open(value, 'rb') as f:
           data = tomllib.load(f)
-          config_path = value
-          # Data entry point of meson_translator global
-          load_meson_data(config_path)
-          meson_options = meson_translator.config.meson_options
-          for key in meson_options:
-            set_option(key, meson_options[key])
+          if 'project_config' in config_data:
+            # Expect lists of one element which is the dict
+            assert len(config_data['project_config']) == 1
+            assert len(data['project_config']) == 1
+            config_data['project_config'][0] |= data['project_config'][0]
+          else:
+            config_data = data
       case _:
         exit(f'Unhandled arg={flag} with value={value}')
+
+# Data entry point of meson_translator global
+load_meson_data(config_data)
+meson_options = meson_translator.config.meson_options
+for key in meson_options:
+  set_option(key, meson_options[key])
 
 ###
 ### These definitions must be inside the module

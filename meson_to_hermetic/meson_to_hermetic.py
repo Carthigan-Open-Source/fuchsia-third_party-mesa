@@ -161,7 +161,7 @@ class MesonTranslator:
 
     def __init__(self):
         self._generator = None
-        self._config_file = None
+        self._config_data = None
         self._build = ''
         # configs and meson_project_states are ordered with each other.
         self._configs: list[ProjectConfig] = []
@@ -169,10 +169,9 @@ class MesonTranslator:
         # TODO(357080225): Fix the use hardcoded state 0
         self._state = 0  # index of self._configs
 
-    def init_data(self, config_file: str):
-        self._config_file: str = config_file
-        print('CONFIG:', self._config_file)
-        self._init_metadata()
+    def init_data(self, data):
+        self._config_data = data
+        self._init_metadata(data)
         _generator = (
             SoongGenerator(self.config.cpu_family)
             if self._build.lower() == 'soong'
@@ -180,10 +179,6 @@ class MesonTranslator:
         )
         self._generator: impl.Compiler = _generator
         return self
-
-    @property
-    def config_file(self) -> Path:
-        return self._config_file
 
     @property
     def host_machine(self) -> str:
@@ -221,35 +216,25 @@ class MesonTranslator:
     def get_output_filename(self) -> str:
         return OUTPUT_FILES[self._build.lower()]
 
-    def get_multilib(self) -> str:
-        if 'magma' in self.config.meson_options['freedreno-kmds']:
-            # magma_virt dependency is 64bit only
-            if self.config.cpu_family == "aarch64":
-                if self.is_soong():
-                    return 'compile_multilib: "64"'
-        return ''
-
     def get_shlib_nostrip(self) -> str:
         if self.is_soong():
             return 'strip: { none: true }'
         return ''
 
-    def _init_metadata(self):
+    def _init_metadata(self, data):
         """
         To be called after self._config_file has alredy been assigned.
         Parses the given config files for common build attributes
         Fills the list of all project configs
         :return: None
         """
-        with open(self._config_file, 'rb') as f:
-            data = tomllib.load(f)
-            self._build = data.get('build')
-            configs = data.get('project_config')
-            for config in configs:
-                self._configs.append(
-                    ProjectConfig.create_project_config(self._build, **config)
-                )
-                self._meson_project_states.append(MesonProjectState())
+        self._build = data.get('build')
+        configs = data.get('project_config')
+        for config in configs:
+            self._configs.append(
+                ProjectConfig.create_project_config(self._build, **config)
+            )
+            self._meson_project_states.append(MesonProjectState())
 
 
 # Declares an empty attribute data class
@@ -259,8 +244,8 @@ meson_translator = MesonTranslator()
 _gIncludeDirectories = {}
 
 
-def load_meson_data(config_file: str):
-    meson_translator.init_data(config_file)
+def load_meson_data(data):
+    meson_translator.init_data(data)
 
 
 def open_output_file():
@@ -349,7 +334,7 @@ def module_import(name: str):
 
 
 def load_dependencies():
-    impl.load_dependencies(meson_translator.config_file)
+    impl.load_dependencies(meson_translator._config_data)
 
 
 def dependency(
@@ -662,9 +647,6 @@ def _emit_builtin_target_fuchsia(
         impl.fprint('  visibility = [ "//visibility:public" ],')
         # Fuchsia Vulkan ICDs may not have shared c++ dependency
         impl.fprint('  user_link_flags = ["-static-libstdc++"],')
-        multilib = meson_translator.get_multilib()
-        if multilib != '':
-            impl.fprint('  %s,' % multilib)
         nostrip = meson_translator.get_shlib_nostrip()
         if nostrip != '':
             impl.fprint('  %s,' % nostrip)
@@ -825,9 +807,6 @@ def _emit_builtin_target_android(
         static_lib.header_libs.append(lib)
     impl.fprint('  ],')
     impl.fprint('  vendor: true,')
-    multilib = meson_translator.get_multilib()
-    if multilib != '':
-        impl.fprint('  %s,' % multilib)
     nostrip = meson_translator.get_shlib_nostrip()
     if nostrip != '':
         impl.fprint('  %s,' % nostrip)

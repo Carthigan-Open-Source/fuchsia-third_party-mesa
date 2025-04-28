@@ -644,17 +644,15 @@ def get_linear_list(arg_list):
     return args
 
 
-def load_dependencies(config):
-    with open(config, 'rb') as f:
-        data = tomllib.load(f)
-        project_configs = data.get('project_config')
-        for project_config in project_configs:
-            dependencies = project_config.get('ext_dependencies')
-            for dep_name, targets in dependencies.items():
-                dep_targets = {
-                    t.get('target_name'): t.get('target_type') for t in targets
-                }
-                external_dep[dep_name] = dep_targets
+def load_dependencies(config_data):
+    project_configs = config_data.get('project_config')
+    for project_config in project_configs:
+        dependencies = project_config.get('ext_dependencies')
+        for dep_name, targets in dependencies.items():
+            dep_targets = {
+                t.get('target_name'): t.get('target_type') for t in targets
+            }
+            external_dep[dep_name] = dep_targets
 
 
 def dependency(*names, required=True, version=''):

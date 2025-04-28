@@ -3,13 +3,7 @@
 build = 'Soong'
 
 [[project_config]]
-name = 'android_aarch64_drivers'
-
-[project_config.host_machine]
-cpu_family = 'aarch64'
-cpu = 'aarch64'
-host_machine = 'android'
-build_machine = 'linux'
+name = 'starnix'
 
 [project_config.meson_options]
 platforms = 'android'
@@ -64,5 +58,5 @@ sync = [
     { target_name = 'libutils', target_type = 1 }
 ]
 libmagma_virt = [
-    { target_name = '//prebuilts/fuchsia_sdk/graphics/lib/magma_virt:libmagma_virt_arm64', target_type = 2 }
+    { target_name = '//prebuilts/fuchsia_sdk/graphics/lib/magma_virt:libmagma_virt', target_type = 2 }
 ]
