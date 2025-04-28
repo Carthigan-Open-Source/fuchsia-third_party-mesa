@@ -48,9 +48,9 @@ get_handle(struct u_magma_map* map, tu_magma_buffer* buffer)
 // Returns a buffer instance corresponding to the given handle.
 static tu_magma_buffer*
 lookup_handle(struct u_magma_map* map, uint32_t handle) {
-   tu_magma_buffer* buffer = nullptr;
-   uint64_t* object_ptr = reinterpret_cast<uintptr_t*>(&buffer);
-   bool found = u_magma_map_query(map, handle, object_ptr);
+   uint64_t object;
+   bool found = u_magma_map_query(map, handle, &object);
+   auto buffer = reinterpret_cast<tu_magma_buffer*>(object);
    return found ? buffer : nullptr;
 }
 
@@ -331,7 +331,7 @@ knl_bo_init(struct tu_device *dev,
 
    *out_bo = bo;
 
-   mesa_logd("knl_bo_init gem_handle %u id %lu", bo->gem_handle, buffer->buffer_id_);
+   mesa_logd("knl_bo_init gem_handle %u id %" PRIu64, bo->gem_handle, buffer->buffer_id_);
 
    return result;
 }
