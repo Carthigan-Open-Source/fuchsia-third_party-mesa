@@ -623,6 +623,7 @@ tu_knl_magma_load(struct tu_instance *instance, int fd)
 
    device->instance = instance;
    device->master_fd = -1;
+   device->kgsl_dma_fd = -1;
    device->local_fd = fd;
    device->dev_id.gpu_id =
       ((chip_id >> 24) & 0xff) * 100 +
