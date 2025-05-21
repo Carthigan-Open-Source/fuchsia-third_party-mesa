@@ -17,12 +17,18 @@ SETUP_BAZEL=true
 EXECUTE_BUILD=true
 CREATE_PACKAGES=true
 DRY_RUN=false
+SDK_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry)
       echo "Dry run, no cipd packages will be created"
       DRY_RUN=true
+      shift
+      ;;
+    --override)
+      echo "Overriding SDK with in-tree version"
+      SDK_OVERRIDE="-override"
       shift
       ;;
     *)
@@ -89,10 +95,10 @@ if ${EXECUTE_BUILD}; then
     popd
 
     # build release
-    meson_to_hermetic/build-fuchsia-turnip.sh
+    meson_to_hermetic/build-fuchsia-turnip.sh $SDK_OVERRIDE
 
     # build debug
-    meson_to_hermetic/build-fuchsia-turnip.sh -debug
+    meson_to_hermetic/build-fuchsia-turnip.sh $SDK_OVERRIDE -debug
 fi
 
 function create_cipd_package() {

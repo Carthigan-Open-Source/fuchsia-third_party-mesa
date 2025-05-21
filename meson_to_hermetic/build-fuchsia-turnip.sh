@@ -34,6 +34,7 @@ function unwrap_zlib {
 REGEN=0
 BUILDTYPE='release'
 COMPILATION_MODE='opt'
+SDK_OVERRIDE=()
 
 for arg in "$@"; do
   if [ "$arg" == "-regen" ]; then
@@ -42,6 +43,13 @@ for arg in "$@"; do
   if [ "$arg" == "-debug" ]; then
     BUILDTYPE='debug'
     COMPILATION_MODE='dbg'
+  fi
+  if [ "$arg" == "-override" ]; then
+    echo "Overriding SDK with in-tree version"
+    SDK_OVERRIDE=1
+    FUCHSIA_SDK_PATH="$(fx get-build-dir)/$(${FUCHSIA_DIR}/build/api/client print bazel_sdk_info | fx jq -r '.[]  | select(.name == "final_fuchsia_sdk") | .location')"
+    RULES_FUCHSIA_PATH="$(fx get-build-dir)/$(${FUCHSIA_DIR}/build/api/client print rules_fuchsia_info | fx jq -r '.[] .location')"
+    SDK_OVERRIDE=("--override_repository=fuchsia_sdk=$FUCHSIA_SDK_PATH" "--override_repository=rules_fuchsia=$RULES_FUCHSIA_PATH")
   fi
 done
 
@@ -64,5 +72,6 @@ PYTHONPATH=$BIN_DIR python3 generate_fuchsia_build.py --config=meson_to_hermetic
 
 $BIN_DIR/../tools/bazel --bazelrc=fuchsia-build/third_party/fuchsia-infra-bazel-rules/config/common_config.bazelrc \
     build --config=fuchsia_arm64 --platforms=@rules_fuchsia//fuchsia/constraints/platforms:fuchsia_arm64 \
+    "${SDK_OVERRIDE[@]}" \
     --compilation_mode $COMPILATION_MODE \
     //fuchsia-build/sdk:vulkan_freedreno
