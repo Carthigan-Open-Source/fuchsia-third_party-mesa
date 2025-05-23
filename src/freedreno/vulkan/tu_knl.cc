@@ -21,7 +21,11 @@
 #include "vk_debug_utils.h"
 
 #include "util/libdrm.h"
-#include "util/os_dirent.h"
+
+#if DETECT_OS_FUCHSIA
+#include <limits.h>
+#include "util/fuchsia.h"
+#endif
 
 #include "tu_device.h"
 #include "tu_knl.h"
@@ -311,68 +315,51 @@ tu_enumerate_devices(struct vk_instance *vk_instance)
    struct tu_instance *instance =
       container_of(vk_instance, struct tu_instance, vk);
 
-
+   magma_handle_t dir_channel = 0;
 #if DETECT_OS_FUCHSIA
-   const char DEV_GPU[] = "/loader-gpu-devices/class/gpu";
+   if (!fuchsia_open(MAGMA_DEVICE_NAMESPACE, &dir_channel)) {
+      mesa_loge("fuchsia_open(%s) failed", MAGMA_DEVICE_NAMESPACE);
+      return VK_SUCCESS;
+   }
+#endif
 
-   os_dir_t* dir = os_opendir(DEV_GPU);
-   if (!dir) {
-      mesa_loge("Error opening %s", DEV_GPU);
+   uint32_t device_path_count = 1;
+   uint32_t device_path_size = PATH_MAX;
+   char* device_paths = reinterpret_cast<char*>(calloc(device_path_count, device_path_size));
+
+   magma_status_t status = magma_enumerate_devices(MAGMA_DEVICE_NAMESPACE, dir_channel,
+      &device_path_count, device_path_size, device_paths);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_loge("magma_enumerate_devices failed: %d", status);
+      free(device_paths);
       return VK_SUCCESS;
    }
 
-   // extra +1 ensures space for null termination
-   char path[sizeof(DEV_GPU) + sizeof('/') + (NAME_MAX + 1) + 1];
-
    VkResult result = VK_ERROR_INCOMPATIBLE_DRIVER;
-   struct os_dirent* de;
-   while ((de = os_readdir(dir)) != NULL) {
-      if (strcmp(de->d_name, ".") == 0) {
-         continue;
-      }
-
-      snprintf(path, sizeof(path), "%s/%s", DEV_GPU, de->d_name);
+   char* path = device_paths;
+   for (uint32_t i = 0; i < device_path_count; i++) {
+      char* path = device_paths + i * device_path_size;
+      mesa_logd("Opening magma device at: %s", path);
 
       int fd = u_magma_open(path);
-      if (fd < 0)
-         return vk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
-                          "Unable to open device: %s", path);
+      if (fd < 0) {
+         mesa_loge("Unable to open device: %s", path);
+         result = VK_ERROR_INCOMPATIBLE_DRIVER;
+         break;
+      }
 
       // Always takes ownership of fd (closes on error)
       result = tu_knl_magma_load(instance, fd);
-      break;
+      if (result == VK_SUCCESS) {
+         break;
+      }
    }
 
-   os_closedir(dir);
+   free(device_paths);
 
    if (result != VK_SUCCESS) {
       return result;
    }
-#else
-
-#if DETECT_OS_ANDROID
-   static const char path[] = "/dev/magma0";
-#else
-   // For "magma on DRM" we open the DRM device.
-   static const char path[] = "/dev/dri/renderD128";
-#endif
-
-   int fd = u_magma_open(path);
-
-   if (fd < 0) {
-      if (errno == ENOENT)
-         return VK_ERROR_INCOMPATIBLE_DRIVER;
-
-      return vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
-                       "failed to open device %s", path);
-   }
-
-   // Always takes ownership of fd (closes on error)
-   VkResult result = tu_knl_magma_load(instance, fd);
-   if (result != VK_SUCCESS) {
-      return result;
-   }
-#endif
 
    if (TU_DEBUG(STARTUP))
       mesa_logi("Found compatible device '%s'.", path);
