@@ -74,4 +74,7 @@ $BIN_DIR/../tools/bazel --bazelrc=fuchsia-build/third_party/fuchsia-infra-bazel-
     build --config=fuchsia_arm64 --platforms=@rules_fuchsia//fuchsia/constraints/platforms:fuchsia_arm64 \
     "${SDK_OVERRIDE[@]}" \
     --compilation_mode $COMPILATION_MODE \
+     --action_env=PATH=$PATH \
+     --action_env=BISON_PKGDATADIR=$BISON_PKGDATADIR \
+     --action_env=M4=$M4 \
     //fuchsia-build/sdk:vulkan_freedreno
