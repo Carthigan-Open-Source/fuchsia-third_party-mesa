@@ -35,7 +35,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --cipd-yaml-manifest)
-      echo "Creating cipd YAML manifest: "
+      echo "Creating cipd YAML manifest at: ${CIPD_YAML_MANIFEST}"
       CIPD_YAML_MANIFEST="$2"
       UPLOAD_PACKAGES=false
       shift
