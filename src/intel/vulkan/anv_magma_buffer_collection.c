@@ -195,6 +195,9 @@ static VkResult get_image_format_constraints(
    case VK_FORMAT_R5G6B5_UNORM_PACK16:
       image_constraints.image_format = MAGMA_FORMAT_RGB565;
       break;
+   case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+      image_constraints.image_format = MAGMA_FORMAT_A2B10G10R10;
+      break;
    default:
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
    }
@@ -302,6 +305,10 @@ static VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
       return VK_FORMAT_R8_UNORM;
    case MAGMA_FORMAT_R8G8:
       return VK_FORMAT_R8G8_UNORM;
+   case MAGMA_FORMAT_RGB565:
+      return VK_FORMAT_R5G6B5_UNORM_PACK16;
+   case MAGMA_FORMAT_A2B10G10R10:
+      return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
    default:
       return VK_FORMAT_UNDEFINED;
    }
@@ -568,7 +575,9 @@ VkResult anv_SetBufferCollectionImageConstraintsFUCHSIA(
                           (image_constraints[SLOT0_LINEAR].image_format == MAGMA_FORMAT_L8) ||
                           (image_constraints[SLOT0_LINEAR].image_format == MAGMA_FORMAT_R8) ||
                           (image_constraints[SLOT0_LINEAR].image_format == MAGMA_FORMAT_R8G8) ||
-                          (image_constraints[SLOT0_LINEAR].image_format == MAGMA_FORMAT_RGB565);
+                          (image_constraints[SLOT0_LINEAR].image_format == MAGMA_FORMAT_RGB565) ||
+                          (image_constraints[SLOT0_LINEAR].image_format == MAGMA_FORMAT_A2B10G10R10)
+                          ;
 
       image_constraints_valid[SLOT0_LINEAR] =
           !format_constraints || !(~linear_flags & format_constraints->requiredFormatFeatures);
