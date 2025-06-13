@@ -36,7 +36,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #if defined(USE_MAGMA)
-#include "util/os_dirent.h"
+#include <limits.h>
+#include "os/fuchsia.h"
 #include "util/magma/u_magma.h"
 #else
 #include <xf86drm.h>
@@ -1298,40 +1299,47 @@ anv_enumerate_physical_devices_magma(struct vk_instance *vk_instance)
       result = VK_SUCCESS;
    }
 #else
-   const char DEV_GPU[] = "/loader-gpu-devices/class/gpu";
-
-   struct os_dirent* de;
-   os_dir_t* dir = os_opendir(DEV_GPU);
-   if (!dir) {
-      mesa_loge("Error opening %s", DEV_GPU);
-      return VK_SUCCESS;
+   magma_handle_t dir_channel;
+   if (!fuchsia_open(MAGMA_DEVICE_NAMESPACE, &dir_channel)) {
+      mesa_loge("fuchsia_open(%s) failed", MAGMA_DEVICE_NAMESPACE);
+      return VK_ERROR_INITIALIZATION_FAILED;
    }
 
+   uint32_t device_path_count = 1;
+   uint32_t device_path_size = PATH_MAX;
+   char* device_paths = (char*)calloc(device_path_count, device_path_size);
 
-   while ((de = os_readdir(dir)) != NULL) {
-      if (strcmp(de->d_name, ".") == 0) {
-         continue;
+   magma_status_t status = magma_enumerate_devices(MAGMA_DEVICE_NAMESPACE, dir_channel,
+      &device_path_count, device_path_size, device_paths);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_loge("magma_enumerate_devices failed: %d", status);
+      result = VK_ERROR_INITIALIZATION_FAILED;
+   } else {
+      char* path = device_paths;
+
+      for (size_t i = 0; i < device_path_count; i++) {
+         char* path = device_paths + i * device_path_size;
+
+         struct vk_physical_device *vk_pdevice;
+         result = anv_physical_device_try_create(vk_instance,
+            path, path, &vk_pdevice);
+         /* Incompatible device, skip. */
+         if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
+            result = VK_SUCCESS;
+            continue;
+         }
+
+         /* Error creating the physical device, report the error. */
+         if (result != VK_SUCCESS) {
+            mesa_loge("anv_physical_device_try_create failed: %d", result);
+            break;
+         }
+
+         list_addtail(&vk_pdevice->link, &vk_instance->physical_devices.list);
       }
-      // extra +1 ensures space for null termination
-      char name[sizeof(DEV_GPU) + sizeof('/') + (NAME_MAX + 1) + 1];
-      snprintf(name, sizeof(name), "%s/%s", DEV_GPU, de->d_name);
-
-      struct vk_physical_device *vk_pdevice;
-      result = anv_physical_device_try_create(vk_instance,
-         name, name, &vk_pdevice);
-      /* Incompatible device, skip. */
-      if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
-         result = VK_SUCCESS;
-         continue;
-      }
-
-      /* Error creating the physical device, report the error. */
-      if (result != VK_SUCCESS)
-         break;
-
-      list_addtail(&vk_pdevice->link, &vk_instance->physical_devices.list);
    }
-   os_closedir(dir);
+
+   free(device_paths);
 #endif
 
    /* If we successfully enumerated any devices, call it success */

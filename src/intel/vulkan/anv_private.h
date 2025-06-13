@@ -981,7 +981,7 @@ struct anv_physical_device {
     struct list_head                            link;
 
     struct anv_instance *                       instance;
-    char                                        path[64];
+    char                                        path[PATH_MAX]; // Increased for Fuchsia
     struct intel_device_info                      info;
     /** Amount of "GPU memory" we want to advertise
      *
