@@ -40,7 +40,6 @@ executable("mesa_unit_tests") {
     "//src/graphics/lib/magma/src/libmagma",
     "$mesa_build_root/src/util/tests/futex",
     "$mesa_build_root/src/util/tests/inflight_list",
-    "$mesa_build_root/src/util/tests/os_dirent",
     "$mesa_build_root/src/util/tests",
     "$mesa_build_root/src/util/tests/magma_map",
     "//third_party/googletest:gtest",
