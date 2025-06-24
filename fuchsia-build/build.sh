@@ -16,8 +16,8 @@ PLATFORMS_HASH="d5fcb55bf8201539d0c3cb3a882c475330983156"
 SETUP_BAZEL=true
 EXECUTE_BUILD=true
 # If true, CIPD packages will be manually uploaded.
-UPLOAD_PACKAGES=true
-# If specified, the build will use a local SDK.
+UPLOAD_PACKAGES=false
+# If specified, the build will use a local SDK at the HEAD API level.
 SDK_OVERRIDE=""
 # If specified, infra uses this to upload the packages created here.
 CIPD_YAML_MANIFEST=""
@@ -25,8 +25,13 @@ CIPD_YAML_MANIFEST=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry)
-      echo "Dry run, no cipd packages will be uploaded"
+      echo "Dry run, no CIPD packages will be uploaded"
       UPLOAD_PACKAGES=false
+      shift
+      ;;
+    --upload)
+      echo "Uploading CIPD packages on successful build"
+      UPLOAD_PACKAGES=true
       shift
       ;;
     --override)
