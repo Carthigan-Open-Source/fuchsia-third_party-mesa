@@ -90,8 +90,8 @@ if ${SETUP_BAZEL}; then
 
     "${BAZEL_RULES_DIR}/scripts/bootstrap.sh"
     # If bootstrap installed a local cipd client use that.
-    if [[ -f "./cipd_client" ]]; then
-      CIPD_CLIENT= $(readlink -f "./cipd_client")
+    if [ -f ".cipd_client" ]; then
+      CIPD_CLIENT=$(readlink -f ".cipd_client")
     fi
 
     $CIPD_CLIENT ensure -root fuchsia-build/toolchain/clang -ensure-file fuchsia-build/manifests/clang.ensure
