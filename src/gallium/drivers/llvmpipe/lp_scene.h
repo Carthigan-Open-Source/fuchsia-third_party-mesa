@@ -36,6 +36,7 @@
 #define LP_SCENE_H
 
 #include "os/os_thread.h"
+#include "util/bitset.h"
 #include "lp_rast.h"
 #include "lp_debug.h"
 
@@ -67,7 +68,6 @@ struct lp_rast_state;
  * clamped to this size:
  */
 #define LP_SCENE_MAX_RESOURCE_SIZE (64*1024*1024)
-
 
 /* switch to a non-pointer value for this:
  */
@@ -201,6 +201,8 @@ struct lp_scene {
    unsigned num_alloced_tiles;
    struct cmd_bin *tiles;
    struct data_block_list data;
+   /* Added by Fuchsia */
+   BITSET_DECLARE(cache_flush_color_buffers, PIPE_MAX_COLOR_BUFS);
 };
 
 
@@ -421,5 +423,10 @@ lp_scene_begin_rasterization(struct lp_scene *scene);
 void
 lp_scene_end_rasterization(struct lp_scene *scene);
 
+/* Added by Fuchsia */
+static inline void
+lp_scene_cache_flush_color_buffer(struct lp_scene* scene, unsigned color_buffer_index) {
+   BITSET_SET(scene->cache_flush_color_buffers, color_buffer_index);
+}
 
 #endif /* LP_SCENE_H */

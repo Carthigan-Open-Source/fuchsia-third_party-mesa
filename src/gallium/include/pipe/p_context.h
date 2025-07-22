@@ -1040,6 +1040,11 @@ struct pipe_context {
    void (*flush_resource)(struct pipe_context *ctx,
                           struct pipe_resource *resource);
 
+   /* Added by Fuchsia
+    * Flush CPU cache for the given color attachment.
+    */
+   void (*cache_flush_color_attachment)(struct pipe_context* ctx, unsigned attachment_index);
+
    /**
     * Invalidate the contents of the resource. This is used to
     *

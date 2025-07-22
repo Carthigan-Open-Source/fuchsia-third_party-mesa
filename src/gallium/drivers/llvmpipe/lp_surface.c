@@ -35,7 +35,8 @@
 #include "lp_texture.h"
 #include "lp_query.h"
 #include "lp_rast.h"
-
+#include "lp_setup_context.h"
+#include "lp_scene.h"
 
 static void
 lp_resource_copy_ms(struct pipe_context *pipe,
@@ -509,6 +510,13 @@ llvmpipe_clear_buffer(struct pipe_context *pipe,
    pipe->buffer_unmap(pipe, dst_t);
 }
 
+/* Added by Fuchsia */
+static void lp_cache_flush_color_attachment(struct pipe_context *ctx, unsigned attachment_index)
+{
+   struct llvmpipe_context *lp = llvmpipe_context(ctx);
+
+   lp_scene_cache_flush_color_buffer(lp->setup->scene, attachment_index);
+}
 
 void
 llvmpipe_init_surface_functions(struct llvmpipe_context *lp)
@@ -523,5 +531,6 @@ llvmpipe_init_surface_functions(struct llvmpipe_context *lp)
    lp->pipe.resource_copy_region = lp_resource_copy;
    lp->pipe.blit = lp_blit;
    lp->pipe.flush_resource = lp_flush_resource;
+   lp->pipe.cache_flush_color_attachment = lp_cache_flush_color_attachment;
    lp->pipe.get_sample_position = llvmpipe_get_sample_position;
 }

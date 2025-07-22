@@ -216,6 +216,11 @@ struct lvp_device_memory {
       zx_handle_t                                  vmo_handle;
    #endif
    };
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   /* This is really a magma_coherency_domain_t,
+      but we want to limit the proliferation of Magma types. */
+   uint32_t sysmem_coherency_domain;
+#endif
 };
 
 #ifdef VK_USE_PLATFORM_FUCHSIA
@@ -275,6 +280,11 @@ struct lvp_image {
    struct pipe_memory_allocation *pmem;
    unsigned memory_offset;
    struct pipe_resource *bo;
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   /* This is really a magma_coherency_domain_t,
+      but we want to limit the proliferation of Magma types. */
+   uint32_t sysmem_coherency_domain;
+#endif
 };
 
 struct lvp_image_view {

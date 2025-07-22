@@ -26,6 +26,7 @@
  **************************************************************************/
 
 #include <limits.h>
+#include "util/bitset.h"
 #include "util/u_memory.h"
 #include "util/u_math.h"
 #include "util/u_rect.h"
@@ -52,6 +53,10 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#endif
+
+#ifdef __Fuchsia__
+#include <zircon/syscalls.h>
 #endif
 
 #ifdef DEBUG
@@ -83,8 +88,26 @@ lp_rast_begin(struct lp_rasterizer *rast,
 
 
 static void
+lp_rast_cache_flush_color_buffers(struct lp_scene *scene) {
+#ifdef __Fuchsia__
+   unsigned i;
+   BITSET_FOREACH_SET(i, scene->cache_flush_color_buffers, PIPE_MAX_COLOR_BUFS) {
+      if (i < scene->fb.nr_cbufs && scene->fb.cbufs[i]) {
+         size_t size = (size_t)scene->fb.height * scene->cbufs[i].stride;
+
+         zx_cache_flush(scene->cbufs[i].map, size, ZX_CACHE_FLUSH_DATA);
+      }
+   }
+#endif
+
+   BITSET_ZERO(scene->cache_flush_color_buffers);
+}
+
+static void
 lp_rast_end(struct lp_rasterizer *rast)
 {
+   lp_rast_cache_flush_color_buffers(rast->curr_scene);
+
    rast->curr_scene = NULL;
 }
 

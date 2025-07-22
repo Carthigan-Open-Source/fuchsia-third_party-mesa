@@ -45,11 +45,12 @@
 #include "vulkan/vulkan_core.h"
 
 #if defined(VK_USE_PLATFORM_FUCHSIA)
-#include <zircon/process.h>
-#include <zircon/syscalls.h>
 #include "lvp_fuchsia.h"
 #include "lvp_fuchsia_buffer_collection.h"
 #include "lvp_fuchsia_memory.h"
+#include <lib/magma/magma_common_defs.h>
+#include <zircon/process.h>
+#include <zircon/syscalls.h>
 #endif
 
 #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
@@ -1826,6 +1827,9 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
 
    mem->memory_type = LVP_DEVICE_MEMORY_TYPE_DEFAULT;
    mem->backed_fd = -1;
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   mem->sysmem_coherency_domain = MAGMA_COHERENCY_DOMAIN_CPU;
+#endif
 
    if (host_ptr_info) {
       mem->pmem = host_ptr_info->pHostPointer;
@@ -2257,6 +2261,10 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_BindImageMemory2(VkDevice _device,
          image->pmem = mem->pmem;
          image->memory_offset = bind_info->memoryOffset;
       }
+
+#ifdef VK_USE_PLATFORM_FUCHSIA
+      image->sysmem_coherency_domain = mem->sysmem_coherency_domain;
+#endif
    }
    return VK_SUCCESS;
 }

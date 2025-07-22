@@ -313,10 +313,7 @@ VkResult lvp_SetBufferCollectionBufferConstraintsFUCHSIA(
        .usage = 0,
        .secure_permitted = false,
        .secure_required = false,
-       /* TODO(https://fxbug.dev/330572161): only CPU domain is supported.  In order to support
-          RAM domain, Lavapipe would need to perform cache clean and invalidate operations on
-          VK_QUEUE_FAMILY_EXTERNAL and VK_QUEUE_FAMILY_FOREIGN. */
-       .ram_domain_supported = false,
+       .ram_domain_supported = true,
        .cpu_domain_supported = true,
        .min_size_bytes = pBufferConstraintsInfo->createInfo.size,
        .options = MAGMA_BUFFER_FORMAT_CONSTRAINT_OPTIONS_EXTRA_COUNTS,
@@ -479,10 +476,7 @@ VkResult lvp_SetBufferCollectionImageConstraintsFUCHSIA(
           .usage = 0,
           .secure_permitted = false,
           .secure_required = false,
-          /* TODO(https://fxbug.dev/330572161): only CPU domain is supported.  In order to support
-             RAM domain, Lavapipe would need to perform cache clean and invalidate operations on
-             VK_QUEUE_FAMILY_EXTERNAL and VK_QUEUE_FAMILY_FOREIGN. */
-          .ram_domain_supported = false,
+          .ram_domain_supported = true,
           .cpu_domain_supported = true,
           .min_size_bytes = 0,
           .options = MAGMA_BUFFER_FORMAT_CONSTRAINT_OPTIONS_EXTRA_COUNTS,
@@ -713,10 +707,7 @@ fuchsia_allocate_memory_from_buffer_collection(
       if (status != MAGMA_STATUS_OK)
          return LVP_LOG_VK_ERROR(VK_ERROR_FORMAT_NOT_SUPPORTED);
 
-      /* TODO(https://fxbug.dev/330572161): only CPU domain is supported.  In order to support
-         RAM domain, Lavapipe would need to perform cache clean and invalidate operations on
-         VK_QUEUE_FAMILY_EXTERNAL and VK_QUEUE_FAMILY_FOREIGN. */
-      assert(coherency_domain == MAGMA_COHERENCY_DOMAIN_CPU);
+      memory_out->sysmem_coherency_domain = coherency_domain;
    }
 
    uint32_t vmo_handle;

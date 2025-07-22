@@ -52,6 +52,10 @@
 #define VK_PROTOTYPES
 #include <vulkan/vulkan.h>
 
+#include <lib/magma/magma_common_defs.h>
+#include <zircon/syscalls.h>
+#include <zircon/types.h>
+
 #define DOUBLE_EQ(a, b) (fabs((a) - (b)) < DBL_EPSILON)
 
 enum gs_output {
@@ -1027,6 +1031,24 @@ static void handle_graphics_pipeline(struct vk_cmd_queue_entry *cmd,
    }
 }
 
+/* Fuchsia - support for RAM coherency domain.
+ * This function (resolve_color) is called when the command buffer ends rendering
+ * (dynamic rendering), or ends a render pass.
+ * TODO(b/438049898) - optimize by skipping the flush in some cases
+ */
+#ifdef VK_USE_PLATFORM_FUCHSIA
+static void flush_color_attachments(struct rendering_state* state)
+{
+   for (uint32_t i = 0; i < state->color_att_count; i++) {
+      struct lvp_image_view* image_view = state->color_att[i].imgv;
+
+      if (image_view && image_view->image->sysmem_coherency_domain == MAGMA_COHERENCY_DOMAIN_RAM) {
+         state->pctx->cache_flush_color_attachment(state->pctx, i);
+      }
+   }
+}
+#endif
+
 static void
 handle_pipeline_access(struct rendering_state *state, gl_shader_stage stage)
 {
@@ -1715,6 +1737,10 @@ resolve_color(struct rendering_state *state, bool multi)
 
       state->pctx->blit(state->pctx, &info);
    }
+
+#ifdef VK_USE_PLATFORM_FUCHSIA
+   flush_color_attachments(state);
+#endif
 
    if (!multi)
       return;
