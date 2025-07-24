@@ -124,7 +124,6 @@ mesa_source_set("gallivm") {
     # These are for marking JIT memory as executable in lp_bld_fuchsia_memory_mapper.cpp.
     # Perhaps this functionality should be moved into a separate target?
     "//sdk/fidl/fuchsia.vulkan.loader:fuchsia.vulkan.loader_cpp",
-    "//sdk/lib/component/incoming/cpp",
   ]
 
   # Suppress warnings.

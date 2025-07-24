@@ -24,12 +24,12 @@
 #include "lp_bld_fuchsia_memory_mapper.hpp"
 
 #include <fidl/fuchsia.vulkan.loader/cpp/wire.h>
-#include <lib/component/incoming/cpp/protocol.h>
 
 #include <zircon/process.h>
 #include <zircon/status.h>
 #include <zircon/syscalls.h>
 #include "lib/zx/vmo.h"
+#include "os/fuchsia.h"
 
 #include "llvm/Support/Process.h"
 
@@ -69,14 +69,18 @@ int getZirconProtectionFlags(unsigned Flags)
 
 LavapipeMemoryMapper::LavapipeMemoryMapper()
 {
-    const zx::result client_end_or = component::Connect<fuchsia_vulkan_loader::Loader>();
-    if (client_end_or.is_error()) {
-        fprintf(stderr, "LavapipeMemoryMapper failed to connect to Vulkan Loader: %s\n",
-                client_end_or.status_string());
+    static constexpr const char *kServicePath =
+    fidl::DiscoverableProtocolDefaultPath<fuchsia_vulkan_loader::Loader>;
+
+    zx::channel channel;
+    if (!fuchsia_open(kServicePath, channel.reset_and_get_address())) {
+        fprintf(stderr, "LavapipeMemoryMapper failed to connect to Vulkan Loader");
         return;
     }
 
-    auto result = fidl::WireCall(*client_end_or)->GetVmexResource();
+    auto unowned_client_end = fidl::UnownedClientEnd<fuchsia_vulkan_loader::Loader>(channel.borrow());
+
+    auto result = fidl::WireCall(unowned_client_end)->GetVmexResource();
     if (!result.ok()) {
         fprintf(stderr,
                 "LavapipeMemoryMapper failed to get vmex from Vulkan Loader: %s\n",
