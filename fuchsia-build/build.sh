@@ -75,6 +75,9 @@ GIT_REV=`git rev-parse HEAD`
 GIT_REPO="https://fuchsia.googlesource.com/third_party/mesa/+/refs/heads/${BRANCH}"
 
 CIPD_CLIENT="cipd"
+if [ -f ".cipd_client" ]; then
+  CIPD_CLIENT=$(readlink -f ".cipd_client")
+fi
 
 # setup bazel
 if [ -d "${BAZEL_RULES_DIR}" ]; then
