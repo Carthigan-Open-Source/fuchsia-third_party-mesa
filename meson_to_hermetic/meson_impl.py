@@ -691,7 +691,7 @@ def dependency(*names, required=True, version=''):
             or name == 'valgrind'
             or name == 'wayland-scanner'
             or name == 'SPIRV-Tools'
-            or name == 'fuchsia_io'
+            or name == 'libzx'
         ):
             return Dependency(name, version, found=False)
 
