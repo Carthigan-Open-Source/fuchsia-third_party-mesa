@@ -351,18 +351,13 @@ tu_enumerate_devices(struct vk_instance *vk_instance)
       // Always takes ownership of fd (closes on error)
       result = tu_knl_magma_load(instance, fd);
       if (result == VK_SUCCESS) {
+         if (TU_DEBUG(STARTUP))
+            mesa_loge("Found compatible device '%s'.", path);
          break;
       }
    }
 
    free(device_paths);
-
-   if (result != VK_SUCCESS) {
-      return result;
-   }
-
-   if (TU_DEBUG(STARTUP))
-      mesa_logi("Found compatible device '%s'.", path);
 
    return result;
 #else
