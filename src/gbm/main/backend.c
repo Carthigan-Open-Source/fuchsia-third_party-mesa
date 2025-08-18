@@ -34,19 +34,15 @@
 #include <limits.h>
 #include <assert.h>
 #include <dlfcn.h>
-
-#if !defined(USE_MAGMA)
 #include <xf86drm.h>
-#include "loader.h"
-#endif
 
+#include "loader.h"
 #include "backend.h"
 
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 #define VER_MIN(a, b) ((a) < (b) ? (a) : (b))
 
 extern const struct gbm_backend gbm_dri_backend;
-extern const struct gbm_backend gbm_magma_backend;
 
 struct gbm_backend_desc {
    const char *name;
@@ -55,11 +51,7 @@ struct gbm_backend_desc {
 };
 
 static const struct gbm_backend_desc builtin_backends[] = {
-#ifdef USE_MAGMA
-   { "magma", &gbm_magma_backend },
-#else
-   { "gbm_dri.so", &gbm_dri_backend },
-#endif
+   { "dri", &gbm_dri_backend },
 };
 
 #define BACKEND_LIB_SUFFIX "_gbm"
@@ -170,7 +162,6 @@ find_backend(const char *name, int fd)
          break;
    }
 
-#if !defined(USE_MAGMA)
    if (name && !dev) {
       lib = loader_open_driver_lib(name, BACKEND_LIB_SUFFIX,
                                    backend_search_path_vars,
@@ -180,7 +171,6 @@ find_backend(const char *name, int fd)
       if (lib)
          dev = load_backend(lib, fd, name);
    }
-#endif
 
    return dev;
 }
@@ -202,8 +192,6 @@ static struct gbm_device *
 backend_from_driver_name(int fd)
 {
    struct gbm_device *dev = NULL;
-
-#if !defined(USE_MAGMA)
    drmVersionPtr v = drmGetVersion(fd);
    void *lib;
 
@@ -219,7 +207,6 @@ backend_from_driver_name(int fd)
       dev = load_backend(lib, fd, v->name);
 
    drmFreeVersion(v);
-#endif
 
    return dev;
 }
@@ -246,8 +233,6 @@ _gbm_device_destroy(struct gbm_device *gbm)
    const struct gbm_backend_desc *backend_desc = gbm->v0.backend_desc;
    gbm->v0.destroy(gbm);
 
-#if !defined(USE_MAGMA)
    if (backend_desc && backend_desc->lib)
       free_backend_desc(backend_desc);
-#endif
 }
