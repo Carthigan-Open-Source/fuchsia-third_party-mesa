@@ -306,11 +306,18 @@ knl_bo_init(struct tu_device *dev,
    magma_buffer_id_t magma_buffer_id = {};
    uint64_t actual_size = 0;
 
-   magma_status_t status = magma_connection_create_buffer(dev->vk.magma_connection.connection,
+   if (magma_status_t status = magma_connection_create_buffer(dev->vk.magma_connection.connection,
       size, &actual_size, &magma_buffer, &magma_buffer_id);
-   if (status != MAGMA_STATUS_OK) {
+      status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_buffer failed: %d", status);
       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+   }
+
+   if (magma_status_t status = magma_connection_perform_buffer_op(
+      dev->vk.magma_connection.connection, magma_buffer, MAGMA_BUFFER_RANGE_OP_COMMIT, 0,
+      actual_size);
+      status != MAGMA_STATUS_OK) {
+      mesa_log(MESA_LOG_WARN, kLogTag, "magma_connection_perform_buffer_op failed: %d", status);
    }
 
    // Important to set the cache policy immediately after creating the buffer
