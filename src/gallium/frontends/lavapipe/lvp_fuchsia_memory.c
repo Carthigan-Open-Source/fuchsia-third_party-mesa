@@ -54,37 +54,12 @@ VkResult lvp_fuchsia_map_vmo(zx_handle_t vmo, size_t len, zx_vaddr_t* ptr)
 
 VkResult lvp_fuchsia_get_vmo_size(zx_handle_t vmo, uint64_t* size_out)
 {
-   /* TODO(https://fxbug.dev/321122796):
-      Revisit this in the context of RFC-0238, which deprecates ZX_PROP_VMO_CONTENT_SIZE. */
-   VkResult error = VK_SUCCESS;
-   zx_status_t status = zx_object_get_property(vmo, ZX_PROP_VMO_CONTENT_SIZE,
-                                               size_out, sizeof(*size_out));
-   switch (status) {
-      case ZX_OK:
-         break;
-      case ZX_ERR_ACCESS_DENIED:
-         /* If no content size is specified, we instead use `zx_vmo_get_size()`.  Note the RFC-0238
-            comment above. */
-         status = zx_vmo_get_size(vmo, size_out);
-         if (status != ZX_OK) {
-            zx_handle_close(vmo);
-            fprintf(stderr,
-                    "lvp_fuchsia_get_vmo_size(): zx_vmo_get_size failed with status: %d\n", status);
-            return VK_ERROR_UNKNOWN;
-         }
-         break;
-      case ZX_ERR_BAD_HANDLE:
-         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-      case ZX_ERR_WRONG_TYPE:
-         zx_handle_close(vmo);
-         return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-      case ZX_ERR_NO_MEMORY:
-         zx_handle_close(vmo);
-         return VK_ERROR_OUT_OF_HOST_MEMORY;
-      default:
-         /* This is not an expected return value from `zx_object_get_property()`. */
-         assert(false);
-         return VK_ERROR_UNKNOWN;
+   zx_status_t status = zx_vmo_get_size(vmo, size_out);
+   if (status != ZX_OK) {
+      zx_handle_close(vmo);
+      fprintf(stderr,
+               "lvp_fuchsia_get_vmo_size(): zx_vmo_get_size failed with status: %d\n", status);
+      return VK_ERROR_UNKNOWN;
    }
    return VK_SUCCESS;
 }

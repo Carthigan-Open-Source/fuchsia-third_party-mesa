@@ -23,6 +23,7 @@
 
 #include "lvp_fuchsia_buffer_collection.h"
 
+#include "lib/magma/magma_common_defs.h"
 #include "lvp_fuchsia.h"
 #include "lvp_fuchsia_memory.h"
 #include "lvp_private.h"
@@ -33,7 +34,9 @@
 #include "vk_alloc.h"
 #include "vk_object.h"
 #include "vulkan/vulkan_core.h"
+#include "util/u_math.h"
 
+#include <stdint.h>
 #include <zircon/syscalls.h>
 
 #include <assert.h>
@@ -350,8 +353,55 @@ static VkResult get_image_format_constraints(
 {
    LVP_FROM_HANDLE(lvp_device, device, vk_device);
 
-   /* TODO(https://fxbug.dev/332422422): Revisit this value. */
-   const uint32_t kMinBytesPerRow = 16;
+   bool is_yuv_format = false;
+   magma_format_t magma_format;
+   switch (format) {
+      case VK_FORMAT_B8G8R8A8_SINT:
+      case VK_FORMAT_B8G8R8A8_UNORM:
+      case VK_FORMAT_B8G8R8A8_SRGB:
+      case VK_FORMAT_B8G8R8A8_SNORM:
+      case VK_FORMAT_B8G8R8A8_SSCALED:
+      case VK_FORMAT_B8G8R8A8_USCALED:
+         magma_format = MAGMA_FORMAT_BGRA32;
+         break;
+      case VK_FORMAT_R8G8B8A8_SINT:
+      case VK_FORMAT_R8G8B8A8_UNORM:
+      case VK_FORMAT_R8G8B8A8_SRGB:
+      case VK_FORMAT_R8G8B8A8_SNORM:
+      case VK_FORMAT_R8G8B8A8_SSCALED:
+      case VK_FORMAT_R8G8B8A8_USCALED:
+         magma_format = MAGMA_FORMAT_R8G8B8A8;
+         break;
+      case VK_FORMAT_G8_B8R8_2PLANE_420_UNORM:
+         magma_format = MAGMA_FORMAT_NV12;
+         is_yuv_format = true;
+         break;
+      case VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM:
+         magma_format = MAGMA_FORMAT_I420;
+         is_yuv_format = true;
+         break;
+      case VK_FORMAT_R8_UNORM:
+         magma_format = MAGMA_FORMAT_R8;
+         if (format_constraints && format_constraints->sysmemPixelFormat) {
+            if (format_constraints->sysmemPixelFormat == MAGMA_FORMAT_L8) {
+               magma_format = MAGMA_FORMAT_L8;
+            } else if (format_constraints->sysmemPixelFormat != MAGMA_FORMAT_R8) {
+               return VK_ERROR_FORMAT_NOT_SUPPORTED;
+            }
+         }
+         break;
+      case VK_FORMAT_R8G8_UNORM:
+         magma_format = MAGMA_FORMAT_R8G8;
+         break;
+      case VK_FORMAT_R5G6B5_UNORM_PACK16:
+         magma_format = MAGMA_FORMAT_RGB565;
+         break;
+      case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+         magma_format = MAGMA_FORMAT_A2B10G10R10;
+         break;
+      default:
+         return VK_ERROR_FORMAT_NOT_SUPPORTED;
+   }
 
    /* Take max of cacheline size and block size.
 
@@ -363,65 +413,35 @@ static VkResult get_image_format_constraints(
    const unsigned int pixel_block_byte_size =
       LP_RASTER_BLOCK_SIZE * util_format_get_blocksize(p_format);
    const unsigned int cacheline_size = util_get_cpu_caps()->cacheline;
+
+   /* For kBytesPerRowDivisor take the biggest power-of-two */
+   assert((cacheline_size & (cacheline_size - 1)) == 0);
+   assert((pixel_block_byte_size & (pixel_block_byte_size - 1)) == 0);
    const uint32_t kBytesPerRowDivisor = cacheline_size > pixel_block_byte_size
       ? cacheline_size
       : pixel_block_byte_size;
 
-   assert(image_create_info->extent.width);
-   magma_image_format_constraints_t image_constraints = {.width = image_create_info->extent.width,
-                                                         .height = image_create_info->extent.height,
-                                                         .layers = 1,
-                                                         .bytes_per_row_divisor = kBytesPerRowDivisor,
-                                                         .min_bytes_per_row = kMinBytesPerRow};
+   /* Ensure there's adequate padding for Lavapipe's LP_RASTER_BLOCK_SIZE in width. */
+   const uint32_t block_count = (image_create_info->extent.width + LP_RASTER_BLOCK_SIZE - 1) /
+      LP_RASTER_BLOCK_SIZE;
+   const uint32_t unaligned_bytes_per_row = pixel_block_byte_size * block_count;
+   const uint32_t min_bytes_per_row = util_align_npot(unaligned_bytes_per_row,
+      kBytesPerRowDivisor);
 
-   bool is_yuv_format = false;
-   switch (format) {
-      case VK_FORMAT_B8G8R8A8_SINT:
-      case VK_FORMAT_B8G8R8A8_UNORM:
-      case VK_FORMAT_B8G8R8A8_SRGB:
-      case VK_FORMAT_B8G8R8A8_SNORM:
-      case VK_FORMAT_B8G8R8A8_SSCALED:
-      case VK_FORMAT_B8G8R8A8_USCALED:
-         image_constraints.image_format = MAGMA_FORMAT_BGRA32;
-         break;
-      case VK_FORMAT_R8G8B8A8_SINT:
-      case VK_FORMAT_R8G8B8A8_UNORM:
-      case VK_FORMAT_R8G8B8A8_SRGB:
-      case VK_FORMAT_R8G8B8A8_SNORM:
-      case VK_FORMAT_R8G8B8A8_SSCALED:
-      case VK_FORMAT_R8G8B8A8_USCALED:
-         image_constraints.image_format = MAGMA_FORMAT_R8G8B8A8;
-         break;
-      case VK_FORMAT_G8_B8R8_2PLANE_420_UNORM:
-         image_constraints.image_format = MAGMA_FORMAT_NV12;
-         is_yuv_format = true;
-         break;
-      case VK_FORMAT_G8_B8_R8_3PLANE_420_UNORM:
-         image_constraints.image_format = MAGMA_FORMAT_I420;
-         is_yuv_format = true;
-         break;
-      case VK_FORMAT_R8_UNORM:
-         image_constraints.image_format = MAGMA_FORMAT_R8;
-         if (format_constraints && format_constraints->sysmemPixelFormat) {
-            if (format_constraints->sysmemPixelFormat == MAGMA_FORMAT_L8) {
-               image_constraints.image_format = MAGMA_FORMAT_L8;
-            } else if (format_constraints->sysmemPixelFormat != MAGMA_FORMAT_R8) {
-               return VK_ERROR_FORMAT_NOT_SUPPORTED;
-            }
-         }
-         break;
-      case VK_FORMAT_R8G8_UNORM:
-         image_constraints.image_format = MAGMA_FORMAT_R8G8;
-         break;
-      case VK_FORMAT_R5G6B5_UNORM_PACK16:
-         image_constraints.image_format = MAGMA_FORMAT_RGB565;
-         break;
-      case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
-         image_constraints.image_format = MAGMA_FORMAT_A2B10G10R10;
-         break;
-      default:
-         return VK_ERROR_FORMAT_NOT_SUPPORTED;
-   }
+   /* Ensure there's adequate padding for Lavapipe's LP_RASTER_BLOCK_SIZE in height. */
+   /* TODO(https://fxbug.dev/450520328) - replace this workaround */
+   const uint32_t max_required_height = align((int)image_create_info->extent.height,
+      LP_RASTER_BLOCK_SIZE);
+
+   assert(image_create_info->extent.width);
+   magma_image_format_constraints_t image_constraints = {
+      .width = image_create_info->extent.width,
+      .height = max_required_height,
+      .image_format = magma_format,
+      .layers = 1,
+      .bytes_per_row_divisor = kBytesPerRowDivisor,
+      .min_bytes_per_row = min_bytes_per_row,
+   };
 
    image_constraints.has_format_modifier = false;
    assert(!aux_buffer);
