@@ -426,7 +426,9 @@ lp_scene_end_rasterization(struct lp_scene *scene);
 /* Added by Fuchsia */
 static inline void
 lp_scene_cache_flush_color_buffer(struct lp_scene* scene, unsigned color_buffer_index) {
-   BITSET_SET(scene->cache_flush_color_buffers, color_buffer_index);
+   if (scene) {
+      BITSET_SET(scene->cache_flush_color_buffers, color_buffer_index);
+   }
 }
 
 #endif /* LP_SCENE_H */
