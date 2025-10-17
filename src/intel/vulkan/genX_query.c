@@ -573,7 +573,6 @@ VkResult genX(GetQueryPoolResults)(
          break;
       }
 
-#if !defined(USE_MAGMA)
       case VK_QUERY_TYPE_PERFORMANCE_QUERY_INTEL: {
          if (!write_results)
             break;
@@ -592,7 +591,6 @@ VkResult genX(GetQueryPoolResults)(
          intel_perf_query_mdapi_write_marker(pData, stride, device->info, *marker);
          break;
       }
-#endif
 
       default:
          unreachable("invalid pool type");

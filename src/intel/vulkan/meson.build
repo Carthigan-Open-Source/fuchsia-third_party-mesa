@@ -49,7 +49,6 @@ float64_spv_h = custom_target(
   output : 'float64_spv.h',
   command : [
     prog_python, '@INPUT@', '@OUTPUT@',
-    prog_glslang,
     '--create-entry', 'main',
     '--vn', 'float64_spv_source',
     '--glsl-version', '450',
@@ -136,7 +135,7 @@ foreach g : [['90', ['gfx8_cmd_buffer.c']],
       dep_libdrm, dep_valgrind, idep_nir_headers, idep_genxml,
       idep_vulkan_util_headers, idep_vulkan_wsi_headers,
       idep_vulkan_runtime_headers, idep_intel_driver_ds_headers,
-      idep_grl, dep_magma
+      idep_grl,
     ],
   )
 endforeach
@@ -182,20 +181,7 @@ anv_deps = [
   idep_vulkan_util_headers,
   idep_vulkan_runtime_headers,
   idep_vulkan_wsi_headers,
-  dep_magma,
 ]
-
-if with_backend_magma
-  anv_flags += [
-    '-DDEV_GPU_PATH_OVERRIDE="/dev/magma0"'
-  ]
-  anv_gem_impl = [
-    'anv_magma.c',
-    'anv_magma_connection.cc'
-  ]
-else
-  anv_gem_impl = [ 'anv_gem.c' ]
-endif
 
 if with_platform_x11
   anv_deps += dep_xcb_dri3
@@ -233,14 +219,9 @@ libanv_common = static_library(
   dependencies : anv_deps,
 )
 
-if with_ld_version_script
-  libvulkan_intel_ld_args = ['-Wl,--version-script', join_paths(meson.current_source_dir(), 'vulkan.sym')]
-  libvulkan_intel_link_depends = files('vulkan.sym')
-endif
-
 libvulkan_intel = shared_library(
   'vulkan_intel',
-  [anv_gem_impl, anv_entrypoints[0]],
+  [files('anv_gem.c'), anv_entrypoints[0]],
   include_directories : [
     inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_intel, inc_compiler,
   ],
@@ -256,8 +237,7 @@ libvulkan_intel = shared_library(
   ],
   c_args : anv_flags,
   gnu_symbol_visibility : 'hidden',
-  link_args : [ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections, libvulkan_intel_ld_args],
-  link_depends : [libvulkan_intel_link_depends,],
+  link_args : [ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections],
   install : true,
 )
 

@@ -361,25 +361,6 @@ with_platform_wayland = _platforms.contains('wayland')
 with_platform_haiku = _platforms.contains('haiku')
 with_platform_windows = _platforms.contains('windows')
 
-_backend = get_option('driver-backend')
-with_backend_magma = _backend.contains('magma')
-
-if with_backend_magma
-  if get_option('magma-gfxstream')
-    dep_magma = dependency('magma')
-  else
-    # If magma not found in the sysroot, assume it's a subproject
-    dep_magma = dependency('libmagma_virt', required: false)
-    if not dep_magma.found()
-      fuchsia_proj = subproject('fuchsia')
-      dep_magma = fuchsia_proj.get_variable('dep_magma')
-    endif
-  endif
-  pre_args += '-DUSE_MAGMA=1'
-else
-  dep_magma = null_dep
-endif
-
 with_glx = get_option('glx')
 if with_glx == 'auto'
   if with_platform_android
@@ -470,7 +451,7 @@ if with_xlib_lease
   #add this once aco and other places can build with it
   #cpp_args += '-DVK_USE_PLATFORM_XLIB_XRANDR_EXT'
 endif
-if system_has_kms_drm and not with_platform_android and not with_backend_magma
+if system_has_kms_drm and not with_platform_android
   c_args += '-DVK_USE_PLATFORM_DISPLAY_KHR'
   cpp_args += '-DVK_USE_PLATFORM_DISPLAY_KHR'
 endif
@@ -712,8 +693,8 @@ if vdpau_drivers_path == ''
   vdpau_drivers_path = join_paths(get_option('libdir'), 'vdpau')
 endif
 
-if with_vulkan_overlay_layer or with_aco_tests or with_amd_vk or with_intel_vk
-  prog_glslang = find_program('glslangValidator', native : true)
+if with_vulkan_overlay_layer or with_aco_tests or with_amd_vk
+  prog_glslang = find_program('glslangValidator')
   if run_command(prog_glslang, [ '--quiet', '--version' ], check : false).returncode() == 0
     glslang_quiet = ['--quiet']
   else
@@ -1282,27 +1263,6 @@ if host_machine.system() == 'windows'
   endif
 endif
 
-# For ICD use in Linux containers on Fuchsia:
-# Static link c++ because container may not provide the required shared library.
-if with_backend_magma
-  magma_link_args = [ '-static-libstdc++' ]
-  if not with_platform_android
-    magma_link_args += [ '-lpthread' ]
-  endif
-  add_project_link_arguments(
-    magma_link_args,
-    language : ['c', 'cpp'],
-  )
-  # fxbug.dev/42166069: don't use the optimized relocation format set by ChromiumOS as default;
-  # otherwise dynamic linking crashes when the Vulkan ICD is initialized by the container's loader.
-  if meson.get_compiler('c').get_id() == 'clang'
-    add_project_link_arguments(
-      '-Wl,--pack-dyn-relocs=none',
-      language : ['c', 'cpp'],
-  )
-  endif
-endif
-
 if host_machine.cpu_family().startswith('x86') and cc.get_argument_syntax() != 'msvc'
   pre_args += '-DUSE_SSE41'
   with_sse41 = true
@@ -1747,16 +1707,12 @@ foreach d : _libdrm_checks
 endforeach
 
 with_gallium_drisw_kms = false
-use_libdrm = (with_dri2 and host_machine.system() != 'gnu') or with_dri3
-if with_backend_magma or with_platform_android
-  use_libdrm = false
-endif
 dep_libdrm = dependency(
   'libdrm', version : '>=' + _drm_ver,
   # GNU/Hurd includes egl_dri2, without drm.
-  required : use_libdrm
+  required : (with_dri2 and host_machine.system() != 'gnu') or with_dri3
 )
-if use_libdrm
+if dep_libdrm.found()
   pre_args += '-DHAVE_LIBDRM'
   if with_dri_platform == 'drm' and with_dri
     with_gallium_drisw_kms = true
@@ -2326,8 +2282,7 @@ if host_machine.system() == 'windows'
   endif
 else
   prog_nm = find_program('nm')
-  # For Magma we want the symbols check test, but other tests aren't relevant.
-  with_symbols_check = with_tests or with_backend_magma
+  with_symbols_check = with_tests
   symbols_check_args = ['--nm', prog_nm.path()]
 endif
 

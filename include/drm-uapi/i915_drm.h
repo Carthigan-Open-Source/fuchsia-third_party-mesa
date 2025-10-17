@@ -1263,11 +1263,7 @@ struct drm_i915_gem_exec_object2 {
  */
 struct drm_i915_gem_exec_fence {
 	/** @handle: User's handle for a drm_syncobj to wait on or signal. */
-#if USE_MAGMA
-	__u64 handle;
-#else
 	__u32 handle;
-#endif
 
 	/**
 	 * @flags: Supported flags are:

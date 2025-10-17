@@ -1367,15 +1367,6 @@ static const VkExternalMemoryProperties android_image_props = {
       VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
 };
 
-static const VkExternalMemoryPropertiesKHR fuchsia_vmo_props = {
-   .externalMemoryFeatures = VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT_KHR |
-                             VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT_KHR,
-   .exportFromImportedHandleTypes =
-      VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA,
-   .compatibleHandleTypes =
-      VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA,
-};
-
 VkResult anv_GetPhysicalDeviceImageFormatProperties2(
     VkPhysicalDevice                            physicalDevice,
     const VkPhysicalDeviceImageFormatInfo2*     base_info,
@@ -1500,12 +1491,6 @@ VkResult anv_GetPhysicalDeviceImageFormatProperties2(
        * spec, Table 73 "External memory handle types").
        */
       switch (external_info->handleType) {
-#ifdef VK_USE_PLATFORM_FUCHSIA
-      case VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA:
-         if (external_props)
-            external_props->externalMemoryProperties = fuchsia_vmo_props;
-         break;
-#else
       case VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT:
          if (external_props) {
             if (tiling_has_explicit_layout) {
@@ -1557,7 +1542,6 @@ VkResult anv_GetPhysicalDeviceImageFormatProperties2(
          if (external_props)
             external_props->externalMemoryProperties = userptr_props;
          break;
-#endif
       case VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID:
          /* This memory handle is magic. The Vulkan spec says it has no
           * requirements regarding deviceUUID nor driverUUID, but Android still
@@ -1648,11 +1632,6 @@ void anv_GetPhysicalDeviceExternalBufferProperties(
    ANV_FROM_HANDLE(anv_physical_device, physical_device, physicalDevice);
 
    switch (pExternalBufferInfo->handleType) {
-#ifdef VK_USE_PLATFORM_FUCHSIA
-   case VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA:
-      pExternalBufferProperties->externalMemoryProperties = fuchsia_vmo_props;
-      return;
-#else
    case VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT:
    case VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT:
       pExternalBufferProperties->externalMemoryProperties = opaque_fd_dma_buf_props;
@@ -1660,7 +1639,6 @@ void anv_GetPhysicalDeviceExternalBufferProperties(
    case VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT:
       pExternalBufferProperties->externalMemoryProperties = userptr_props;
       return;
-#endif
    case VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID:
       if (physical_device->vk.supported_extensions.ANDROID_external_memory_android_hardware_buffer) {
          pExternalBufferProperties->externalMemoryProperties = android_buffer_props;

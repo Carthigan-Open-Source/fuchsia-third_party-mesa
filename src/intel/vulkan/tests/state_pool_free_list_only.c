@@ -34,11 +34,9 @@
 
 int main(void)
 {
-   struct anv_physical_device physical_device = {};
+   struct anv_physical_device physical_device = { };
    struct anv_device device = {};
    struct anv_state_pool state_pool;
-
-   anv_gem_connect(&device);
 
    anv_device_set_physical(&device, &physical_device);
    pthread_mutex_init(&device.mutex, NULL);
@@ -52,7 +50,7 @@ int main(void)
     * actually ever resize anything.
     */
    {
-      struct anv_state* states = malloc(sizeof(struct anv_state) * NUM_THREADS * STATES_PER_THREAD);
+      struct anv_state states[NUM_THREADS * STATES_PER_THREAD];
       for (unsigned i = 0; i < NUM_THREADS * STATES_PER_THREAD; i++) {
          states[i] = anv_state_pool_alloc(&state_pool, 16, 16);
          ASSERT(states[i].offset != 0);
@@ -60,8 +58,6 @@ int main(void)
 
       for (unsigned i = 0; i < NUM_THREADS * STATES_PER_THREAD; i++)
          anv_state_pool_free(&state_pool, states[i]);
-
-      free(states);
    }
 
    run_state_pool_test(&state_pool);
@@ -69,6 +65,4 @@ int main(void)
    anv_state_pool_finish(&state_pool);
    anv_bo_cache_finish(&device.bo_cache);
    pthread_mutex_destroy(&device.mutex);
-
-   anv_gem_disconnect(&device);
 }

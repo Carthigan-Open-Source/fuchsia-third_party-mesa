@@ -34,26 +34,21 @@
 #include "common/intel_l3_config.h"
 #include "blorp/blorp_genX_exec.h"
 
-#if !defined(USE_MAGMA)
 #include "ds/intel_tracepoints.h"
-#endif
 
 static void blorp_measure_start(struct blorp_batch *_batch,
                                 const struct blorp_params *params)
 {
-#if !defined(USE_MAGMA)
    struct anv_cmd_buffer *cmd_buffer = _batch->driver_batch;
    trace_intel_begin_blorp(&cmd_buffer->trace);
    anv_measure_snapshot(cmd_buffer,
                         blorp_op_to_intel_measure_snapshot(params->op),
                         NULL, 0);
-#endif
 }
 
 static void blorp_measure_end(struct blorp_batch *_batch,
                               const struct blorp_params *params)
 {
-#if !defined(USE_MAGMA)
    struct anv_cmd_buffer *cmd_buffer = _batch->driver_batch;
    trace_intel_end_blorp(&cmd_buffer->trace,
                          params->op,
@@ -63,7 +58,6 @@ static void blorp_measure_end(struct blorp_batch *_batch,
                          params->shader_pipeline,
                          params->dst.view.format,
                          params->src.view.format);
-#endif
 }
 
 static void *

@@ -30,8 +30,6 @@ int main(void)
    struct anv_device device = {};
    struct anv_block_pool pool;
 
-   anv_gem_connect(&device);
-
    /* Create a pool with initial size smaller than the block allocated, so
     * that it must grow in the first allocation.
     */
@@ -64,6 +62,4 @@ int main(void)
    anv_block_pool_finish(&pool);
    anv_bo_cache_finish(&device.bo_cache);
    pthread_mutex_destroy(&device.mutex);
-
-   anv_gem_disconnect(&device);
 }

@@ -376,38 +376,7 @@ vk_sync_export_opaque_fd(struct vk_device *device,
    return VK_SUCCESS;
 }
 
-#if defined(USE_MAGMA)
-VkResult
-vk_sync_import_magma_handle(struct vk_device *device,
-                            struct vk_sync *sync,
-                            uint32_t handle)
-{
-   VkResult result = sync->type->import_magma_handle(device, sync, handle);
-   if (unlikely(result != VK_SUCCESS))
-      return result;
-
-   sync->flags |= VK_SYNC_IS_SHAREABLE |
-                  VK_SYNC_IS_SHARED;
-
-   return VK_SUCCESS;
-}
-
-VkResult
-vk_sync_export_magma_handle(struct vk_device *device,
-                            struct vk_sync *sync,
-                            uint32_t* handle_out)
-{
-   assert(sync->flags & VK_SYNC_IS_SHAREABLE);
-
-   VkResult result = sync->type->export_magma_handle(device, sync, handle_out);
-   if (unlikely(result != VK_SUCCESS))
-      return result;
-
-   sync->flags |= VK_SYNC_IS_SHARED;
-
-   return VK_SUCCESS;
-}
-#elif defined(__Fuchsia__)
+#if defined(__Fuchsia__)
 VkResult
 vk_sync_import_zircon_handle(struct vk_device *device,
                              struct vk_sync *sync,

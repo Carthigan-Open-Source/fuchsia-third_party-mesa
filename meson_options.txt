@@ -28,15 +28,6 @@ option(
   description : 'window systems to support. If this is set to `auto`, all platforms applicable will be enabled.'
 )
 option(
-  'driver-backend',
-  type : 'array',
-  value : ['drm'],
-  choices : [
-    'drm', 'magma',
-  ],
-  description : 'Driver backend'
-)
-option(
   'egl-native-platform',
   type : 'combo',
   value : 'auto',
@@ -563,9 +554,4 @@ option(
   max : 11,
   value : 8,
   description : 'Minimum Windows version to support. Defaults to Windows 8.'
-)
-option('magma-gfxstream',
-  type : 'boolean',
-  value : false,
-  description : 'Use the gfxstream magma backend'
 )

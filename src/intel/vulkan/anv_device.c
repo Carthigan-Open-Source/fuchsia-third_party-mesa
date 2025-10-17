@@ -35,15 +35,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
-#if defined(USE_MAGMA)
-#include <limits.h>
-#include "os/fuchsia.h"
-#include "util/magma/u_magma.h"
-#else
-#include <xf86drm.h>
-#endif
 #include "drm-uapi/drm_fourcc.h"
 #include "drm-uapi/drm.h"
+#include <xf86drm.h>
 
 #include "anv_private.h"
 #include "anv_measure.h"
@@ -68,7 +62,6 @@
 #include "genxml/gen7_pack.h"
 #include "genxml/genX_bits.h"
 
-#if !defined(USE_MAGMA)
 static const driOptionDescription anv_dri_options[] = {
    DRI_CONF_SECTION_PERFORMANCE
       DRI_CONF_ADAPTIVE_SYNC(true)
@@ -90,7 +83,6 @@ static const driOptionDescription anv_dri_options[] = {
       DRI_CONF_PP_LOWER_DEPTH_RANGE_RATE()
    DRI_CONF_SECTION_END
 };
-#endif
 
 /* This is probably far to big but it reflects the max size used for messages
  * in OpenGLs KHR_debug.
@@ -184,12 +176,6 @@ static const struct vk_instance_extension_table instance_extensions = {
 #endif
 };
 
-#if defined(__Fuchsia__) || defined(DISABLE_EXTERNAL_SYNC_FD)
-const bool kEnableExternalSyncFd = false;
-#elif __linux__
-const bool kEnableExternalSyncFd = true;
-#endif
-
 static void
 get_device_extensions(const struct anv_physical_device *device,
                       struct vk_device_extension_table *ext)
@@ -219,13 +205,11 @@ get_device_extensions(const struct anv_physical_device *device,
       .KHR_driver_properties                 = true,
       .KHR_dynamic_rendering                 = true,
       .KHR_external_fence                    = has_syncobj_wait,
-      .KHR_external_fence_fd                 = has_syncobj_wait && kEnableExternalSyncFd,
+      .KHR_external_fence_fd                 = has_syncobj_wait,
       .KHR_external_memory                   = true,
-#if !defined(__Fuchsia__)
       .KHR_external_memory_fd                = true,
-#endif
       .KHR_external_semaphore                = true,
-      .KHR_external_semaphore_fd             = kEnableExternalSyncFd,
+      .KHR_external_semaphore_fd             = true,
       .KHR_format_feature_flags2             = true,
       .KHR_fragment_shading_rate             = device->info.ver >= 11,
       .KHR_get_memory_requirements2          = true,
@@ -296,12 +280,8 @@ get_device_extensions(const struct anv_physical_device *device,
       .EXT_extended_dynamic_state            = true,
       .EXT_extended_dynamic_state2           = true,
       .EXT_extended_dynamic_state3           = true,
-#if !defined(__Fuchsia__)
       .EXT_external_memory_dma_buf           = true,
-#endif
-#if !defined(USE_MAGMA)
       .EXT_external_memory_host              = true,
-#endif
       .EXT_fragment_shader_interlock         = true,
       .EXT_global_priority                   = device->max_context_priority >=
                                                VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR,
@@ -310,28 +290,22 @@ get_device_extensions(const struct anv_physical_device *device,
       .EXT_host_query_reset                  = true,
       .EXT_image_2d_view_of_3d               = true,
       .EXT_image_robustness                  = true,
-#if !defined(__Fuchsia__)
       .EXT_image_drm_format_modifier         = true,
-#endif
       .EXT_image_view_min_lod                = true,
       .EXT_index_type_uint8                  = true,
       .EXT_inline_uniform_block              = true,
       .EXT_line_rasterization                = true,
-#if !defined(USE_MAGMA) // TODO(https://fxbug.dev/42082629)
       /* Enable the extension only if we have support on both the local &
        * system memory
        */
       .EXT_memory_budget                     = (!device->info.has_local_mem ||
                                                 device->vram_mappable.available > 0) &&
                                                device->sys.available,
-#endif
       .EXT_mesh_shader                       = device->info.has_mesh_shading,
       .EXT_mutable_descriptor_type           = true,
       .EXT_non_seamless_cube_map             = true,
-#if !defined(USE_MAGMA)
       .EXT_pci_bus_info                      = true,
       .EXT_physical_device_drm               = true,
-#endif
       .EXT_pipeline_creation_cache_control   = true,
       .EXT_pipeline_creation_feedback        = true,
       .EXT_post_depth_coverage               = true,
@@ -374,11 +348,6 @@ get_device_extensions(const struct anv_physical_device *device,
       .NV_mesh_shader                        = device->info.has_mesh_shading &&
                                                nv_mesh_shading_enabled,
       .VALVE_mutable_descriptor_type         = true,
-#if defined(__Fuchsia__)
-      .FUCHSIA_buffer_collection             = true,
-      .FUCHSIA_external_memory               = true,
-      .FUCHSIA_external_semaphore            = true,
-#endif
    };
 }
 
@@ -390,14 +359,10 @@ anv_compute_sys_heap_size(struct anv_physical_device *device,
     * or less, we use at most half.  If they have more than 4GiB, we use 3/4.
     */
    uint64_t available_ram;
-#if defined(ANV_AVAILABLE_RAM_FRACTION)
-   available_ram = (double) total_ram * ANV_AVAILABLE_RAM_FRACTION;
-#else
    if (total_ram <= 4ull * 1024ull * 1024ull * 1024ull)
       available_ram = total_ram / 2;
    else
       available_ram = total_ram * 3 / 4;
-#endif
 
    /* We also want to leave some padding for things we allocate in the driver,
     * so don't go over 3/4 of the GTT either.
@@ -849,18 +814,12 @@ anv_physical_device_get_parameters(struct anv_physical_device *device)
 
 static VkResult
 anv_physical_device_try_create(struct vk_instance *vk_instance,
-#if defined(USE_MAGMA)
-                               const char *primary_path,
-                               const char *path,
-#else
                                struct _drmDevice *drm_device,
-#endif
                                struct vk_physical_device **out)
 {
    struct anv_instance *instance =
       container_of(vk_instance, struct anv_instance, vk);
 
-#if !defined(USE_MAGMA)
    if (!(drm_device->available_nodes & (1 << DRM_NODE_RENDER)) ||
        drm_device->bustype != DRM_BUS_PCI ||
        drm_device->deviceinfo.pci->vendor_id != 0x8086)
@@ -868,20 +827,12 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
 
    const char *primary_path = drm_device->nodes[DRM_NODE_PRIMARY];
    const char *path = drm_device->nodes[DRM_NODE_RENDER];
-#endif
-
    VkResult result;
+   int fd;
    int master_fd = -1;
 
    brw_process_intel_debug_variable();
 
-#if defined(USE_MAGMA)
-   int fd = u_magma_open(path);
-   if (fd < 0)
-      return vk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
-                       "Unable to open device %s", path);
-#else
-   int fd;
    fd = open(path, O_RDWR | O_CLOEXEC);
    if (fd < 0) {
       if (errno == ENOMEM) {
@@ -891,7 +842,6 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
       return vk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
                        "Unable to open device %s: %m", path);
    }
-#endif
 
    struct intel_device_info devinfo;
    if (!intel_get_device_info_from_fd(fd, &devinfo)) {
@@ -942,12 +892,6 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
    if (result != VK_SUCCESS)
       goto fail_base;
 
-#if defined(USE_MAGMA)
-   /* On other platforms, I915_PARAM_HAS_EXEC_SOFTPIN is typically a boolean property.  However,
-      intel_magma.c uses it to return the number of extra pages required to support softpin. */
-   device->softpin_extra_page_count = anv_gem_get_param(fd, I915_PARAM_HAS_EXEC_SOFTPIN);
-#endif
-
    device->gtt_size = device->info.gtt_size ? device->info.gtt_size :
                                               device->info.aperture_bytes;
 
@@ -973,11 +917,7 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
 
    unsigned st_idx = 0;
 
-#if defined(USE_MAGMA)
-   device->sync_syncobj_type = vk_magma_syncobj_get_type();
-#else
    device->sync_syncobj_type = vk_drm_syncobj_get_type(fd);
-#endif
    if (!device->has_exec_timeline)
       device->sync_syncobj_type.features &= ~VK_SYNC_FEATURE_TIMELINE;
    device->sync_types[st_idx++] = &device->sync_syncobj_type;
@@ -1009,12 +949,8 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
    uint64_t u64_ignore;
    device->has_reg_timestamp = intel_gem_read_render_timestamp(fd, &u64_ignore);
 
-#if defined(USE_MAGMA)
-   device->always_flush_cache = INTEL_DEBUG(DEBUG_STALL);
-#else
    device->always_flush_cache = INTEL_DEBUG(DEBUG_STALL) ||
       driQueryOptionb(&instance->dri_options, "always_flush_cache");
-#endif
 
    device->compiler = brw_compiler_create(NULL, &device->info);
    if (device->compiler == NULL) {
@@ -1037,11 +973,6 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
    anv_physical_device_init_disk_cache(device);
 
    if (instance->vk.enabled_extensions.KHR_display) {
-#if defined(USE_MAGMA)
-      result = vk_errorf(device->instance, VK_ERROR_INITIALIZATION_FAILED,
-                         "Unsupported extension");
-      goto fail_fd;
-#else
       master_fd = open(primary_path, O_RDWR | O_CLOEXEC);
       if (master_fd >= 0) {
          /* prod the device with a GETPARAM call which will fail if
@@ -1052,7 +983,6 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
             master_fd = -1;
          }
       }
-#endif
    }
    device->master_fd = master_fd;
 
@@ -1066,29 +996,21 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
    /* Gather major/minor before WSI. */
    struct stat st;
 
-#if defined(USE_MAGMA)
-   if (true) {
-#else
    if (stat(primary_path, &st) == 0) {
       device->has_master = true;
       device->master_major = major(st.st_rdev);
       device->master_minor = minor(st.st_rdev);
    } else {
-#endif
       device->has_master = false;
       device->master_major = 0;
       device->master_minor = 0;
    }
 
-#if defined(USE_MAGMA)
-   if (true) {
-#else
    if (stat(path, &st) == 0) {
       device->has_local = true;
       device->local_major = major(st.st_rdev);
       device->local_minor = minor(st.st_rdev);
    } else {
-#endif
       device->has_local = false;
       device->local_major = 0;
       device->local_minor = 0;
@@ -1117,11 +1039,7 @@ fail_base:
 fail_alloc:
    vk_free(&instance->vk.alloc, device);
 fail_fd:
-#if defined(USE_MAGMA)
-   u_magma_close(fd);
-#else
    close(fd);
-#endif
    if (master_fd != -1)
       close(master_fd);
    return result;
@@ -1139,11 +1057,7 @@ anv_physical_device_destroy(struct vk_physical_device *vk_device)
    anv_physical_device_free_disk_cache(device);
    ralloc_free(device->compiler);
    ralloc_free(device->perf);
-#if defined(USE_MAGMA)
-   u_magma_close(device->local_fd);
-#else
    close(device->local_fd);
-#endif
    if (device->master_fd >= 0)
       close(device->master_fd);
    vk_physical_device_finish(&device->vk);
@@ -1162,7 +1076,6 @@ VkResult anv_EnumerateInstanceExtensionProperties(
       &instance_extensions, pPropertyCount, pProperties);
 }
 
-#if !defined(USE_MAGMA)
 static void
 anv_init_dri_options(struct anv_instance *instance)
 {
@@ -1186,13 +1099,6 @@ anv_init_dri_options(struct anv_instance *instance)
     instance->fp64_workaround_enabled =
             driQueryOptionb(&instance->dri_options, "fp64_workaround_enabled");
 }
-#endif
-
-
-#if defined(USE_MAGMA)
-static VkResult
-anv_enumerate_physical_devices_magma(struct vk_instance *vk_instance);
-#endif
 
 VkResult anv_CreateInstance(
     const VkInstanceCreateInfo*                 pCreateInfo,
@@ -1225,23 +1131,14 @@ VkResult anv_CreateInstance(
       return vk_error(NULL, result);
    }
 
-#if defined(USE_MAGMA)
-   /* Non-Magma platforms use the new common physical device enumeration approach.  This is
-      infeasible with Magma because we modify the signature of `anv_physical_device_try_create()`;
-      accommodating this would require changes that would reverberate beyond mesa/src/intel/ */
-   instance->vk.physical_devices.enumerate = anv_enumerate_physical_devices_magma;
-#else
    instance->vk.physical_devices.try_create_for_drm = anv_physical_device_try_create;
-#endif
    instance->vk.physical_devices.destroy = anv_physical_device_destroy;
 
    VG(VALGRIND_CREATE_MEMPOOL(instance, 0, false));
 
-#if !defined(USE_MAGMA)
    anv_init_dri_options(instance);
 
    intel_driver_ds_init();
-#endif
 
    *pInstance = anv_instance_to_handle(instance);
 
@@ -1259,93 +1156,12 @@ void anv_DestroyInstance(
 
    VG(VALGRIND_DESTROY_MEMPOOL(instance));
 
-#if !defined(USE_MAGMA)
    driDestroyOptionCache(&instance->dri_options);
    driDestroyOptionInfo(&instance->available_dri_options);
-#endif
 
    vk_instance_finish(&instance->vk);
    vk_free(&instance->vk.alloc, instance);
 }
-
-#if defined(USE_MAGMA)
-static VkResult
-anv_enumerate_physical_devices_magma(struct vk_instance *vk_instance)
-{
-   struct anv_instance *instance =
-      container_of(vk_instance, struct anv_instance, vk);
-
-   if (vk_instance->physical_devices.enumerated)
-      return VK_SUCCESS;
-
-   vk_instance->physical_devices.enumerated = true;
-
-   VkResult result = VK_SUCCESS;
-
-#ifdef DEV_GPU_PATH_OVERRIDE
-   struct vk_physical_device *vk_pdevice;
-   result = anv_physical_device_try_create(vk_instance,
-      DEV_GPU_PATH_OVERRIDE, DEV_GPU_PATH_OVERRIDE, &vk_pdevice);
-
-   if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
-      const char DEV_GPU[] = "/dev/dri/renderD128";
-      result = anv_physical_device_try_create(vk_instance,
-         DEV_GPU, DEV_GPU, &vk_pdevice);
-   }
-   if (result == VK_SUCCESS) {
-      list_addtail(&vk_pdevice->link, &vk_instance->physical_devices.list);
-   } else if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
-      /* Incompatible device, skip. */
-      result = VK_SUCCESS;
-   }
-#else
-   magma_handle_t dir_channel;
-   if (!fuchsia_open(MAGMA_DEVICE_NAMESPACE, &dir_channel)) {
-      mesa_loge("fuchsia_open(%s) failed", MAGMA_DEVICE_NAMESPACE);
-      return VK_ERROR_INITIALIZATION_FAILED;
-   }
-
-   uint32_t device_path_count = 1;
-   uint32_t device_path_size = PATH_MAX;
-   char* device_paths = (char*)calloc(device_path_count, device_path_size);
-
-   magma_status_t status = magma_enumerate_devices(MAGMA_DEVICE_NAMESPACE, dir_channel,
-      &device_path_count, device_path_size, device_paths);
-   if (status != MAGMA_STATUS_OK) {
-      mesa_loge("magma_enumerate_devices failed: %d", status);
-      result = VK_ERROR_INITIALIZATION_FAILED;
-   } else {
-      char* path = device_paths;
-
-      for (size_t i = 0; i < device_path_count; i++) {
-         char* path = device_paths + i * device_path_size;
-
-         struct vk_physical_device *vk_pdevice;
-         result = anv_physical_device_try_create(vk_instance,
-            path, path, &vk_pdevice);
-         /* Incompatible device, skip. */
-         if (result == VK_ERROR_INCOMPATIBLE_DRIVER) {
-            result = VK_SUCCESS;
-            continue;
-         }
-
-         /* Error creating the physical device, report the error. */
-         if (result != VK_SUCCESS) {
-            mesa_loge("anv_physical_device_try_create failed: %d", result);
-            break;
-         }
-
-         list_addtail(&vk_pdevice->link, &vk_instance->physical_devices.list);
-      }
-   }
-
-   free(device_paths);
-#endif
-
-   /* If we successfully enumerated any devices, call it success */
-   return result;
-}
-#endif /* defined(USE_MAGMA) */
 
 void anv_GetPhysicalDeviceFeatures(
     VkPhysicalDevice                            physicalDevice,
@@ -2788,7 +2604,6 @@ void anv_GetPhysicalDeviceProperties2(
          break;
       }
 
-#if !defined(USE_MAGMA) // TODO(https://fxbug.dev/42082629)
       case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT: {
          VkPhysicalDevicePCIBusInfoPropertiesEXT *properties =
             (VkPhysicalDevicePCIBusInfoPropertiesEXT *)ext;
@@ -2798,7 +2613,6 @@ void anv_GetPhysicalDeviceProperties2(
          properties->pciFunction = pdevice->info.pci_func;
          break;
       }
-#endif
 
       case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_QUERY_PROPERTIES_KHR: {
          VkPhysicalDevicePerformanceQueryPropertiesKHR *properties =
@@ -3458,13 +3272,11 @@ VkResult anv_CreateDevice(
    struct vk_device_dispatch_table dispatch_table;
 
    bool override_initial_entrypoints = true;
-#if !defined(USE_MAGMA)
    if (physical_device->instance->vk.app_info.app_name &&
        !strcmp(physical_device->instance->vk.app_info.app_name, "HITMAN3.exe")) {
       vk_device_dispatch_table_from_entrypoints(&dispatch_table, &hitman3_device_entrypoints, true);
       override_initial_entrypoints = false;
    }
-#endif
    vk_device_dispatch_table_from_entrypoints(&dispatch_table,
       anv_genX(&physical_device->info, device_entrypoints),
       override_initial_entrypoints);
@@ -3499,12 +3311,8 @@ VkResult anv_CreateDevice(
 
    anv_device_set_physical(device, physical_device);
 
-#if defined(USE_MAGMA)
-   device->fd = u_magma_open(physical_device->path);
-#else
    /* XXX(chadv): Can we dup() physicalDevice->fd here? */
    device->fd = open(physical_device->path, O_RDWR | O_CLOEXEC);
-#endif
    if (device->fd == -1) {
       result = vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
       goto fail_device;
@@ -3512,15 +3320,7 @@ VkResult anv_CreateDevice(
 
    device->vk.check_status = anv_device_check_status;
    device->vk.create_sync_for_memory = anv_create_sync_for_memory;
-
-#if defined(USE_MAGMA)
-   if (anv_gem_connect(device) != 0) {
-      result = vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
-      goto fail_device;
-   }
-#else
    vk_device_set_drm_fd(&device->vk, device->fd);
-#endif
 
    uint32_t num_queues = 0;
    for (uint32_t i = 0; i < pCreateInfo->queueCreateInfoCount; i++)
@@ -3904,11 +3704,7 @@ VkResult anv_CreateDevice(
  fail_context_id:
    anv_gem_destroy_context(device, device->context_id);
  fail_fd:
-#if defined(USE_MAGMA)
-    u_magma_close(device->fd);
-#else
-    close(device->fd);
-#endif
+   close(device->fd);
  fail_device:
    vk_device_finish(&device->vk);
  fail_alloc:
@@ -3995,25 +3791,13 @@ void anv_DestroyDevice(
    vk_free(&device->vk.alloc, device->queues);
 
    anv_gem_destroy_context(device, device->context_id);
-#if defined(USE_MAGMA)
-   anv_gem_disconnect(device);
-#endif
 
    if (INTEL_DEBUG(DEBUG_BATCH))
       intel_batch_decode_ctx_finish(&device->decoder_ctx);
 
-#if defined(USE_MAGMA)
-   u_magma_close(device->fd);
-#else
    close(device->fd);
-#endif
 
    vk_device_finish(&device->vk);
-
-   if (device->fp64_nir) {
-     ralloc_free(device->fp64_nir);
-   }
-
    vk_free(&device->vk.alloc, device);
 }
 
@@ -4073,11 +3857,6 @@ anv_vma_alloc(struct anv_device *device,
               enum anv_bo_alloc_flags alloc_flags,
               uint64_t client_address)
 {
-#if defined(USE_MAGMA)
-   const uint32_t page_size = 4096;
-   size += device->physical->softpin_extra_page_count * page_size;
-#endif
-
    pthread_mutex_lock(&device->vma_mutex);
 
    uint64_t addr = 0;
@@ -4114,11 +3893,6 @@ void
 anv_vma_free(struct anv_device *device,
              uint64_t address, uint64_t size)
 {
-#if defined(USE_MAGMA)
-   const uint32_t page_size = 4096;
-   size += device->physical->softpin_extra_page_count * page_size;
-#endif
-
    const uint64_t addr_48b = intel_48b_address(address);
 
    pthread_mutex_lock(&device->vma_mutex);
@@ -4182,20 +3956,11 @@ VkResult anv_AllocateMemory(
    mem->ahw = NULL;
    mem->host_ptr = NULL;
 
-#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
-   mem->dedicated.image = NULL;
-   mem->dedicated.alloc_flags = 0;
-#endif
-
    enum anv_bo_alloc_flags alloc_flags = 0;
 
    const VkExportMemoryAllocateInfo *export_info = NULL;
    const VkImportAndroidHardwareBufferInfoANDROID *ahw_import_info = NULL;
    const VkImportMemoryFdInfoKHR *fd_info = NULL;
-#ifdef VK_USE_PLATFORM_FUCHSIA
-   const VkImportMemoryZirconHandleInfoFUCHSIA *fuchsia_info = NULL;
-   const VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection = NULL;
-#endif
    const VkImportMemoryHostPointerInfoEXT *host_ptr_info = NULL;
    const VkMemoryDedicatedAllocateInfo *dedicated_info = NULL;
    VkMemoryAllocateFlags vk_flags = 0;
@@ -4214,17 +3979,6 @@ VkResult anv_AllocateMemory(
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR:
          fd_info = (void *)ext;
          break;
-
-#ifdef VK_USE_PLATFORM_FUCHSIA
-      case VK_STRUCTURE_TYPE_IMPORT_MEMORY_ZIRCON_HANDLE_INFO_FUCHSIA:
-         fuchsia_info = (void *)ext;
-         assert(fuchsia_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
-         break;
-
-      case VK_STRUCTURE_TYPE_IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA:
-         fuchsia_buffer_collection = (void *)ext;
-         break;
-#endif
 
       case VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT:
          host_ptr_info = (void *)ext;
@@ -4286,12 +4040,7 @@ VkResult anv_AllocateMemory(
 
    if ((export_info && export_info->handleTypes) ||
        (fd_info && fd_info->handleType) ||
-       (host_ptr_info && host_ptr_info->handleType)
-#ifdef VK_USE_PLATFORM_FUCHSIA
-       || (fuchsia_info && fuchsia_info->handleType)
-       || fuchsia_buffer_collection
-#endif
-       ) {
+       (host_ptr_info && host_ptr_info->handleType)) {
       /* Anything imported or exported is EXTERNAL */
       alloc_flags |= ANV_BO_ALLOC_EXTERNAL;
    }
@@ -4328,8 +4077,7 @@ VkResult anv_AllocateMemory(
              fd_info->handleType ==
                VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
 
-      /* TODO(https://fxbug.dev/42154140) - don't pass size once lseek is available */
-      result = anv_device_import_bo_with_size(device, fd_info->fd, aligned_alloc_size, alloc_flags,
+      result = anv_device_import_bo(device, fd_info->fd, alloc_flags,
                                     client_address, &mem->bo);
       if (result != VK_SUCCESS)
          goto fail;
@@ -4363,94 +4111,6 @@ VkResult anv_AllocateMemory(
        */
       close(fd_info->fd);
       goto success;
-
-#if VK_USE_PLATFORM_FUCHSIA
-   } else if (fuchsia_info && fuchsia_info->handleType) {
-      assert(fuchsia_info->handleType ==
-             VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
-
-      VkDeviceSize aligned_alloc_size =
-         align_u64(pAllocateInfo->allocationSize, 4096);
-
-      // The uint32_t isn't a unique handle per object, so the cache
-      // lookup in the import will always fail.
-      // TODO(https://fxbug.dev/42079792) - get a unique id for this object and use that as the
-      // cache key; then clients will be able to import a buffer more than once.
-      uint32_t buffer;
-      uint64_t import_size;
-      int status = anv_gem_import_fuchsia_buffer(
-         device, fuchsia_info->handle, &buffer, &import_size);
-      if (status != 0)
-         return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
-      if (import_size < aligned_alloc_size) {
-         result = vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR,
-                            "aligned allocationSize too large for "
-                            "VK_EXTERNAL_MEMORY_HANDLE_TYPE_FUCHSIA_BIT_KHR: "
-                            "%"PRIu64"B > %"PRIu64"B",
-                            aligned_alloc_size, import_size);
-         anv_gem_close(device, buffer);
-         goto fail;
-      }
-
-      VkResult result = anv_device_import_buffer_handle(
-          device, 
-          buffer, 
-          aligned_alloc_size,
-          alloc_flags | ANV_BO_EXTERNAL,
-          0 /* client_address */,
-          &mem->bo);
-      if (result != VK_SUCCESS)
-         goto fail;
-      goto success;
-
-   } else if (fuchsia_buffer_collection) {
-      VkDeviceSize aligned_alloc_size = align_u64(pAllocateInfo->allocationSize, 4096);
-
-      bool is_cache_coherent;
-      result = anv_memory_params_from_buffer_collection(
-          _device, fuchsia_buffer_collection->collection, &is_cache_coherent);
-      if (result != VK_SUCCESS)
-         goto fail;
-
-      uint32_t handle;
-      uint32_t offset;
-      VkResult result =
-          anv_get_buffer_collection_handle(device, fuchsia_buffer_collection->collection,
-                                           fuchsia_buffer_collection->index, &handle, &offset);
-      if (result != VK_SUCCESS)
-         goto fail;
-
-      // The uint32_t isn't a unique handle per object, so the cache
-      // lookup in the import will always fail.
-      // TODO(https://fxbug.dev/42079792) - get a unique id for this object and use that as the
-      // cache key; then clients will be able to import a buffer more than once.
-      uint32_t buffer;
-      uint64_t import_size;
-      int status = anv_gem_import_fuchsia_buffer(device, handle, &buffer, &import_size);
-      if (status != 0)
-         return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
-      if (import_size < aligned_alloc_size) {
-         result = vk_errorf(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR,
-                            "aligned allocationSize too large for "
-                            "VK_EXTERNAL_MEMORY_HANDLE_TYPE_FUCHSIA_BIT_KHR: "
-                            "%" PRIu64 "B > %" PRIu64 "B",
-                            aligned_alloc_size, import_size);
-         anv_gem_close(device, buffer);
-         goto fail;
-      }
-
-      if (!is_cache_coherent)
-         alloc_flags |= ANV_BO_UNCACHED;
-
-      result = anv_device_import_buffer_handle(device, buffer, aligned_alloc_size,
-                                                 alloc_flags | ANV_BO_EXTERNAL,
-                                                 0, /*client_address*/
-                                                 &mem->bo);
-      if (result != VK_SUCCESS)
-         goto fail;
-      goto success;
-
-#endif // VK_USE_PLATFORM_FUCHSIA
    }
 
    if (host_ptr_info && host_ptr_info->handleType) {
@@ -4476,76 +4136,6 @@ VkResult anv_AllocateMemory(
       goto success;
    }
 
-#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
-   /* Dedicated allocation provides access to magma image */
-   if (dedicated_info && dedicated_info->image != VK_NULL_HANDLE) {
-      ANV_FROM_HANDLE(anv_image, image, dedicated_info->image);
-
-      /* If we deferred magma image creation, do it now. */
-      if (image->magma_linux.is_external && !image->magma_linux.gem_handle) {
-         uint64_t drm_format = 0;
-         switch (image->vk.format) {
-            /* TODO(https://fxbug.dev/42151277) - proper SRGB handling */
-            case VK_FORMAT_R8G8B8A8_UNORM:
-            case VK_FORMAT_R8G8B8A8_SRGB:
-               drm_format = DRM_FORMAT_ABGR8888;
-               break;
-            case VK_FORMAT_B8G8R8A8_UNORM:
-            case VK_FORMAT_B8G8R8A8_SRGB:
-               drm_format = DRM_FORMAT_ARGB8888;
-              break;
-         }
-         if (!drm_format) {
-            /* magma image creation will fail */
-            mesa_logd("No DRM format for VkFormat 0x%x", image->vk.format);
-         }
-         const uint64_t kFlags = get_create_image_flags_from_usage(image->vk.usage);
-         uint64_t modifier_list[2] = { image->vk.drm_format_mod, DRM_FORMAT_MOD_INVALID };
-
-         image->magma_linux.gem_handle = anv_gem_create_image(device,
-            drm_format,
-            modifier_list,
-            image->vk.extent.width,
-            image->vk.extent.height,
-            kFlags);
-         if (!image->magma_linux.gem_handle) {
-            mesa_logd("anv_gem_create_image failed");
-            result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-            goto fail;
-         }
-         {
-            uint64_t drm_format_modifier = 0;
-            uint32_t bytes_per_row = 0;
-            int ret = anv_gem_get_image_info(device,
-               image->magma_linux.gem_handle,
-               &drm_format_modifier,
-               &bytes_per_row, &image->magma_linux.is_cache_coherent);
-            if (ret != 0) {
-               mesa_logd("anv_gem_get_image_info failed: %d", ret);
-               result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-               goto fail;
-            }
-            assert(drm_format_modifier == image->vk.drm_format_mod);
-         }
-      }
-
-      if (image->magma_linux.is_external) {
-         assert(image->magma_linux.gem_handle);
-
-         if (!image->magma_linux.is_cache_coherent)
-            alloc_flags |= ANV_BO_UNCACHED;
-
-         /* Ownership of GEM handle will be transferred when the memory is bound */
-         mem->dedicated.image = image;
-         mem->dedicated.alloc_flags = alloc_flags;
-         /* Placeholder struct BO */
-         result = anv_device_alloc_bo(device, "placeholder", 4096, alloc_flags, 0, &mem->bo);
-         if (result != VK_SUCCESS)
-            goto fail;
-         goto success;
-      }
-    }
-#endif
    /* Regular allocate (not importing memory). */
 
    result = anv_device_alloc_bo(device, "user", pAllocateInfo->allocationSize,
@@ -4607,20 +4197,6 @@ VkResult anv_GetMemoryFdKHR(
 
    assert(pGetFdInfo->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
           pGetFdInfo->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
-
-#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
-   /* If dedicated image is valid here, the device memory is a placeholder because
-    * the memory hasn't been bound to the image yet.
-    */
-   if (mem->dedicated.image) {
-      assert(mem->dedicated.image->magma_linux.gem_handle);
-      int fd = anv_gem_handle_to_fd(dev, mem->dedicated.image->magma_linux.gem_handle);
-      if (fd < 0)
-         return vk_error(dev, VK_ERROR_TOO_MANY_OBJECTS);
-      *pFd = fd;
-      return VK_SUCCESS;
-   }
-#endif
 
    return anv_device_export_bo(dev, mem->bo, pFd);
 }
@@ -5237,51 +4813,25 @@ VkResult anv_GetCalibratedTimestampsEXT(
    int d;
    uint64_t begin, end;
    uint64_t max_clock_period = 0;
-   struct anv_timestamp_query* query_ptr = NULL;
 
-#if USE_MAGMA
-   struct anv_timestamp_query query = {};
-   {
-      int ret = anv_gem_query_timestamp(device->fd, &query);
-      assert(ret == 0);
-   }
-   query_ptr = &query;
-#endif
-
-   if (query_ptr) {
-      begin = query_ptr->monotonic_raw_timestamp[0];
-   } else {
 #ifdef CLOCK_MONOTONIC_RAW
-      begin = vk_clock_gettime(CLOCK_MONOTONIC_RAW);
+   begin = vk_clock_gettime(CLOCK_MONOTONIC_RAW);
 #else
-      begin = vk_clock_gettime(CLOCK_MONOTONIC);
+   begin = vk_clock_gettime(CLOCK_MONOTONIC);
 #endif
-   }
 
    for (d = 0; d < timestampCount; d++) {
       switch (pTimestampInfos[d].timeDomain) {
       case VK_TIME_DOMAIN_DEVICE_EXT:
-         if (query_ptr) {
-            pTimestamps[d] = query_ptr->device_timestamp;
-         } else {
-#if USE_MAGMA
-            assert(false); // query_ptr should be set
-#else
-            if (!intel_gem_read_render_timestamp(device->fd, &pTimestamps[d])) {
-               return vk_device_set_lost(&device->vk, "Failed to read the "
-                                          "TIMESTAMP register: %m");
-            }
-#endif
+         if (!intel_gem_read_render_timestamp(device->fd, &pTimestamps[d])) {
+            return vk_device_set_lost(&device->vk, "Failed to read the "
+                                      "TIMESTAMP register: %m");
          }
          uint64_t device_period = DIV_ROUND_UP(1000000000, timestamp_frequency);
          max_clock_period = MAX2(max_clock_period, device_period);
          break;
       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT:
-         if (query_ptr) {
-            pTimestamps[d] = query_ptr->monotonic_timestamp;
-         } else {
-            pTimestamps[d] = vk_clock_gettime(CLOCK_MONOTONIC);
-         }
+         pTimestamps[d] = vk_clock_gettime(CLOCK_MONOTONIC);
          max_clock_period = MAX2(max_clock_period, 1);
          break;
 
@@ -5296,15 +4846,11 @@ VkResult anv_GetCalibratedTimestampsEXT(
       }
    }
 
-   if (query_ptr) {
-      end = query_ptr->monotonic_raw_timestamp[1];
-   } else {
 #ifdef CLOCK_MONOTONIC_RAW
-      end = vk_clock_gettime(CLOCK_MONOTONIC_RAW);
+   end = vk_clock_gettime(CLOCK_MONOTONIC_RAW);
 #else
-      end = vk_clock_gettime(CLOCK_MONOTONIC);
+   end = vk_clock_gettime(CLOCK_MONOTONIC);
 #endif
-   }
 
    *pMaxDeviation = vk_time_max_deviation(begin, end, max_clock_period);
 

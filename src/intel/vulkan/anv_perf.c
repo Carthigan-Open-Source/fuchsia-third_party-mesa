@@ -95,7 +95,6 @@ anv_device_perf_init(struct anv_device *device)
    device->perf_fd = -1;
 }
 
-#if !USE_MAGMA
 static int
 anv_device_perf_open(struct anv_device *device, uint64_t metric_id)
 {
@@ -144,7 +143,6 @@ anv_device_perf_open(struct anv_device *device, uint64_t metric_id)
    stream_fd = intel_ioctl(device->fd, DRM_IOCTL_I915_PERF_OPEN, &param);
    return stream_fd;
 }
-#endif
 
 /* VK_INTEL_performance_query */
 VkResult anv_InitializePerformanceApiINTEL(
@@ -206,9 +204,6 @@ VkResult anv_AcquirePerformanceConfigurationINTEL(
     const VkPerformanceConfigurationAcquireInfoINTEL* pAcquireInfo,
     VkPerformanceConfigurationINTEL*            pConfiguration)
 {
-#if USE_MAGMA
-   assert(false);
-#else
    ANV_FROM_HANDLE(anv_device, device, _device);
    struct anv_performance_configuration_intel *config;
 
@@ -239,7 +234,6 @@ VkResult anv_AcquirePerformanceConfigurationINTEL(
    }
 
    *pConfiguration = anv_performance_configuration_intel_to_handle(config);
-#endif
 
    return VK_SUCCESS;
 }
@@ -248,9 +242,6 @@ VkResult anv_ReleasePerformanceConfigurationINTEL(
     VkDevice                                    _device,
     VkPerformanceConfigurationINTEL             _configuration)
 {
-#if USE_MAGMA
-   assert(false);
-#else
    ANV_FROM_HANDLE(anv_device, device, _device);
    ANV_FROM_HANDLE(anv_performance_configuration_intel, config, _configuration);
 
@@ -260,7 +251,6 @@ VkResult anv_ReleasePerformanceConfigurationINTEL(
    ralloc_free(config->register_config);
 
    vk_object_free(&device->vk, NULL, config);
-#endif
 
    return VK_SUCCESS;
 }
@@ -269,9 +259,6 @@ VkResult anv_QueueSetPerformanceConfigurationINTEL(
     VkQueue                                     _queue,
     VkPerformanceConfigurationINTEL             _configuration)
 {
-#if USE_MAGMA
-   assert(false);
-#else
    ANV_FROM_HANDLE(anv_queue, queue, _queue);
    ANV_FROM_HANDLE(anv_performance_configuration_intel, config, _configuration);
    struct anv_device *device = queue->device;
@@ -288,7 +275,6 @@ VkResult anv_QueueSetPerformanceConfigurationINTEL(
             return vk_device_set_lost(&device->vk, "i915-perf config failed: %m");
       }
    }
-#endif
 
    return VK_SUCCESS;
 }
@@ -409,9 +395,6 @@ VkResult anv_AcquireProfilingLockKHR(
     VkDevice                                    _device,
     const VkAcquireProfilingLockInfoKHR*        pInfo)
 {
-#if USE_MAGMA
-   assert(false);
-#else
    ANV_FROM_HANDLE(anv_device, device, _device);
    struct intel_perf_config *perf = device->physical->perf;
    struct intel_perf_query_info *first_metric_set = &perf->queries[0];
@@ -426,16 +409,12 @@ VkResult anv_AcquireProfilingLockKHR(
    }
 
    device->perf_fd = fd;
-#endif
    return VK_SUCCESS;
 }
 
 void anv_ReleaseProfilingLockKHR(
     VkDevice                                    _device)
 {
-#if USE_MAGMA
-   assert(false);
-#else
    ANV_FROM_HANDLE(anv_device, device, _device);
 
    if (!INTEL_DEBUG(DEBUG_NO_OACONFIG)) {
@@ -443,7 +422,6 @@ void anv_ReleaseProfilingLockKHR(
       close(device->perf_fd);
    }
    device->perf_fd = -1;
-#endif
 }
 
 void

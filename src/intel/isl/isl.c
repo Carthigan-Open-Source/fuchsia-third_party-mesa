@@ -2393,6 +2393,17 @@ isl_surf_get_ccs_surf(const struct isl_device *dev,
 
 #define isl_genX_call(dev, func, ...)              \
    switch (ISL_GFX_VERX10(dev)) {                  \
+   case 40:                                        \
+      isl_gfx4_##func(__VA_ARGS__);                \
+      break;                                       \
+   case 45:                                        \
+      /* G45 surface state is the same as gfx5 */  \
+   case 50:                                        \
+      isl_gfx5_##func(__VA_ARGS__);                \
+      break;                                       \
+   case 60:                                        \
+      isl_gfx6_##func(__VA_ARGS__);                \
+      break;                                       \
    case 70:                                        \
       isl_gfx7_##func(__VA_ARGS__);                \
       break;                                       \

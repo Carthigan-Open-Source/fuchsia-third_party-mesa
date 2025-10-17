@@ -209,7 +209,6 @@ wsi_device_init(struct wsi_device *wsi,
       }
    }
 
-#ifdef VK_USE_PLATFORM_XCB_KHR
    if (dri_options) {
       if (driCheckOption(dri_options, "adaptive_sync", DRI_BOOL))
          wsi->enable_adaptive_sync = driQueryOptionb(dri_options,
@@ -220,7 +219,6 @@ wsi_device_init(struct wsi_device *wsi,
             driQueryOptionb(dri_options, "vk_wsi_force_bgra8_unorm_first");
       }
    }
-#endif
 
    return VK_SUCCESS;
 #if defined(VK_USE_PLATFORM_XCB_KHR) || \

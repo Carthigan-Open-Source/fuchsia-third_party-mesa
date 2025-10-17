@@ -26,11 +26,10 @@
 
 #include "anv_private.h"
 #include "anv_measure.h"
-#include "drm-uapi/drm_fourcc.h"
-#include "util/fast_idiv_by_const.h"
 #include "vk_format.h"
 #include "vk_render_pass.h"
 #include "vk_util.h"
+#include "util/fast_idiv_by_const.h"
 
 #include "common/intel_aux_map.h"
 #include "common/intel_l3_config.h"
@@ -41,6 +40,7 @@
 #include "compiler/brw_prim.h"
 
 #include "nir/nir_xfb_info.h"
+
 #include "ds/intel_tracepoints.h"
 
 /* We reserve :
@@ -1024,8 +1024,7 @@ transition_color_buffer(struct anv_cmd_buffer *cmd_buffer,
           (final_layout != VK_IMAGE_LAYOUT_UNDEFINED &&
            final_layout != VK_IMAGE_LAYOUT_PREINITIALIZED));
    const struct isl_drm_modifier_info *isl_mod_info =
-      (image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT ||
-      image->vk.drm_format_mod != DRM_FORMAT_MOD_INVALID /* for Fuchsia */)
+      image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT
       ? isl_drm_modifier_get_info(image->vk.drm_format_mod)
       : NULL;
 
@@ -7233,12 +7232,6 @@ void genX(CmdEndRendering)(
                                          VK_IMAGE_ASPECT_STENCIL_BIT);
    }
 
-
-   trace_intel_end_render_pass(&cmd_buffer->trace,
-                               gfx->render_area.extent.width,
-                               gfx->render_area.extent.height,
-                               gfx->color_att_count,
-                               gfx->samples);
 
    trace_intel_end_render_pass(&cmd_buffer->trace,
                                gfx->render_area.extent.width,

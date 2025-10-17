@@ -28,6 +28,7 @@ files_libintel_common = files(
   'intel_disasm.h',
   'intel_engine.c',
   'intel_engine.h',
+  'intel_gem.c',
   'intel_gem.h',
   'intel_guardband.h',
   'intel_l3_config.c',
@@ -41,12 +42,6 @@ files_libintel_common = files(
   'intel_measure.h',
   'intel_pixel_hash.h'
 )
-
-if with_backend_magma
-  files_libintel_common += [ 'intel_magma.c' ]
-else
-  files_libintel_common += [ 'intel_gem.c' ]
-endif
 
 files_batch_decoder = files(
   'intel_batch_decoder.c',
@@ -68,7 +63,7 @@ libintel_common = static_library(
   c_args : [no_override_init_args],
   gnu_symbol_visibility : 'hidden',
   link_with : [libisl],
-  dependencies : [batch_decoder_dependencies, dep_libdrm, dep_thread, idep_genxml, idep_mesautil, dep_magma],
+  dependencies : [batch_decoder_dependencies, dep_libdrm, dep_thread, idep_genxml, idep_mesautil],
 )
 
 libintel_extra_dependencies = []

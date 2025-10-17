@@ -37,20 +37,6 @@ extern "C" {
 struct vk_command_buffer_ops;
 struct vk_sync;
 
-#if defined(USE_MAGMA)
-#include <lib/magma/magma.h>
-
-struct vk_magma_connection {
-   magma_connection_t connection;
-   magma_handle_t notification_channel;
-
-   /* A callback to service the notification channel while waiting for syncobjs.
-    * The context should be the enclosing struct vk_magma_connection.
-    */
-   void (*notification_callback)(void* context);
-};
-#endif
-
 enum vk_queue_submit_mode {
    /** Submits happen immediately
     *
@@ -190,12 +176,8 @@ struct vk_device {
                                       bool signal_memory,
                                       struct vk_sync **sync_out);
 
-#if defined(USE_MAGMA)
-   struct vk_magma_connection* magma_connection;
-#else
    /* Set by vk_device_set_drm_fd() */
    int drm_fd;
-#endif
 
    /** An enum describing how timeline semaphores work */
    enum vk_device_timeline_mode {
@@ -295,13 +277,11 @@ vk_device_init(struct vk_device *device,
                const VkDeviceCreateInfo *pCreateInfo,
                const VkAllocationCallbacks *alloc);
 
-#if !defined(USE_MAGMA) && !defined(__Fuchsia__)
 static inline void
 vk_device_set_drm_fd(struct vk_device *device, int drm_fd)
 {
    device->drm_fd = drm_fd;
 }
-#endif
 
 /** Tears down a vk_device
  *

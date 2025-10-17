@@ -47,10 +47,7 @@ vk_sync_semaphore_import_types(const struct vk_sync_type *type,
    if (type->export_sync_file && semaphore_type == VK_SEMAPHORE_TYPE_BINARY)
       handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
 
-#if defined(USE_MAGMA)
-   if (type->import_magma_handle)
-      handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
-#elif defined(__Fuchsia__)
+#if defined(__Fuchsia__)
    if (type->import_zircon_handle)
       handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
 #endif
@@ -70,10 +67,7 @@ vk_sync_semaphore_export_types(const struct vk_sync_type *type,
    if (type->export_sync_file && semaphore_type == VK_SEMAPHORE_TYPE_BINARY)
       handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
 
-#if defined(USE_MAGMA)
-   if (type->export_magma_handle)
-      handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
-#elif defined(__Fuchsia__)
+#if defined(__Fuchsia__)
    if (type->export_zircon_handle)
       handle_types |= VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_ZIRCON_EVENT_BIT_FUCHSIA;
 #endif
@@ -604,11 +598,7 @@ vk_common_ImportSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
 
    if (info->flags & VK_SEMAPHORE_IMPORT_TEMPORARY_BIT_KHR) {
       if (semaphore->temporary) {
-#if defined(USE_MAGMA)
-         result = vk_sync_import_magma_handle(device, semaphore->temporary, info->zirconHandle);
-#else
          result = vk_sync_import_zircon_handle(device, semaphore->temporary, info->zirconHandle);
-#endif
       } else {
          const struct vk_sync_type *sync_type =
             get_semaphore_sync_type(device->physical, semaphore->type, info->handleType);
@@ -621,11 +611,7 @@ vk_common_ImportSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
          semaphore->temporary->flags |= VK_SYNC_IS_SHAREABLE | VK_SYNC_IS_SHARED;
       }
    } else {
-#if defined(USE_MAGMA)
-      result = vk_sync_import_magma_handle(device, &semaphore->permanent, info->zirconHandle);
-#else
       result = vk_sync_import_zircon_handle(device, &semaphore->permanent, info->zirconHandle);
-#endif
    }
 
    return result;
@@ -646,11 +632,7 @@ vk_common_GetSemaphoreZirconHandleFUCHSIA(VkDevice vk_device,
 
    struct vk_sync *sync = vk_semaphore_get_active_sync(semaphore);
 
-#if defined(USE_MAGMA)
-   VkResult result = vk_sync_export_magma_handle(device, sync, pZirconHandle);
-#else
    VkResult result = vk_sync_export_zircon_handle(device, sync, pZirconHandle);
-#endif
    if (result != VK_SUCCESS)
       return result;
 

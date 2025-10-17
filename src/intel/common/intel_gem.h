@@ -71,9 +71,6 @@ intel_48b_address(uint64_t v)
 /**
  * Call ioctl, restarting if it is interrupted
  */
-#if defined(USE_MAGMA)
-int intel_ioctl(int fd, unsigned long request, void *arg);
-#else
 static inline int
 intel_ioctl(int fd, unsigned long request, void *arg)
 {
@@ -84,7 +81,6 @@ intel_ioctl(int fd, unsigned long request, void *arg)
     } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
     return ret;
 }
-#endif /* USE_MAGMA */
 
 /**
  * A wrapper around DRM_IOCTL_I915_QUERY

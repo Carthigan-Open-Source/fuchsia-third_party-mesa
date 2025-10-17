@@ -32,14 +32,12 @@
 #include "drm-uapi/drm_fourcc.h"
 
 #include <errno.h>
+#include <linux/dma-buf.h>
+#include <linux/sync_file.h>
 #include <time.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <stdio.h>
-
-#if !defined(USE_MAGMA)
-#include <linux/dma-buf.h>
-#include <linux/sync_file.h>
 #include <xf86drm.h>
 
 struct dma_buf_export_sync_file_wsi {
@@ -294,7 +292,6 @@ wsi_device_matches_drm_fd(const struct wsi_device *wsi, int drm_fd)
 
    return match;
 }
-#endif
 
 static uint32_t
 prime_select_buffer_memory_type(const struct wsi_device *wsi,
@@ -339,15 +336,7 @@ wsi_configure_native_image(const struct wsi_swapchain *chain,
 
    if (num_modifier_lists == 0) {
       /* If we don't have modifiers, fall back to the legacy "scanout" flag */
-#if USE_MAGMA
-      /* TODO(https://fxbug.dev/42143708) - this workaround forces Y tiling because
-         wayland bridge assumes it, for best performance in the default
-         composition case.
-      */
-      info->wsi.scanout = false;
-#else
       info->wsi.scanout = true;
-#endif
    } else {
       /* The winsys can't request modifiers if we don't support them. */
       assert(wsi->supports_modifiers);

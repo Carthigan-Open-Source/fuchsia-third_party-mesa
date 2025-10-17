@@ -28,9 +28,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#if !defined(USE_MAGMA)
 #include <xf86drm.h>
-#endif
 
 #include "intel_device_info.h"
 #include "intel_hwconfig.h"
@@ -1755,9 +1753,6 @@ close_and_return:
 static bool
 has_get_tiling(int fd)
 {
-#if defined(USE_MAGMA)
-   return false;
-#endif
    int ret;
 
    struct drm_i915_gem_create gem_create = {
@@ -2016,19 +2011,6 @@ intel_i915_get_device_info_from_fd(int fd, struct intel_device_info *devinfo)
 bool
 intel_get_device_info_from_fd(int fd, struct intel_device_info *devinfo)
 {
-#if defined(USE_MAGMA)
-   int device_id;
-   getparam(fd, I915_PARAM_CHIPSET_ID, &device_id);
-   if (!intel_get_device_info_from_pci_id(device_id, devinfo)) {
-      return false;
-   }
-   devinfo->pci_domain = 0;
-   devinfo->pci_bus = 0;
-   devinfo->pci_dev = 0;
-   devinfo->pci_func = 0;
-   devinfo->pci_device_id = device_id;
-   devinfo->pci_revision_id = 0;
-#else
    /* Get PCI info.
     *
     * Some callers may already have a valid drm device which holds values of
@@ -2055,7 +2037,6 @@ intel_get_device_info_from_fd(int fd, struct intel_device_info *devinfo)
    devinfo->pci_device_id = drmdev->deviceinfo.pci->device_id;
    devinfo->pci_revision_id = drmdev->deviceinfo.pci->revision_id;
    drmFreeDevice(&drmdev);
-#endif /* USE_MAGMA */
    devinfo->no_hw = debug_get_bool_option("INTEL_NO_HW", false);
 
    if (devinfo->ver == 10) {

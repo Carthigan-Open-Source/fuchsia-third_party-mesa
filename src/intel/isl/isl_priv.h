@@ -55,6 +55,14 @@ typedef void (*isl_emit_cpb_control_s_func)(const struct isl_device *dev, void *
    static inline isl_##func##_func                                      \
    isl_##func##_get_func(const struct isl_device *dev) {                \
       switch (ISL_GFX_VERX10(dev)) {                                    \
+      case 40:                                                          \
+         return isl_gfx4_##func;                                        \
+      case 45:                                                          \
+         /* G45 surface state is the same as gfx5 */                    \
+      case 50:                                                          \
+         return isl_gfx5_##func;                                        \
+      case 60:                                                          \
+         return isl_gfx6_##func;                                        \
       case 70:                                                          \
          return isl_gfx7_##func;                                        \
       case 75:                                                          \

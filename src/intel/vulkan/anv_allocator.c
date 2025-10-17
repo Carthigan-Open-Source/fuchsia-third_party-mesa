@@ -25,10 +25,7 @@
 #include <unistd.h>
 #include <limits.h>
 #include <assert.h>
-
-#if !defined(__Fuchsia__)
 #include <sys/mman.h>
-#endif
 
 #include "anv_private.h"
 
@@ -136,13 +133,6 @@ anv_state_table_init(struct anv_state_table *table,
 
    table->device = device;
 
-#if defined(__Fuchsia__)
-   zx_handle_t handle;
-   zx_status_t status = zx_vmo_create(BLOCK_POOL_MEMFD_SIZE, 0, &handle);
-   if (status != ZX_OK)
-      return vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
-   table->fd = handle;
-#else
    /* Just make it 2GB up-front.  The Linux kernel won't actually back it
     * with pages until we either map and fault on one of them or we use
     * userptr and send a chunk of it off to the GPU.
@@ -150,7 +140,7 @@ anv_state_table_init(struct anv_state_table *table,
    table->fd = os_create_anonymous_file(BLOCK_POOL_MEMFD_SIZE, "state table");
    if (table->fd == -1)
       return vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
-#endif
+
    if (!u_vector_init(&table->cleanups, 8,
                       sizeof(struct anv_state_table_cleanup))) {
       result = vk_error(device, VK_ERROR_INITIALIZATION_FAILED);
@@ -171,11 +161,7 @@ anv_state_table_init(struct anv_state_table *table,
  fail_cleanups:
    u_vector_finish(&table->cleanups);
  fail_fd:
-#if defined(__Fuchsia__)
-   zx_handle_close(table->fd);
-#else
    close(table->fd);
-#endif
 
    return result;
 }
@@ -199,20 +185,6 @@ anv_state_table_expand_range(struct anv_state_table *table, uint32_t size)
 
    *cleanup = ANV_STATE_TABLE_CLEANUP_INIT;
 
-#if defined(__Fuchsia__)
-    zx_vaddr_t vaddr;
-    zx_status_t status = zx_vmar_map(zx_vmar_root_self(),
-      ZX_VM_PERM_READ|ZX_VM_PERM_WRITE,
-      0, // offset
-      (zx_handle_t) table->fd,
-      0, // vmo_offset
-      size,
-      &vaddr);
-    if (status != ZX_OK) {
-       return vk_errorf(table->device, VK_ERROR_OUT_OF_HOST_MEMORY, "mmap failed: %m");
-    }
-    map = (void*) vaddr;
-#else
    /* Just leak the old map until we destroy the pool.  We can't munmap it
     * without races or imposing locking on the block allocate fast path. On
     * the whole the leaked maps adds up to less than the size of the
@@ -225,7 +197,6 @@ anv_state_table_expand_range(struct anv_state_table *table, uint32_t size)
       return vk_errorf(table->device, VK_ERROR_OUT_OF_HOST_MEMORY,
                        "mmap failed: %m");
    }
-#endif
 
    cleanup->map = map;
    cleanup->size = size;
@@ -277,23 +248,13 @@ anv_state_table_finish(struct anv_state_table *table)
    struct anv_state_table_cleanup *cleanup;
 
    u_vector_foreach(cleanup, &table->cleanups) {
-      if (cleanup->map) {
-#if defined(__Fuchsia__)
-         zx_status_t status = zx_vmar_unmap(zx_vmar_root_self(), (zx_vaddr_t) cleanup->map, cleanup->size);
-         assert(status == ZX_OK);
-#else         
+      if (cleanup->map)
          munmap(cleanup->map, cleanup->size);
-#endif
-      }
    }
 
    u_vector_finish(&table->cleanups);
 
-#if defined(__Fuchsia__)
-   zx_handle_close(table->fd);
-#else
    close(table->fd);
-#endif
 }
 
 VkResult
@@ -1380,9 +1341,7 @@ anv_bo_cache_finish(struct anv_bo_cache *cache)
     EXEC_OBJECT_ASYNC | \
     EXEC_OBJECT_SUPPORTS_48B_ADDRESS | \
     EXEC_OBJECT_PINNED | \
-    EXEC_OBJECT_CAPTURE | \
-    ANV_BO_UNCACHED | \
-    ANV_BO_EXTERNAL)
+    EXEC_OBJECT_CAPTURE)
 
 static uint32_t
 anv_bo_alloc_flags_to_bo_flags(struct anv_device *device,
@@ -1409,35 +1368,20 @@ anv_bo_alloc_flags_to_bo_flags(struct anv_device *device,
    if (!(alloc_flags & ANV_BO_ALLOC_IMPLICIT_SYNC) && pdevice->has_exec_async)
       bo_flags |= EXEC_OBJECT_ASYNC;
 
-   if (alloc_flags & ANV_BO_UNCACHED)
-      bo_flags |= ANV_BO_UNCACHED;
-
    return bo_flags;
 }
 
 static void
 anv_bo_finish(struct anv_device *device, struct anv_bo *bo)
 {
-#if defined(USE_MAGMA)
-   /* For magma, we ensure the buffer is closed first, so that the GPU mapping
-    * is freed prior to releasing the VMA here, because the VMA can be
-    * immediately re-used by another thread in one of the codepaths not protected
-    * by the cache mutex.
-    */
-   assert(bo->gem_handle != 0);
-   anv_gem_close(device, bo->gem_handle);
-#endif
-
    if (bo->offset != 0 && !bo->has_fixed_address)
       anv_vma_free(device, bo->offset, bo->size + bo->_ccs_size);
 
    if (bo->map && !bo->from_host_ptr)
       anv_device_unmap_bo(device, bo, bo->map, bo->size);
 
-#if !defined(USE_MAGMA)
    assert(bo->gem_handle != 0);
    anv_gem_close(device, bo->gem_handle);
-#endif
 }
 
 static VkResult
@@ -1745,42 +1689,6 @@ anv_device_import_bo(struct anv_device *device,
                      uint64_t client_address,
                      struct anv_bo **bo_out)
 {
-   uint64_t import_size = lseek(fd, 0, SEEK_END);
-
-   return anv_device_import_bo_with_size(device, fd, import_size,
-      alloc_flags, client_address, bo_out);
-}
-
-/* TODO(https://fxbug.dev/42154140) - don't pass size once lseek is available */
-VkResult
-anv_device_import_bo_with_size(struct anv_device *device,
-                               int fd,
-                               uint64_t import_size,
-                               enum anv_bo_alloc_flags alloc_flags,
-                               uint64_t client_address,
-                               struct anv_bo **bo_out)
-{
-   uint32_t gem_handle = anv_gem_fd_to_handle(device, fd);
-   if (!gem_handle) {
-      return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE_KHR);
-   }
-
-   return anv_device_import_buffer_handle(
-      device,
-      gem_handle,
-      import_size,
-      alloc_flags,
-      client_address,
-      bo_out);
-}
-
-VkResult anv_device_import_buffer_handle(struct anv_device* device,
-                                           uint32_t gem_handle,
-                                           uint64_t import_size,
-                                           enum anv_bo_alloc_flags alloc_flags,
-                                           uint64_t client_address,
-                                           struct anv_bo** bo_out)
-{
    assert(!(alloc_flags & (ANV_BO_ALLOC_MAPPED |
                            ANV_BO_ALLOC_SNOOPED |
                            ANV_BO_ALLOC_FIXED_ADDRESS)));
@@ -1795,6 +1703,12 @@ VkResult anv_device_import_buffer_handle(struct anv_device* device,
 
    pthread_mutex_lock(&cache->mutex);
 
+   uint32_t gem_handle = anv_gem_fd_to_handle(device, fd);
+   if (!gem_handle) {
+      pthread_mutex_unlock(&cache->mutex);
+      return vk_error(device, VK_ERROR_INVALID_EXTERNAL_HANDLE);
+   }
+
    struct anv_bo *bo = anv_device_lookup_bo(device, gem_handle);
    if (bo->refcount > 0) {
       /* We have to be careful how we combine flags so that it makes sense.
@@ -1802,13 +1716,12 @@ VkResult anv_device_import_buffer_handle(struct anv_device* device,
        * client has imported a BO twice in different ways and they get what
        * they have coming.
        */
-      uint64_t new_flags = ANV_BO_EXTERNAL;
+      uint64_t new_flags = 0;
       new_flags |= (bo->flags | bo_flags) & EXEC_OBJECT_WRITE;
       new_flags |= (bo->flags & bo_flags) & EXEC_OBJECT_ASYNC;
       new_flags |= (bo->flags & bo_flags) & EXEC_OBJECT_SUPPORTS_48B_ADDRESS;
       new_flags |= (bo->flags | bo_flags) & EXEC_OBJECT_PINNED;
       new_flags |= (bo->flags | bo_flags) & EXEC_OBJECT_CAPTURE;
-      new_flags |= (bo->flags | bo_flags) & ANV_BO_UNCACHED;
 
       /* It's theoretically possible for a BO to get imported such that it's
        * both pinned and not pinned.  The only way this can happen is if it
@@ -1856,7 +1769,7 @@ VkResult anv_device_import_buffer_handle(struct anv_device* device,
 
       __sync_fetch_and_add(&bo->refcount, 1);
    } else {
-      off_t size = import_size;
+      off_t size = lseek(fd, 0, SEEK_END);
       if (size == (off_t)-1) {
          anv_gem_close(device, gem_handle);
          pthread_mutex_unlock(&cache->mutex);

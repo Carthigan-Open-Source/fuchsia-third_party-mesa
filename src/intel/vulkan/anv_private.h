@@ -41,12 +41,6 @@
 #define VG(x) ((void)0)
 #endif
 
-#if defined(__Fuchsia__)
-#include <zircon/syscalls.h>
-#include <zircon/process.h>
-#include <sys/mman.h> // for MAP_FAILED
-#endif
-
 #include "common/intel_clflush.h"
 #include "common/intel_decoder.h"
 #include "common/intel_engine.h"
@@ -79,11 +73,7 @@
 #include "vk_debug_report.h"
 #include "vk_descriptor_update_template.h"
 #include "vk_device.h"
-#if defined(USE_MAGMA)
-#include "vk_magma_syncobj.h"
-#else
 #include "vk_drm_syncobj.h"
-#endif
 #include "vk_enum_defines.h"
 #include "vk_format.h"
 #include "vk_framebuffer.h"
@@ -429,6 +419,7 @@ void __anv_perf_warn(struct anv_device *device,
                      const struct vk_object_base *object,
                      const char *file, int line, const char *format, ...)
    anv_printflike(5, 6);
+
 /**
  * Print a FINISHME message, including its source location.
  */
@@ -466,11 +457,6 @@ void __anv_perf_warn(struct anv_device *device,
 #else
 #define anv_assert(x)
 #endif
-
-/* Extra ANV-defined BO flags which won't be passed to the kernel */
-#define ANV_BO_UNCACHED    (1ull << 30)
-#define ANV_BO_EXTERNAL    (1ull << 31)
-#define ANV_BO_FLAG_MASK   (ANV_BO_UNCACHED | ANV_BO_EXTERNAL)
 
 enum anv_bo_alloc_flags {
    /** Specifies that the BO must have a 32-bit address
@@ -981,7 +967,7 @@ struct anv_physical_device {
     struct list_head                            link;
 
     struct anv_instance *                       instance;
-    char                                        path[PATH_MAX]; // Increased for Fuchsia
+    char                                        path[20];
     struct intel_device_info                      info;
     /** Amount of "GPU memory" we want to advertise
      *
@@ -1007,10 +993,6 @@ struct anv_physical_device {
     bool                                        has_mmap_offset;
     bool                                        has_userptr_probe;
     uint64_t                                    gtt_size;
-
-#if defined(USE_MAGMA)
-    uint32_t                                    softpin_extra_page_count;
-#endif
 
     bool                                        always_use_bindless;
     bool                                        use_call_secondary;
@@ -1090,10 +1072,8 @@ anv_physical_device_has_vram(const struct anv_physical_device *device)
 struct anv_instance {
     struct vk_instance                          vk;
 
-#if !defined(USE_MAGMA)
     struct driOptionCache                       dri_options;
     struct driOptionCache                       available_dri_options;
-#endif
 
     /**
      * Workarounds for game bugs.
@@ -1267,8 +1247,6 @@ struct anv_device {
     struct anv_shader_bin                      *rt_trampoline;
     struct anv_shader_bin                      *rt_trivial_return;
 
-    uint32_t                                    uncached_mocs;
-
     enum anv_rt_bvh_build_method                bvh_build_method;
 
     pthread_mutex_t                             mutex;
@@ -1321,25 +1299,11 @@ anv_mocs(const struct anv_device *device,
          const struct anv_bo *bo,
          isl_surf_usage_flags_t usage)
 {
-   if (bo && bo->flags & ANV_BO_UNCACHED)
-      return device->uncached_mocs;
    return isl_mocs(&device->isl_dev, usage, bo && bo->is_external);
 }
 
 void anv_device_init_blorp(struct anv_device *device);
 void anv_device_finish_blorp(struct anv_device *device);
-
-enum anv_create_image_flags {
-   ANV_CREATE_IMAGE_PRESENTABLE = (1 << 0),
-   ANV_CREATE_IMAGE_VULKAN_USAGE = (1 << 1),
-};
-
-static inline uint64_t get_create_image_flags_from_usage(VkImageUsageFlags usage) {
-   uint64_t flags = ANV_CREATE_IMAGE_VULKAN_USAGE | (((uint64_t)usage) << 32);
-   if (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT))
-      flags |= ANV_CREATE_IMAGE_PRESENTABLE;
-   return flags;
-}
 
 VkResult anv_device_alloc_bo(struct anv_device *device,
                              const char *name, uint64_t size,
@@ -1364,11 +1328,6 @@ VkResult anv_device_import_bo(struct anv_device *device, int fd,
                               enum anv_bo_alloc_flags alloc_flags,
                               uint64_t client_address,
                               struct anv_bo **bo);
-/* TODO(https://fxbug.dev/42154140) - don't pass size once lseek is available */
-VkResult anv_device_import_bo_with_size(struct anv_device *device, int fd, uint64_t import_size,
-                              enum anv_bo_alloc_flags alloc_flags,
-                              uint64_t client_address,
-                              struct anv_bo **bo);
 VkResult anv_device_export_bo(struct anv_device *device,
                               struct anv_bo *bo, int *fd_out);
 VkResult anv_device_get_bo_tiling(struct anv_device *device,
@@ -1380,13 +1339,6 @@ VkResult anv_device_set_bo_tiling(struct anv_device *device,
                                   enum isl_tiling tiling);
 void anv_device_release_bo(struct anv_device *device,
                            struct anv_bo *bo);
-/* Used for Fuchsia memory import */
-VkResult anv_device_import_buffer_handle(struct anv_device* device,
-                                           uint32_t gem_handle,
-                                           uint64_t import_size,
-                                           enum anv_bo_alloc_flags alloc_flags,
-                                           uint64_t client_address,
-                                           struct anv_bo** bo_out);
 
 static inline void anv_device_set_physical(struct anv_device *device,
                                            struct anv_physical_device *physical_device)
@@ -1416,11 +1368,6 @@ VkResult anv_queue_submit(struct vk_queue *queue,
 VkResult anv_queue_submit_simple_batch(struct anv_queue *queue,
                                        struct anv_batch *batch);
 
-#if defined(USE_MAGMA)
-int anv_gem_connect(struct anv_device* device);
-void anv_gem_disconnect(struct anv_device* device);
-#endif
-
 void* anv_gem_mmap(struct anv_device *device,
                    uint32_t gem_handle, uint64_t offset, uint64_t size, uint32_t flags);
 void anv_gem_munmap(struct anv_device *device, void *p, uint64_t size);
@@ -1449,25 +1396,6 @@ uint32_t anv_gem_fd_to_handle(struct anv_device *device, int fd);
 int anv_gem_set_caching(struct anv_device *device, uint32_t gem_handle, uint32_t caching);
 int anv_i915_query(int fd, uint64_t query_id, void *buffer,
                    int32_t *buffer_len);
-
-struct anv_timestamp_query {
-  uint64_t monotonic_raw_timestamp[2];   // start and end of sample interval
-  uint64_t monotonic_timestamp;
-  uint64_t device_timestamp;
-};
-
-#if USE_MAGMA
-int anv_gem_query_timestamp(int fd, struct anv_timestamp_query* query_out);
-#endif
-
-int anv_gem_import_fuchsia_buffer(struct anv_device *device, uint32_t handle, uint32_t* buffer_out, uint64_t* size_out);
-#if defined(USE_MAGMA)
-/* Returns a GEM handle */
-uint32_t anv_gem_create_image(struct anv_device *device, uint64_t drm_format,
-   const uint64_t* drm_format_modifiers, uint32_t width, uint32_t height, uint64_t flags);
-int anv_gem_get_image_info(struct anv_device *device, uint32_t gem_handle,
-   uint64_t* drm_format_modifier_out, uint32_t* bytes_per_row_out, bool* is_cache_coherent_out);
-#endif
 
 uint64_t anv_vma_alloc(struct anv_device *device,
                        uint64_t size, uint64_t align,
@@ -1680,14 +1608,6 @@ struct anv_device_memory {
 
    /* If set, this memory comes from a host pointer. */
    void *                                       host_ptr;
-
-#if defined(__linux__) && !defined(ANDROID) && defined(USE_MAGMA)
-   /* Used to bind memory to a dedicated image. */
-   struct {
-      struct anv_image*                         image;
-      enum anv_bo_alloc_flags                   alloc_flags;
-   } dedicated;
-#endif
 };
 
 /**
@@ -3561,15 +3481,6 @@ struct anv_image {
     */
    bool from_ahb;
 
-#if defined(__linux__) && defined(USE_MAGMA)
-   struct {
-      bool is_external;
-      /* GEM handle used in the case of external image dedicated allocation */
-      uint32_t gem_handle;
-      bool is_cache_coherent;
-   } magma_linux;
-#endif
-
    /**
     * Image was imported from gralloc with VkNativeBufferANDROID. The gralloc bo
     * must be released when the image is destroyed.
@@ -4303,32 +4214,6 @@ static inline void anv_perfetto_end_submit(struct anv_queue *queue,
 {}
 #endif
 
-isl_surf_usage_flags_t
-choose_isl_surf_usage(VkImageCreateFlags vk_create_flags,
-                      VkImageUsageFlags vk_usage,
-                      isl_surf_usage_flags_t isl_extra_usage,
-                      VkImageAspectFlagBits aspect);
-
-#if VK_USE_PLATFORM_FUCHSIA
-struct anv_fuchsia_image_plane_params {
-   uint32_t bytes_per_row;
-   uint32_t byte_offset;
-};
-
-VkResult anv_image_params_from_buffer_collection(
-    struct anv_device* device, VkBufferCollectionFUCHSIA vk_collection, const VkExtent3D* extent,
-    VkImageDrmFormatModifierExplicitCreateInfoEXT* modifier_info_out,
-    VkSubresourceLayout* subresource_layout_out);
-
-VkResult anv_memory_params_from_buffer_collection(VkDevice device,
-                                                  VkBufferCollectionFUCHSIA vk_collection,
-                                                  bool* is_cache_coherent_out);
-
-VkResult anv_get_buffer_collection_handle(struct anv_device* device,
-                                          VkBufferCollectionFUCHSIA collection, uint32_t index,
-                                          uint32_t* handle_out, uint32_t* offset_out);
-
-#endif
 
 #define ANV_FROM_HANDLE(__anv_type, __name, __handle) \
    VK_FROM_HANDLE(__anv_type, __name, __handle)

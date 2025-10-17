@@ -27,9 +27,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 
-#if !defined(USE_MAGMA)
 #include <xf86drm.h>
-#endif
 
 #include "anv_private.h"
 #include "anv_measure.h"
@@ -1216,11 +1214,7 @@ anv_execbuf_add_bo(struct anv_device *device,
       obj->offset = bo->offset;
       obj->flags = bo->flags | extra_flags;
       obj->rsvd1 = 0;
-#if defined(USE_MAGMA)
-      obj->rsvd2 = bo->size + bo->_ccs_size;
-#else
       obj->rsvd2 = 0;
-#endif
    }
 
    if (extra_flags & EXEC_OBJECT_WRITE) {
@@ -1272,11 +1266,7 @@ anv_execbuf_add_bo_bitset(struct anv_device *device,
 static VkResult
 anv_execbuf_add_syncobj(struct anv_device *device,
                         struct anv_execbuf *exec,
-#if defined(USE_MAGMA)
-                        struct vk_magma_syncobj* magma_syncobj,
-#else
-                        struct vk_drm_syncobj* drm_syncobj,
-#endif
+                        uint32_t syncobj,
                         uint32_t flags,
                         uint64_t timeline_value)
 {
@@ -1320,11 +1310,7 @@ anv_execbuf_add_syncobj(struct anv_device *device,
    }
 
    exec->syncobjs[exec->syncobj_count] = (struct drm_i915_gem_exec_fence) {
-#if defined(USE_MAGMA)
-      .handle = (uintptr_t)magma_syncobj,
-#else
-      .handle = drm_syncobj->syncobj,
-#endif
+      .handle = syncobj,
       .flags = flags,
    };
    if (exec->syncobj_values)
@@ -1357,31 +1343,18 @@ anv_execbuf_add_sync(struct anv_device *device,
 
       return anv_execbuf_add_bo(device, execbuf, bo_sync->bo, NULL,
                                 is_signal ? EXEC_OBJECT_WRITE : 0);
-#if defined(USE_MAGMA)
-   } else if (vk_sync_type_is_magma_syncobj(sync->type)) {
-      struct vk_magma_syncobj *syncobj = vk_sync_as_magma_syncobj(sync);
-
-      if (!(sync->flags & VK_SYNC_IS_TIMELINE))
-         value = 0;
-
-      return anv_execbuf_add_syncobj(device, execbuf, syncobj,
-                                     is_signal ? I915_EXEC_FENCE_SIGNAL :
-                                                 I915_EXEC_FENCE_WAIT,
-                                     value);
-   }
-#else
    } else if (vk_sync_type_is_drm_syncobj(sync->type)) {
       struct vk_drm_syncobj *syncobj = vk_sync_as_drm_syncobj(sync);
 
       if (!(sync->flags & VK_SYNC_IS_TIMELINE))
          value = 0;
 
-      return anv_execbuf_add_syncobj(device, execbuf, syncobj,
+      return anv_execbuf_add_syncobj(device, execbuf, syncobj->syncobj,
                                      is_signal ? I915_EXEC_FENCE_SIGNAL :
                                                  I915_EXEC_FENCE_WAIT,
                                      value);
    }
-#endif
+
    unreachable("Invalid sync type");
 }
 

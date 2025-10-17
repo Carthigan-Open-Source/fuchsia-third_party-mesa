@@ -169,10 +169,6 @@ init_common_queue_state(struct anv_queue *queue, struct anv_batch *batch)
 {
    UNUSED struct anv_device *device = queue->device;
 
-   // Previously we set 0 as the uncached MOCS entry because it was never used,
-   // but then asserts were added to check that the entry is nonzero.
-   device->uncached_mocs = 10;
-
 #if GFX_VER >= 11
    /* Starting with GFX version 11, SLM is no longer part of the L3$ config
     * so it never changes throughout the lifetime of the VkDevice.
