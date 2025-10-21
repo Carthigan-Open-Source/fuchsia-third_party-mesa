@@ -158,7 +158,7 @@ vc4_emit_gl_shader_state(struct vc4_context *vc4,
 
                 /* VC4_DIRTY_PRIM_MODE | VC4_DIRTY_RASTERIZER */
                 rec.point_size_included_in_shaded_vertex_data =
-                         (info->mode == PIPE_PRIM_POINTS &&
+                         (info->mode == MESA_PRIM_POINTS &&
                           vc4->rasterizer->base.point_size_per_vertex);
 
                 /* VC4_DIRTY_COMPILED_FS */
@@ -192,7 +192,7 @@ vc4_emit_gl_shader_state(struct vc4_context *vc4,
                 /* not vc4->dirty tracked: vc4->last_index_bias */
                 uint32_t offset = (vb->buffer_offset +
                                    elem->src_offset +
-                                   vb->stride * (index_bias +
+                                   elem->src_stride * (index_bias +
                                                  extra_index_bias));
                 uint32_t vb_size = rsc->bo->size - offset;
                 uint32_t elem_size =
@@ -201,16 +201,16 @@ vc4_emit_gl_shader_state(struct vc4_context *vc4,
                 cl_emit(&job->shader_rec, ATTRIBUTE_RECORD, attr) {
                         attr.address = cl_address(rsc->bo, offset);
                         attr.number_of_bytes_minus_1 = elem_size - 1;
-                        attr.stride = vb->stride;
+                        attr.stride = elem->src_stride;
                         attr.coordinate_shader_vpm_offset =
                                 vc4->prog.cs->vattr_offsets[i];
                         attr.vertex_shader_vpm_offset =
                                 vc4->prog.vs->vattr_offsets[i];
                 }
 
-                if (vb->stride > 0) {
+                if (elem->src_stride > 0) {
                         max_index = MIN2(max_index,
-                                         (vb_size - elem_size) / vb->stride);
+                                         (vb_size - elem_size) / elem->src_stride);
                 }
         }
 
@@ -294,11 +294,11 @@ vc4_draw_workaround_line_loop_2(struct pipe_context *pctx, const struct pipe_dra
              const struct pipe_draw_indirect_info *indirect,
              const struct pipe_draw_start_count_bias *draw)
 {
-        if (draw->count != 2 || info->mode != PIPE_PRIM_LINE_LOOP)
+        if (draw->count != 2 || info->mode != MESA_PRIM_LINE_LOOP)
                 return false;
 
         struct pipe_draw_info local_info = *info;
-        local_info.mode = PIPE_PRIM_LINES;
+        local_info.mode = MESA_PRIM_LINES;
 
         /* Draw twice.  The vertex order will be wrong on the second prim, but
          * that's probably not worth rewriting an index buffer over.
@@ -501,9 +501,9 @@ vc4_draw_vbo(struct pipe_context *pctx, const struct pipe_draw_info *info,
          */
         assert(job->draw_calls_queued <= VC4_HW_2116_COUNT);
 
-        if (vc4->zsa && vc4->framebuffer.zsbuf) {
+        if (vc4->zsa && vc4->framebuffer.zsbuf.texture) {
                 struct vc4_resource *rsc =
-                        vc4_resource(vc4->framebuffer.zsbuf->texture);
+                        vc4_resource(vc4->framebuffer.zsbuf.texture);
 
                 if (vc4->zsa->base.depth_enabled) {
                         job->resolve |= PIPE_CLEAR_DEPTH;
@@ -549,7 +549,7 @@ vc4_clear(struct pipe_context *pctx, unsigned buffers, const struct pipe_scissor
 
         if (buffers & PIPE_CLEAR_DEPTHSTENCIL) {
                 struct vc4_resource *rsc =
-                        vc4_resource(vc4->framebuffer.zsbuf->texture);
+                        vc4_resource(vc4->framebuffer.zsbuf.texture);
                 unsigned zsclear = buffers & PIPE_CLEAR_DEPTHSTENCIL;
 
                 /* Clearing ZS will clear both Z and stencil, so if we're
@@ -561,7 +561,7 @@ vc4_clear(struct pipe_context *pctx, unsigned buffers, const struct pipe_scissor
                 if ((zsclear == PIPE_CLEAR_DEPTH ||
                      zsclear == PIPE_CLEAR_STENCIL) &&
                     (rsc->initialized_buffers & ~(zsclear | job->cleared)) &&
-                    util_format_is_depth_and_stencil(vc4->framebuffer.zsbuf->format)) {
+                    util_format_is_depth_and_stencil(vc4->framebuffer.zsbuf.format)) {
                         static const union pipe_color_union dummy_color = {};
 
                         perf_debug("Partial clear of Z+stencil buffer, "
@@ -592,10 +592,10 @@ vc4_clear(struct pipe_context *pctx, unsigned buffers, const struct pipe_scissor
 
         if (buffers & PIPE_CLEAR_COLOR0) {
                 struct vc4_resource *rsc =
-                        vc4_resource(vc4->framebuffer.cbufs[0]->texture);
+                        vc4_resource(vc4->framebuffer.cbufs[0].texture);
                 uint32_t clear_color;
 
-                if (vc4_rt_format_is_565(vc4->framebuffer.cbufs[0]->format)) {
+                if (vc4_rt_format_is_565(vc4->framebuffer.cbufs[0].format)) {
                         /* In 565 mode, the hardware will be packing our color
                          * for us.
                          */
@@ -606,7 +606,7 @@ vc4_clear(struct pipe_context *pctx, unsigned buffers, const struct pipe_scissor
                          * support multiple swizzlings of RGBA8888.
                          */
                         clear_color =
-                                pack_rgba(vc4->framebuffer.cbufs[0]->format,
+                                pack_rgba(vc4->framebuffer.cbufs[0].format,
                                           color->f);
                 }
                 job->clear_color[0] = job->clear_color[1] = clear_color;
@@ -615,7 +615,7 @@ vc4_clear(struct pipe_context *pctx, unsigned buffers, const struct pipe_scissor
 
         if (buffers & PIPE_CLEAR_DEPTHSTENCIL) {
                 struct vc4_resource *rsc =
-                        vc4_resource(vc4->framebuffer.zsbuf->texture);
+                        vc4_resource(vc4->framebuffer.zsbuf.texture);
 
                 /* Though the depth buffer is stored with Z in the high 24,
                  * for this field we just need to store it in the low 24.
@@ -646,7 +646,10 @@ vc4_clear_render_target(struct pipe_context *pctx, struct pipe_surface *ps,
                         unsigned x, unsigned y, unsigned w, unsigned h,
 			bool render_condition_enabled)
 {
-        fprintf(stderr, "unimpl: clear RT\n");
+        struct vc4_context *vc4 = vc4_context(pctx);
+
+        vc4_blitter_save(vc4);
+        util_blitter_clear_render_target(vc4->blitter, ps, color, x, y, w, h);
 }
 
 static void
@@ -655,7 +658,11 @@ vc4_clear_depth_stencil(struct pipe_context *pctx, struct pipe_surface *ps,
                         unsigned x, unsigned y, unsigned w, unsigned h,
 			bool render_condition_enabled)
 {
-        fprintf(stderr, "unimpl: clear DS\n");
+        struct vc4_context *vc4 = vc4_context(pctx);
+
+        vc4_blitter_save(vc4);
+        util_blitter_clear_depth_stencil(vc4->blitter, ps, buffers, depth,
+                                         stencil, x, y, w, h);
 }
 
 void

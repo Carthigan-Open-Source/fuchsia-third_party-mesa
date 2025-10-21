@@ -76,7 +76,8 @@ _mesa_initialize_context( struct gl_context *ctx,
                           bool no_error,
                           const struct gl_config *visual,
                           struct gl_context *share_list,
-                          const struct dd_function_table *driverFunctions);
+                          const struct dd_function_table *driverFunctions,
+                          const struct st_config_options *options);
 
 extern struct _glapi_table *
 _mesa_alloc_dispatch_table(bool glthread);
@@ -84,11 +85,14 @@ _mesa_alloc_dispatch_table(bool glthread);
 extern void
 _mesa_init_dispatch(struct gl_context *ctx);
 
-extern void
+extern bool
+_mesa_alloc_dispatch_tables(gl_api api, struct gl_dispatch *d, bool glthread);
+
+extern bool
 _mesa_initialize_dispatch_tables(struct gl_context *ctx);
 
 extern struct _glapi_table *
-_mesa_new_nop_table(unsigned numEntries, bool glthread);
+_mesa_new_nop_table(bool glthread);
 
 extern void
 _mesa_free_context_data(struct gl_context *ctx, bool destroy_debug_output);
@@ -105,6 +109,9 @@ _mesa_share_state(struct gl_context *ctx, struct gl_context *ctxToShare);
 
 extern struct gl_context *
 _mesa_get_current_context(void);
+
+extern void
+_mesa_noop_entrypoint(const char *name);
 
 /*@}*/
 
@@ -247,14 +254,61 @@ do {									\
 
 
 /**
+ * Checks if the context is for Desktop GL Compatibility
+ */
+static inline bool
+_mesa_is_desktop_gl_compat(const struct gl_context *ctx)
+{
+#if HAVE_OPENGL
+   return ctx->API == API_OPENGL_COMPAT;
+#else
+   return false;
+#endif
+}
+
+/**
+ * Checks if the context is for Desktop GL Core
+ */
+static inline bool
+_mesa_is_desktop_gl_core(const struct gl_context *ctx)
+{
+#if HAVE_OPENGL
+   return ctx->API == API_OPENGL_CORE;
+#else
+   return false;
+#endif
+}
+
+/**
  * Checks if the context is for Desktop GL (Compatibility or Core)
  */
 static inline bool
 _mesa_is_desktop_gl(const struct gl_context *ctx)
 {
-   return ctx->API == API_OPENGL_COMPAT || ctx->API == API_OPENGL_CORE;
+   return _mesa_is_desktop_gl_compat(ctx) || _mesa_is_desktop_gl_core(ctx);
 }
 
+/**
+ * Checks if the context is for GLES 1.0
+ */
+static inline bool
+_mesa_is_gles1(const struct gl_context *ctx)
+{
+#if HAVE_OPENGL_ES_1
+   return ctx->API == API_OPENGLES;
+#else
+   return false;
+#endif
+}
+
+/**
+ * Checks if the context is for GLES 2.0 or later
+ */
+static inline bool
+_mesa_is_gles2(const struct gl_context *ctx)
+{
+   return _mesa_is_api_gles2(ctx->API);
+}
 
 /**
  * Checks if the context is for any GLES version
@@ -262,9 +316,8 @@ _mesa_is_desktop_gl(const struct gl_context *ctx)
 static inline bool
 _mesa_is_gles(const struct gl_context *ctx)
 {
-   return ctx->API == API_OPENGLES || ctx->API == API_OPENGLES2;
+   return _mesa_is_gles1(ctx) || _mesa_is_gles2(ctx);
 }
-
 
 /**
  * Checks if the context is for GLES 3.0 or later
@@ -272,7 +325,7 @@ _mesa_is_gles(const struct gl_context *ctx)
 static inline bool
 _mesa_is_gles3(const struct gl_context *ctx)
 {
-   return ctx->API == API_OPENGLES2 && ctx->Version >= 30;
+   return _mesa_is_gles2(ctx) && ctx->Version >= 30;
 }
 
 
@@ -282,7 +335,7 @@ _mesa_is_gles3(const struct gl_context *ctx)
 static inline bool
 _mesa_is_gles31(const struct gl_context *ctx)
 {
-   return ctx->API == API_OPENGLES2 && ctx->Version >= 31;
+   return _mesa_is_gles2(ctx) && ctx->Version >= 31;
 }
 
 
@@ -292,7 +345,35 @@ _mesa_is_gles31(const struct gl_context *ctx)
 static inline bool
 _mesa_is_gles32(const struct gl_context *ctx)
 {
-   return ctx->API == API_OPENGLES2 && ctx->Version >= 32;
+   return _mesa_is_gles2(ctx) && ctx->Version >= 32;
+}
+
+
+static inline bool
+_mesa_is_gles2_compatible(const struct gl_context *ctx)
+{
+   return _mesa_is_gles2(ctx) || _mesa_has_ARB_ES2_compatibility(ctx);
+}
+
+
+static inline bool
+_mesa_is_gles3_compatible(const struct gl_context *ctx)
+{
+   return _mesa_is_gles3(ctx) || _mesa_has_ARB_ES3_compatibility(ctx);
+}
+
+
+static inline bool
+_mesa_is_gles31_compatible(const struct gl_context *ctx)
+{
+   return _mesa_is_gles31(ctx) || _mesa_has_ARB_ES3_1_compatibility(ctx);
+}
+
+
+static inline bool
+_mesa_is_gles32_compatible(const struct gl_context *ctx)
+{
+   return _mesa_is_gles32(ctx) || _mesa_has_ARB_ES3_2_compatibility(ctx);
 }
 
 
@@ -379,7 +460,7 @@ static inline bool
 _mesa_has_compute_shaders(const struct gl_context *ctx)
 {
    return _mesa_has_ARB_compute_shader(ctx) ||
-      (ctx->API == API_OPENGLES2 && ctx->Version >= 31);
+      _mesa_is_gles31(ctx);
 }
 
 /**
@@ -410,10 +491,54 @@ _mesa_has_texture_view(const struct gl_context *ctx)
 }
 
 static inline bool
+_mesa_has_texture_multisample(const struct gl_context *ctx)
+{
+   return _mesa_has_ARB_texture_multisample(ctx) ||
+          _mesa_is_gles31(ctx);
+}
+
+static inline bool
+_mesa_has_texture_multisample_array(const struct gl_context *ctx)
+{
+   return _mesa_has_ARB_texture_multisample(ctx) ||
+          _mesa_has_OES_texture_storage_multisample_2d_array(ctx);
+}
+
+static inline bool
 _mesa_hw_select_enabled(const struct gl_context *ctx)
 {
    return ctx->RenderMode == GL_SELECT &&
       ctx->Const.HardwareAcceleratedSelect;
+}
+
+static inline bool
+_mesa_has_occlusion_query(const struct gl_context *ctx)
+{
+   return _mesa_has_ARB_occlusion_query(ctx) ||
+          _mesa_has_ARB_occlusion_query2(ctx) ||
+          (_mesa_is_desktop_gl(ctx) && ctx->Version >= 15);
+}
+
+static inline bool
+_mesa_has_occlusion_query_boolean(const struct gl_context *ctx)
+{
+   return _mesa_has_ARB_occlusion_query2(ctx) ||
+          _mesa_has_EXT_occlusion_query_boolean(ctx) ||
+          (_mesa_is_desktop_gl(ctx) && ctx->Version >= 33);
+}
+
+static inline bool
+_mesa_has_pipeline_statistics(const struct gl_context *ctx)
+{
+   return _mesa_has_ARB_pipeline_statistics_query(ctx) ||
+          (_mesa_is_desktop_gl(ctx) && ctx->Version >= 46);
+}
+
+static inline bool
+_mesa_has_internalformat_query(const struct gl_context *ctx)
+{
+   return _mesa_has_ARB_internalformat_query(ctx) ||
+          _mesa_is_gles3(ctx);
 }
 
 #ifdef __cplusplus

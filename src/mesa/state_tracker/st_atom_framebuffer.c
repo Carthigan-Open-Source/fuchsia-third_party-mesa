@@ -36,6 +36,7 @@
 #include "st_context.h"
 #include "st_atom.h"
 #include "st_cb_bitmap.h"
+#include "st_manager.h"
 #include "st_texture.h"
 #include "st_util.h"
 #include "pipe/p_context.h"
@@ -60,11 +61,13 @@ static void
 update_framebuffer_size(struct pipe_framebuffer_state *framebuffer,
                         struct pipe_surface *surface)
 {
+   uint16_t width, height;
    assert(surface);
-   assert(surface->width  < USHRT_MAX);
-   assert(surface->height < USHRT_MAX);
-   framebuffer->width  = MIN2(framebuffer->width,  surface->width);
-   framebuffer->height = MIN2(framebuffer->height, surface->height);
+   pipe_surface_size(surface, &width, &height);
+   assert(width  < USHRT_MAX);
+   assert(height < USHRT_MAX);
+   framebuffer->width  = MIN2(framebuffer->width,  width);
+   framebuffer->height = MIN2(framebuffer->height, height);
 }
 
 /**
@@ -110,10 +113,13 @@ void
 st_update_framebuffer_state( struct st_context *st )
 {
    struct gl_context *ctx = st->ctx;
-   struct pipe_framebuffer_state framebuffer;
+   struct pipe_framebuffer_state framebuffer = {0};
    struct gl_framebuffer *fb = st->ctx->DrawBuffer;
    struct gl_renderbuffer *rb;
    GLuint i;
+
+   /* Window framebuffer changes are received here. */
+   st_manager_validate_framebuffers(st);
 
    st_flush_bitmap_cache(st);
    st_invalidate_readpix_cache(st);
@@ -135,42 +141,42 @@ st_update_framebuffer_state( struct st_context *st )
    framebuffer.height = _mesa_geometric_height(fb);
    framebuffer.samples = _mesa_geometric_samples(fb);
    framebuffer.layers = _mesa_geometric_layers(fb);
+   framebuffer.resolve = fb->resolve;
 
    /* Examine Mesa's ctx->DrawBuffer->_ColorDrawBuffers state
     * to determine which surfaces to draw to
     */
    framebuffer.nr_cbufs = fb->_NumColorDrawBuffers;
 
+   unsigned num_multiview_layer = 0;
    for (i = 0; i < fb->_NumColorDrawBuffers; i++) {
-      framebuffer.cbufs[i] = NULL;
       rb = fb->_ColorDrawBuffers[i];
 
-      if (rb) {
-         if (rb->is_rtt || (rb->texture &&
-             _mesa_is_format_srgb(rb->Format))) {
+      if (rb && rb->texture) {
+         if (rb->is_rtt || _mesa_is_format_srgb(rb->Format)) {
             /* rendering to a GL texture, may have to update surface */
 
             _mesa_update_renderbuffer_surface(ctx, rb);
+
+            num_multiview_layer = MAX2(num_multiview_layer, rb->rtt_numviews);
          }
 
-         if (rb->surface) {
-            if (rb->surface->context != st->pipe) {
-               _mesa_regen_renderbuffer_surface(ctx, rb);
-            }
-            framebuffer.cbufs[i] = rb->surface;
-            update_framebuffer_size(&framebuffer, rb->surface);
-         }
+         framebuffer.cbufs[i] = rb->surface;
+         framebuffer.cbufs[i].format = _mesa_renderbuffer_get_format(ctx, rb);
+         update_framebuffer_size(&framebuffer, &rb->surface);
          rb->defined = GL_TRUE; /* we'll be drawing something */
+      } else {
+         memset(&framebuffer.cbufs[i], 0, sizeof(framebuffer.cbufs[i]));
       }
    }
 
    for (i = framebuffer.nr_cbufs; i < PIPE_MAX_COLOR_BUFS; i++) {
-      framebuffer.cbufs[i] = NULL;
+      memset(&framebuffer.cbufs[i], 0, sizeof(framebuffer.cbufs[i]));
    }
 
    /* Remove trailing GL_NONE draw buffers. */
    while (framebuffer.nr_cbufs &&
-          !framebuffer.cbufs[framebuffer.nr_cbufs-1]) {
+          !framebuffer.cbufs[framebuffer.nr_cbufs-1].texture) {
       framebuffer.nr_cbufs--;
    }
 
@@ -181,29 +187,29 @@ st_update_framebuffer_state( struct st_context *st )
    if (!rb)
       rb = fb->Attachment[BUFFER_STENCIL].Renderbuffer;
 
-   if (rb) {
+   if (rb && rb->texture) {
       if (rb->is_rtt) {
          /* rendering to a GL texture, may have to update surface */
          _mesa_update_renderbuffer_surface(ctx, rb);
-      }
-      if (rb->surface && rb->surface->context != ctx->pipe) {
-         _mesa_regen_renderbuffer_surface(ctx, rb);
+         num_multiview_layer = MAX2(num_multiview_layer, rb->rtt_numviews);
       }
       framebuffer.zsbuf = rb->surface;
-      if (rb->surface)
-         update_framebuffer_size(&framebuffer, rb->surface);
+      framebuffer.zsbuf.format = rb->texture->format;
+      update_framebuffer_size(&framebuffer, &rb->surface);
+   } else {
+      memset(&framebuffer.zsbuf, 0, sizeof(framebuffer.zsbuf));
    }
-   else
-      framebuffer.zsbuf = NULL;
+
+   framebuffer.viewmask = BITFIELD_MASK(num_multiview_layer);
 
 #ifndef NDEBUG
    /* Make sure the resource binding flags were set properly */
    for (i = 0; i < framebuffer.nr_cbufs; i++) {
-      assert(!framebuffer.cbufs[i] ||
-             framebuffer.cbufs[i]->texture->bind & PIPE_BIND_RENDER_TARGET);
+      assert(!framebuffer.cbufs[i].texture ||
+             framebuffer.cbufs[i].texture->bind & PIPE_BIND_RENDER_TARGET);
    }
-   if (framebuffer.zsbuf) {
-      assert(framebuffer.zsbuf->texture->bind & PIPE_BIND_DEPTH_STENCIL);
+   if (framebuffer.zsbuf.texture) {
+      assert(framebuffer.zsbuf.texture->bind & PIPE_BIND_DEPTH_STENCIL);
    }
 #endif
 

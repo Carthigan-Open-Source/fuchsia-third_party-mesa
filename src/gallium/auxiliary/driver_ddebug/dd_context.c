@@ -221,8 +221,8 @@ dd_context_bind_sampler_states(struct pipe_context *_pipe,
    struct dd_context *dctx = dd_context(_pipe);
    struct pipe_context *pipe = dctx->pipe;
 
-   memcpy(&dctx->draw_state.sampler_states[shader][start], states,
-          sizeof(void*) * count);
+   safe_memcpy(&dctx->draw_state.sampler_states[shader][start], states,
+               sizeof(void*) * count);
 
    if (states) {
       void *samp[PIPE_MAX_SAMPLERS];
@@ -436,30 +436,6 @@ static void dd_context_set_window_rectangles(struct pipe_context *_pipe,
  * views
  */
 
-static struct pipe_surface *
-dd_context_create_surface(struct pipe_context *_pipe,
-                          struct pipe_resource *resource,
-                          const struct pipe_surface *surf_tmpl)
-{
-   struct pipe_context *pipe = dd_context(_pipe)->pipe;
-   struct pipe_surface *view =
-      pipe->create_surface(pipe, resource, surf_tmpl);
-
-   if (!view)
-      return NULL;
-   view->context = _pipe;
-   return view;
-}
-
-static void
-dd_context_surface_destroy(struct pipe_context *_pipe,
-                           struct pipe_surface *surf)
-{
-   struct pipe_context *pipe = dd_context(_pipe)->pipe;
-
-   pipe->surface_destroy(pipe, surf);
-}
-
 static struct pipe_sampler_view *
 dd_context_create_sampler_view(struct pipe_context *_pipe,
                                struct pipe_resource *resource,
@@ -482,6 +458,15 @@ dd_context_sampler_view_destroy(struct pipe_context *_pipe,
    struct pipe_context *pipe = dd_context(_pipe)->pipe;
 
    pipe->sampler_view_destroy(pipe, view);
+}
+
+static void
+dd_context_sampler_view_release(struct pipe_context *_pipe,
+                                struct pipe_sampler_view *view)
+{
+   struct pipe_context *pipe = dd_context(_pipe)->pipe;
+
+   pipe->sampler_view_release(pipe, view);
 }
 
 static struct pipe_stream_output_target *
@@ -520,7 +505,6 @@ dd_context_set_sampler_views(struct pipe_context *_pipe,
                              enum pipe_shader_type shader,
                              unsigned start, unsigned num,
                              unsigned unbind_num_trailing_slots,
-                             bool take_ownership,
                              struct pipe_sampler_view **views)
 {
    struct dd_context *dctx = dd_context(_pipe);
@@ -528,9 +512,9 @@ dd_context_set_sampler_views(struct pipe_context *_pipe,
 
    safe_memcpy(&dctx->draw_state.sampler_views[shader][start], views,
                sizeof(views[0]) * num);
-   safe_memcpy(&dctx->draw_state.sampler_views[shader][start + num], views,
+   safe_memcpy(&dctx->draw_state.sampler_views[shader][start + num], NULL,
                sizeof(views[0]) * unbind_num_trailing_slots);
-   pipe->set_sampler_views(pipe, shader, start, num, take_ownership,
+   pipe->set_sampler_views(pipe, shader, start, num,
                            unbind_num_trailing_slots, views);
 }
 
@@ -570,28 +554,28 @@ dd_context_set_shader_buffers(struct pipe_context *_pipe,
 
 static void
 dd_context_set_vertex_buffers(struct pipe_context *_pipe,
-                              unsigned start, unsigned num_buffers,
-                              unsigned unbind_num_trailing_slots,
-                              bool take_ownership,
+                              unsigned num_buffers,
                               const struct pipe_vertex_buffer *buffers)
 {
    struct dd_context *dctx = dd_context(_pipe);
    struct pipe_context *pipe = dctx->pipe;
 
-   safe_memcpy(&dctx->draw_state.vertex_buffers[start], buffers,
+   safe_memcpy(&dctx->draw_state.vertex_buffers[0], buffers,
                sizeof(buffers[0]) * num_buffers);
-   safe_memcpy(&dctx->draw_state.vertex_buffers[start + num_buffers], NULL,
-               sizeof(buffers[0]) * unbind_num_trailing_slots);
-   pipe->set_vertex_buffers(pipe, start, num_buffers,
-                            unbind_num_trailing_slots, take_ownership,
-                            buffers);
+   if (dctx->num_vertex_buffers > num_buffers) {
+      safe_memcpy(&dctx->draw_state.vertex_buffers[num_buffers], NULL,
+                  sizeof(buffers[0]) * (dctx->num_vertex_buffers - num_buffers));
+   }
+   pipe->set_vertex_buffers(pipe, num_buffers, buffers);
+   dctx->num_vertex_buffers = num_buffers;
 }
 
 static void
 dd_context_set_stream_output_targets(struct pipe_context *_pipe,
                                      unsigned num_targets,
                                      struct pipe_stream_output_target **tgs,
-                                     const unsigned *offsets)
+                                     const unsigned *offsets,
+                                     enum mesa_prim output_prim)
 {
    struct dd_context *dctx = dd_context(_pipe);
    struct pipe_context *pipe = dctx->pipe;
@@ -600,18 +584,19 @@ dd_context_set_stream_output_targets(struct pipe_context *_pipe,
    dstate->num_so_targets = num_targets;
    safe_memcpy(dstate->so_targets, tgs, sizeof(*tgs) * num_targets);
    safe_memcpy(dstate->so_offsets, offsets, sizeof(*offsets) * num_targets);
-   pipe->set_stream_output_targets(pipe, num_targets, tgs, offsets);
+   pipe->set_stream_output_targets(pipe, num_targets, tgs, offsets, output_prim);
 }
 
 
 static void
 dd_context_fence_server_sync(struct pipe_context *_pipe,
-                             struct pipe_fence_handle *fence)
+                             struct pipe_fence_handle *fence,
+                             uint64_t value)
 {
    struct dd_context *dctx = dd_context(_pipe);
    struct pipe_context *pipe = dctx->pipe;
 
-   pipe->fence_server_sync(pipe, fence);
+   pipe->fence_server_sync(pipe, fence, value);
 }
 
 
@@ -698,15 +683,6 @@ dd_context_resource_commit(struct pipe_context *_pipe,
    struct pipe_context *pipe = dd_context(_pipe)->pipe;
 
    return pipe->resource_commit(pipe, resource, level, box, commit);
-}
-
-static void
-dd_context_set_compute_resources(struct pipe_context *_pipe,
-				 unsigned start, unsigned count,
-				 struct pipe_surface **resources)
-{
-   struct pipe_context *pipe = dd_context(_pipe)->pipe;
-   pipe->set_compute_resources(pipe, start, count, resources);
 }
 
 static void
@@ -840,6 +816,16 @@ dd_context_set_context_param(struct pipe_context *_pipe,
    pipe->set_context_param(pipe, param, value);
 }
 
+static void
+dd_context_set_inlinable_constants(struct pipe_context *_pipe,
+                                   enum pipe_shader_type shader,
+                                   uint num_values, uint32_t *values)
+{
+   struct pipe_context *pipe = dd_context(_pipe)->pipe;
+
+   pipe->set_inlinable_constants(pipe, shader, num_values, values);
+}
+
 struct pipe_context *
 dd_context_create(struct dd_screen *dscreen, struct pipe_context *pipe)
 {
@@ -925,12 +911,10 @@ dd_context_create(struct dd_screen *dscreen, struct pipe_context *pipe)
    CTX_INIT(fence_server_sync);
    CTX_INIT(create_sampler_view);
    CTX_INIT(sampler_view_destroy);
-   CTX_INIT(create_surface);
-   CTX_INIT(surface_destroy);
+   CTX_INIT(sampler_view_release);
    CTX_INIT(texture_barrier);
    CTX_INIT(memory_barrier);
    CTX_INIT(resource_commit);
-   CTX_INIT(set_compute_resources);
    CTX_INIT(set_global_binding);
    /* create_video_codec */
    /* create_video_buffer */
@@ -947,6 +931,7 @@ dd_context_create(struct dd_screen *dscreen, struct pipe_context *pipe)
    CTX_INIT(delete_image_handle);
    CTX_INIT(make_image_handle_resident);
    CTX_INIT(set_context_param);
+   CTX_INIT(set_inlinable_constants);
 
    dd_init_draw_functions(dctx);
 

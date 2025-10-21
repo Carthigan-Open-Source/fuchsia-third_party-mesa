@@ -1,27 +1,7 @@
 /* -*- mesa-c++  -*-
- *
- * Copyright (c) 2022 Collabora LTD
- *
+ * Copyright 2022 Collabora LTD
  * Author: Gert Wollny <gert.wollny@collabora.com>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
 
 #include "sfn_instr_export.h"
@@ -161,7 +141,7 @@ ExportInstr::from_string_impl(std::istream& is, ValueFactory& vf)
 }
 
 uint8_t
-ExportInstr::allowed_dest_chan_mask() const
+ExportInstr::allowed_src_chan_mask() const
 {
    return value().free_chan_mask();
 }
@@ -254,7 +234,7 @@ ScratchIOInstr::do_print(std::ostream& os) const
    os << (is_read() ? "READ_SCRATCH " : "WRITE_SCRATCH ");
 
    if (is_read()) {
-      os << (value()[0]->is_ssa() ? " S" : " R") << value().sel() << "."
+      os << (value()[0]->has_flag(Register::ssa) ? " S" : " R") << value().sel() << "."
          << writemask_to_swizzle(m_writemask, buf) << " ";
    }
 
@@ -264,7 +244,7 @@ ScratchIOInstr::do_print(std::ostream& os) const
       os << m_loc;
 
    if (!is_read())
-      os << (value()[0]->is_ssa() ? " S" : " R") << value().sel() << "."
+      os << (value()[0]->has_flag(Register::ssa) ? " S" : " R") << value().sel() << "."
          << writemask_to_swizzle(m_writemask, buf);
 
    os << " "
@@ -622,6 +602,13 @@ WriteTFInstr::from_string(std::istream& is, ValueFactory& vf) -> Pointer
 
    return new WriteTFInstr(value);
 }
+
+uint8_t
+WriteTFInstr::allowed_src_chan_mask() const
+{
+   return value().free_chan_mask();
+}
+
 
 bool
 WriteTFInstr::do_ready() const

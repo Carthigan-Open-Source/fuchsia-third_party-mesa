@@ -149,6 +149,7 @@ void lvp_pipe_sync_fuchsia_signal_with_fence(struct lvp_device *device,
   device->pscreen->fence_reference(device->pscreen, &sync->fence, fence);
   if (zx_object_signal(sync->signaled, 0u, ZX_EVENT_SIGNALED) != ZX_OK) {
     mesa_loge("Signal handle 0x%x with fence (== NULL) failed.", sync->signaled);
+    abort();
   }
   mtx_unlock(&sync->lock);
 }

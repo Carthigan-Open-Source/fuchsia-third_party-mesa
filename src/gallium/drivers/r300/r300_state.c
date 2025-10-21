@@ -1,25 +1,8 @@
 /*
  * Copyright 2008 Corbin Simpson <MostAwesomeDude@gmail.com>
  * Copyright 2009 Marek Olšák <maraeo@gmail.com>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ * SPDX-License-Identifier: MIT
+ */
 
 #include "draw/draw_context.h"
 
@@ -34,7 +17,7 @@
 
 #include "tgsi/tgsi_parse.h"
 
-#include "pipe/p_config.h"
+#include "util/detect.h"
 
 #include "r300_cb.h"
 #include "r300_context.h"
@@ -46,8 +29,8 @@
 #include "r300_fs.h"
 #include "r300_texture.h"
 #include "r300_vs.h"
-#include "nir.h"
-#include "nir/nir_to_tgsi.h"
+#include "compiler/r300_nir.h"
+#include "compiler/nir_to_rc.h"
 
 /* r300_state: Functions used to initialize state context by translating
  * Gallium state objects into semi-native r300 state objects. */
@@ -58,8 +41,11 @@
         r300_mark_atom_dirty(r300, &(atom));   \
     }
 
-static boolean blend_discard_if_src_alpha_0(unsigned srcRGB, unsigned srcA,
-                                            unsigned dstRGB, unsigned dstA)
+static void r300_delete_vs_state(struct pipe_context* pipe, void* shader);
+static void r300_delete_fs_state(struct pipe_context* pipe, void* shader);
+
+static bool blend_discard_if_src_alpha_0(unsigned srcRGB, unsigned srcA,
+                                         unsigned dstRGB, unsigned dstA)
 {
     /* If the blend equation is ADD or REVERSE_SUBTRACT,
      * SRC_ALPHA == 0, and the following state is set, the colorbuffer
@@ -79,8 +65,8 @@ static boolean blend_discard_if_src_alpha_0(unsigned srcRGB, unsigned srcA,
             dstA == PIPE_BLENDFACTOR_ONE);
 }
 
-static boolean blend_discard_if_src_alpha_1(unsigned srcRGB, unsigned srcA,
-                                            unsigned dstRGB, unsigned dstA)
+static bool blend_discard_if_src_alpha_1(unsigned srcRGB, unsigned srcA,
+                                         unsigned dstRGB, unsigned dstA)
 {
     /* If the blend equation is ADD or REVERSE_SUBTRACT,
      * SRC_ALPHA == 1, and the following state is set, the colorbuffer
@@ -98,8 +84,8 @@ static boolean blend_discard_if_src_alpha_1(unsigned srcRGB, unsigned srcA,
             dstA == PIPE_BLENDFACTOR_ONE);
 }
 
-static boolean blend_discard_if_src_color_0(unsigned srcRGB, unsigned srcA,
-                                            unsigned dstRGB, unsigned dstA)
+static bool blend_discard_if_src_color_0(unsigned srcRGB, unsigned srcA,
+                                         unsigned dstRGB, unsigned dstA)
 {
     /* If the blend equation is ADD or REVERSE_SUBTRACT,
      * SRC_COLOR == (0,0,0), and the following state is set, the colorbuffer
@@ -113,8 +99,8 @@ static boolean blend_discard_if_src_color_0(unsigned srcRGB, unsigned srcA,
            (dstA == PIPE_BLENDFACTOR_ONE);
 }
 
-static boolean blend_discard_if_src_color_1(unsigned srcRGB, unsigned srcA,
-                                            unsigned dstRGB, unsigned dstA)
+static bool blend_discard_if_src_color_1(unsigned srcRGB, unsigned srcA,
+                                         unsigned dstRGB, unsigned dstA)
 {
     /* If the blend equation is ADD or REVERSE_SUBTRACT,
      * SRC_COLOR == (1,1,1), and the following state is set, the colorbuffer
@@ -128,8 +114,8 @@ static boolean blend_discard_if_src_color_1(unsigned srcRGB, unsigned srcA,
            (dstA == PIPE_BLENDFACTOR_ONE);
 }
 
-static boolean blend_discard_if_src_alpha_color_0(unsigned srcRGB, unsigned srcA,
-                                                  unsigned dstRGB, unsigned dstA)
+static bool blend_discard_if_src_alpha_color_0(unsigned srcRGB, unsigned srcA,
+                                               unsigned dstRGB, unsigned dstA)
 {
     /* If the blend equation is ADD or REVERSE_SUBTRACT,
      * SRC_ALPHA_COLOR == (0,0,0,0), and the following state is set,
@@ -151,8 +137,8 @@ static boolean blend_discard_if_src_alpha_color_0(unsigned srcRGB, unsigned srcA
             dstA == PIPE_BLENDFACTOR_ONE);
 }
 
-static boolean blend_discard_if_src_alpha_color_1(unsigned srcRGB, unsigned srcA,
-                                                  unsigned dstRGB, unsigned dstA)
+static bool blend_discard_if_src_alpha_color_1(unsigned srcRGB, unsigned srcA,
+                                               unsigned dstRGB, unsigned dstA)
 {
     /* If the blend equation is ADD or REVERSE_SUBTRACT,
      * SRC_ALPHA_COLOR == (1,1,1,1), and the following state is set,
@@ -274,7 +260,7 @@ static unsigned arra_cmask(unsigned mask)
 static unsigned blend_read_enable(unsigned eqRGB, unsigned eqA,
                                   unsigned dstRGB, unsigned dstA,
                                   unsigned srcRGB, unsigned srcA,
-                                  boolean src_alpha_optz)
+                                  bool src_alpha_optz)
 {
     unsigned blend_control = 0;
 
@@ -397,8 +383,8 @@ static void* r300_create_blend_state(struct pipe_context* pipe,
             ( r300_translate_blend_factor(srcRGBX) << R300_SRC_BLEND_SHIFT) |
             ( r300_translate_blend_factor(dstRGBX) << R300_DST_BLEND_SHIFT);
 
-        blend_eq = r300_translate_blend_function(eqRGB, TRUE);
-        blend_eq_noclamp = r300_translate_blend_function(eqRGB, FALSE);
+        blend_eq = r300_translate_blend_function(eqRGB, true);
+        blend_eq_noclamp = r300_translate_blend_function(eqRGB, false);
 
         blend_control |= blend_eq;
         blend_control_noalpha |= blend_eq;
@@ -409,11 +395,11 @@ static void* r300_create_blend_state(struct pipe_context* pipe,
         blend_control |= blend_read_enable(eqRGB, eqA, dstRGB, dstA,
                                            srcRGB, srcA, r300screen->caps.is_r500);
         blend_control_noclamp |= blend_read_enable(eqRGB, eqA, dstRGB, dstA,
-                                                   srcRGB, srcA, FALSE);
+                                                   srcRGB, srcA, false);
         blend_control_noalpha |= blend_read_enable(eqRGB, eqA, dstRGBX, dstA,
                                                    srcRGBX, srcA, r300screen->caps.is_r500);
         blend_control_noalpha_noclamp |= blend_read_enable(eqRGB, eqA, dstRGBX, dstA,
-                                                           srcRGBX, srcA, FALSE);
+                                                           srcRGBX, srcA, false);
 
         /* Optimization: discard pixels which don't change the colorbuffer.
          * It cannot be used with FP16 AA. */
@@ -430,8 +416,8 @@ static void* r300_create_blend_state(struct pipe_context* pipe,
             alpha_blend_control = alpha_blend_control_noclamp =
                 (r300_translate_blend_factor(srcA) << R300_SRC_BLEND_SHIFT) |
                 (r300_translate_blend_factor(dstA) << R300_DST_BLEND_SHIFT);
-            alpha_blend_control |= r300_translate_blend_function(eqA, TRUE);
-            alpha_blend_control_noclamp |= r300_translate_blend_function(eqA, FALSE);
+            alpha_blend_control |= r300_translate_blend_function(eqA, true);
+            alpha_blend_control_noclamp |= r300_translate_blend_function(eqA, false);
         }
         if (srcA != srcRGBX || dstA != dstRGBX || eqA != eqRGB) {
             blend_control_noalpha |= R300_SEPARATE_ALPHA_ENABLE;
@@ -440,8 +426,8 @@ static void* r300_create_blend_state(struct pipe_context* pipe,
             alpha_blend_control_noalpha = alpha_blend_control_noalpha_noclamp =
                 (r300_translate_blend_factor(srcA) << R300_SRC_BLEND_SHIFT) |
                 (r300_translate_blend_factor(dstA) << R300_DST_BLEND_SHIFT);
-            alpha_blend_control_noalpha |= r300_translate_blend_function(eqA, TRUE);
-            alpha_blend_control_noalpha_noclamp |= r300_translate_blend_function(eqA, FALSE);
+            alpha_blend_control_noalpha |= r300_translate_blend_function(eqA, true);
+            alpha_blend_control_noalpha_noclamp |= r300_translate_blend_function(eqA, false);
         }
     }
 
@@ -477,7 +463,7 @@ static void* r300_create_blend_state(struct pipe_context* pipe,
         };
 
         for (i = 0; i < COLORMASK_NUM_SWIZZLES; i++) {
-            boolean has_alpha = i != COLORMASK_RGBX && i != COLORMASK_BGRX;
+            bool has_alpha = i != COLORMASK_RGBX && i != COLORMASK_BGRX;
 
             BEGIN_CB(blend->cb_clamp[i], 8);
             OUT_CB_REG(R300_RB3D_ROPCNTL, rop);
@@ -529,8 +515,8 @@ static void r300_bind_blend_state(struct pipe_context* pipe,
 {
     struct r300_context* r300 = r300_context(pipe);
     struct r300_blend_state *blend  = (struct r300_blend_state*)state;
-    boolean last_alpha_to_one = r300->alpha_to_one;
-    boolean last_alpha_to_coverage = r300->alpha_to_coverage;
+    bool last_alpha_to_one = r300->alpha_to_one;
+    bool last_alpha_to_coverage = r300->alpha_to_coverage;
 
     UPDATE_STATE(state, r300->blend_state);
 
@@ -580,7 +566,7 @@ static void r300_set_blend_color(struct pipe_context* pipe,
 
     state->state = *color; /* Save it, so that we can reuse it in set_fb_state */
     c = *color;
-    cb = fb->nr_cbufs ? r300_get_nonnull_cb(fb, 0) : NULL;
+    cb = fb->nr_cbufs ? r300_get_nonnull_cb(r300, fb, 0) : NULL;
 
     /* The blend color is dependent on the colorbuffer format. */
     if (cb) {
@@ -606,6 +592,7 @@ static void r300_set_blend_color(struct pipe_context* pipe,
 
         case PIPE_FORMAT_R8G8B8A8_UNORM:
         case PIPE_FORMAT_R8G8B8X8_UNORM:
+        case PIPE_FORMAT_R10G10B10A2_UNORM:
             tmp = c.color[0];
             c.color[0] = c.color[2];
             c.color[2] = tmp;
@@ -679,7 +666,7 @@ static void r300_set_clip_state(struct pipe_context* pipe,
 static void* r300_create_dsa_state(struct pipe_context* pipe,
                           const struct pipe_depth_stencil_alpha_state* state)
 {
-    boolean is_r500 = r300_screen(pipe->screen)->caps.is_r500;
+    bool is_r500 = r300_screen(pipe->screen)->caps.is_r500;
     struct r300_dsa_state* dsa = CALLOC_STRUCT(r300_dsa_state);
     CB_LOCALS;
     uint32_t alpha_value_fp16 = 0;
@@ -721,7 +708,7 @@ static void* r300_create_dsa_state(struct pipe_context* pipe,
                 (state->stencil[0].writemask << R300_STENCILWRITEMASK_SHIFT);
 
         if (state->stencil[1].enabled) {
-            dsa->two_sided = TRUE;
+            dsa->two_sided = true;
 
             z_buffer_control |= R300_STENCIL_FRONT_BACK;
             z_stencil_control |=
@@ -829,7 +816,7 @@ static void r300_set_stencil_ref(struct pipe_context* pipe,
     r300_mark_atom_dirty(r300, &r300->dsa_state);
 }
 
-static void r300_print_fb_surf_info(struct pipe_surface *surf, unsigned index,
+static void r300_print_fb_surf_info(const struct pipe_surface *surf, unsigned index,
                                     const char *binding)
 {
     struct pipe_resource *tex = surf->texture;
@@ -842,8 +829,9 @@ static void r300_print_fb_surf_info(struct pipe_surface *surf, unsigned index,
             "r300:     TEX: Macro: %s, Micro: %s, "
             "Dim: %ix%ix%i, LastLevel: %i, Format: %s\n",
 
-            binding, index, surf->width, surf->height,
-            surf->u.tex.first_layer, surf->u.tex.last_layer, surf->u.tex.level,
+            binding, index, pipe_surface_width(surf),
+            pipe_surface_height(surf),
+            surf->first_layer, surf->last_layer, surf->level,
             util_format_short_name(surf->format),
 
             rtex->tex.macrotile[0] ? "YES" : " NO",
@@ -882,7 +870,7 @@ void r300_mark_fb_state_dirty(struct r300_context *r300,
 
     if (r300->cbzb_clear)
         r300->fb_state.size += 10;
-    else if (state->zsbuf) {
+    else if (state->zsbuf.texture) {
         r300->fb_state.size += 10;
         if (r300->hyperz_enabled)
             r300->fb_state.size += 8;
@@ -907,7 +895,7 @@ r300_set_framebuffer_state(struct pipe_context* pipe,
     struct pipe_framebuffer_state *current_state = r300->fb_state.state;
     unsigned max_width, max_height, i;
     uint32_t zbuffer_bpp = 0;
-    boolean unlock_zbuffer = FALSE;
+    bool unlock_zbuffer = false;
 
     if (r300->screen->caps.is_r500) {
         max_width = max_height = 4096;
@@ -919,53 +907,53 @@ r300_set_framebuffer_state(struct pipe_context* pipe,
 
     if (state->width > max_width || state->height > max_height) {
         fprintf(stderr, "r300: Implementation error: Render targets are too "
-        "big in %s, refusing to bind framebuffer state!\n", __FUNCTION__);
+        "big in %s, refusing to bind framebuffer state!\n", __func__);
         return;
     }
 
-    if (current_state->zsbuf && r300->zmask_in_use && !r300->locked_zbuffer) {
+    if (current_state->zsbuf.texture && r300->zmask_in_use && !r300->locked_zbuffer) {
         /* There is a zmask in use, what are we gonna do? */
-        if (state->zsbuf) {
-            if (!pipe_surface_equal(current_state->zsbuf, state->zsbuf)) {
+        if (state->zsbuf.texture) {
+            if (!pipe_surface_equal(&current_state->zsbuf, &state->zsbuf)) {
                 /* Decompress the currently bound zbuffer before we bind another one. */
                 r300_decompress_zmask(r300);
-                r300->hiz_in_use = FALSE;
+                r300->hiz_in_use = false;
             }
         } else {
             /* We don't bind another zbuffer, so lock the current one. */
-            pipe_surface_reference(&r300->locked_zbuffer, current_state->zsbuf);
+            pipe_surface_reference(&r300->locked_zbuffer, r300->fb_zsbuf);
         }
     } else if (r300->locked_zbuffer) {
         /* We have a locked zbuffer now, what are we gonna do? */
-        if (state->zsbuf) {
-            if (!pipe_surface_equal(r300->locked_zbuffer, state->zsbuf)) {
+        if (state->zsbuf.texture) {
+            if (!pipe_surface_equal(r300->locked_zbuffer, &state->zsbuf)) {
                 /* We are binding some other zbuffer, so decompress the locked one,
                  * it gets unlocked automatically. */
                 r300_decompress_zmask_locked_unsafe(r300);
-                r300->hiz_in_use = FALSE;
+                r300->hiz_in_use = false;
             } else {
                 /* We are binding the locked zbuffer again, so unlock it. */
-                unlock_zbuffer = TRUE;
+                unlock_zbuffer = true;
             }
         }
     }
-    assert(state->zsbuf || (r300->locked_zbuffer && !unlock_zbuffer) || !r300->zmask_in_use);
+    assert(state->zsbuf.texture || (r300->locked_zbuffer && !unlock_zbuffer) || !r300->zmask_in_use);
 
     /* If zsbuf is set from NULL to non-NULL or vice versa.. */
-    if (!!current_state->zsbuf != !!state->zsbuf) {
+    if (!!current_state->zsbuf.texture != !!state->zsbuf.texture) {
         r300_mark_atom_dirty(r300, &r300->dsa_state);
     }
 
+    util_framebuffer_init(pipe, state, r300->fb_cbufs, &r300->fb_zsbuf);
     util_copy_framebuffer_state(r300->fb_state.state, state);
 
     /* Remove trailing NULL colorbuffers. */
-    while (current_state->nr_cbufs && !current_state->cbufs[current_state->nr_cbufs-1])
+    while (current_state->nr_cbufs && !current_state->cbufs[current_state->nr_cbufs-1].texture)
         current_state->nr_cbufs--;
 
     /* Set whether CMASK can be used. */
     r300->cmask_in_use =
-        state->nr_cbufs == 1 && state->cbufs[0] &&
-        r300->screen->cmask_resource == state->cbufs[0]->texture;
+        state->nr_cbufs == 1 && r300->screen->cmask_resource == state->cbufs[0].texture;
 
     /* Need to reset clamping or colormask. */
     r300_mark_atom_dirty(r300, &r300->blend_state);
@@ -979,8 +967,8 @@ r300_set_framebuffer_state(struct pipe_context* pipe,
 
     r300_mark_fb_state_dirty(r300, R300_CHANGED_FB_STATE);
 
-    if (state->zsbuf) {
-        switch (util_format_get_blocksize(state->zsbuf->format)) {
+    if (state->zsbuf.texture) {
+        switch (util_format_get_blocksize(state->zsbuf.format)) {
         case 2:
             zbuffer_bpp = 16;
             break;
@@ -1023,11 +1011,11 @@ r300_set_framebuffer_state(struct pipe_context* pipe,
     if (DBG_ON(r300, DBG_FB)) {
         fprintf(stderr, "r300: set_framebuffer_state:\n");
         for (i = 0; i < state->nr_cbufs; i++) {
-            if (state->cbufs[i])
-                r300_print_fb_surf_info(state->cbufs[i], i, "CB");
+            if (state->cbufs[i].texture)
+                r300_print_fb_surf_info(&state->cbufs[i], i, "CB");
         }
-        if (state->zsbuf) {
-            r300_print_fb_surf_info(state->zsbuf, 0, "ZB");
+        if (state->zsbuf.texture) {
+            r300_print_fb_surf_info(&state->zsbuf, 0, "ZB");
         }
     }
 }
@@ -1045,9 +1033,19 @@ static void* r300_create_fs_state(struct pipe_context* pipe,
     fs->state = *shader;
 
     if (fs->state.type == PIPE_SHADER_IR_NIR) {
-       if (r300->screen->caps.is_r500)
-           NIR_PASS_V(shader->ir.nir, r300_transform_fs_trig_input);
-       fs->state.tokens = nir_to_tgsi(shader->ir.nir, pipe->screen);
+        r300_optimize_nir(shader->ir.nir, r300->screen);
+
+        /* R300/R400 can not do any kind of control flow, so abort early here. */
+        if (!r300->screen->caps.is_r500) {
+            char *msg = r300_check_control_flow(shader->ir.nir);
+            if (msg && shader->report_compile_error) {
+                fprintf(stderr, "r300 FP: Compiler error: %s\n", msg);
+                ((struct pipe_shader_state *)shader)->error_message = strdup(msg);
+                ralloc_free(shader->ir.nir);
+                FREE(fs);
+                return NULL;
+	    }
+        }
     } else {
        assert(fs->state.type == PIPE_SHADER_IR_TGSI);
        /* we need to keep a local copy of the tokens */
@@ -1060,17 +1058,39 @@ static void* r300_create_fs_state(struct pipe_context* pipe,
     struct r300_fragment_program_external_state precompile_state;
     memset(&precompile_state, 0, sizeof(precompile_state));
 
-    struct tgsi_shader_info info;
-    tgsi_scan_shader(fs->state.tokens, &info);
-    for (int i = 0; i < PIPE_MAX_SHADER_SAMPLER_VIEWS; i++) {
-        if (info.sampler_targets[i] == TGSI_TEXTURE_SHADOW1D ||
-            info.sampler_targets[i] == TGSI_TEXTURE_SHADOW2D ||
-            info.sampler_targets[i] == TGSI_TEXTURE_SHADOWRECT) {
-            precompile_state.unit[i].compare_mode_enabled = true;
-            precompile_state.unit[i].texture_compare_func = PIPE_FUNC_LESS;
+    if (fs->state.type == PIPE_SHADER_IR_NIR) {
+        /* Pick something for the shadow samplers so that we have somewhat reliable shader stats later. */
+        nir_foreach_function_impl(impl, shader->ir.nir) {
+            nir_foreach_block_safe(block, impl) {
+                nir_foreach_instr_safe(instr, block) {
+                    if (instr->type != nir_instr_type_tex)
+                        continue;
+                    nir_tex_instr *tex = nir_instr_as_tex(instr);
+
+                    if (tex->is_shadow) {
+                        precompile_state.unit[tex->sampler_index].compare_mode_enabled = true;
+                        precompile_state.unit[tex->sampler_index].texture_compare_func = PIPE_FUNC_LESS;
+                    }
+                    precompile_state.sampler_state_count = MAX2(tex->sampler_index + 1,
+                                                                precompile_state.sampler_state_count);
+                }
+            }
         }
     }
     r300_pick_fragment_shader(r300, fs, &precompile_state);
+
+    if (fs->shader->error) {
+        if (shader->report_compile_error && !DBG_ON(r300, DBG_DUMMYSH)) {
+            fprintf(stderr, "r300 FP: Compiler error: %s\n"
+                    "r300 FP: Use RADEON_DEBUG=dummysh to force dummy shader instead.\n",
+                    fs->shader->error);
+            ((struct pipe_shader_state *)shader)->error_message = strdup(fs->shader->error);
+            r300_delete_fs_state(pipe, fs);
+            return NULL;
+        }
+        fprintf(stderr, "r300 FP: Compiler error: %s\n"
+                "r300 FP: Using a dummy shader instead.\n", fs->shader->error);
+    }
 
     return (void *)fs;
 }
@@ -1119,14 +1139,21 @@ static void r300_delete_fs_state(struct pipe_context* pipe, void* shader)
     struct r300_fragment_shader* fs = (struct r300_fragment_shader*)shader;
     struct r300_fragment_shader_code *tmp, *ptr = fs->first;
 
+    free(fs->shader->code.constants_remap_table);
+
     while (ptr) {
         tmp = ptr;
         ptr = ptr->next;
         rc_constants_destroy(&tmp->code.constants);
         FREE(tmp->cb_code);
+        free(tmp->error);
         FREE(tmp);
     }
-    FREE((void*)fs->state.tokens);
+    if (fs->state.type == PIPE_SHADER_IR_NIR) {
+        ralloc_free(fs->state.ir.nir);
+    } else {
+        FREE((void*)fs->state.tokens);
+    }
     FREE(shader);
 }
 
@@ -1164,7 +1191,7 @@ static void* r300_create_rs_state(struct pipe_context* pipe,
     float point_texcoord_bottom = 0;/* R300_GA_POINT_T0: 0x4204 */
     float point_texcoord_right = 1; /* R300_GA_POINT_S1: 0x4208 */
     float point_texcoord_top = 0;   /* R300_GA_POINT_T1: 0x420c */
-    boolean vclamp = !r300_context(pipe)->screen->caps.is_r500;
+    bool vclamp = !r300_context(pipe)->screen->caps.is_r500;
     CB_LOCALS;
 
     /* Copy rasterizer state. */
@@ -1203,8 +1230,7 @@ static void* r300_create_rs_state(struct pipe_context* pipe,
         /* Per-vertex point size.
          * Clamp to [0, max FB size] */
         float min_psiz = util_get_min_point_size(state);
-        float max_psiz = pipe->screen->get_paramf(pipe->screen,
-                                        PIPE_CAPF_MAX_POINT_SIZE);
+        float max_psiz = pipe->screen->caps.max_point_size;
         point_minmax =
             (pack_float_16_6x(min_psiz) << R300_GA_POINT_MINMAX_MIN_SHIFT) |
             (pack_float_16_6x(max_psiz) << R300_GA_POINT_MINMAX_MAX_SHIFT);
@@ -1364,10 +1390,10 @@ static void r300_bind_rs_state(struct pipe_context* pipe, void* state)
     struct r300_context* r300 = r300_context(pipe);
     struct r300_rs_state* rs = (struct r300_rs_state*)state;
     int last_sprite_coord_enable = r300->sprite_coord_enable;
-    boolean last_two_sided_color = r300->two_sided_color;
-    boolean last_msaa_enable = r300->msaa_enable;
-    boolean last_flatshade = r300->flatshade;
-    boolean last_clip_halfz = r300->clip_halfz;
+    bool last_two_sided_color = r300->two_sided_color;
+    bool last_msaa_enable = r300->msaa_enable;
+    bool last_flatshade = r300->flatshade;
+    bool last_clip_halfz = r300->clip_halfz;
 
     if (r300->draw && rs) {
         draw_set_rasterizer_state(r300->draw, &rs->rs_draw, state);
@@ -1381,12 +1407,12 @@ static void r300_bind_rs_state(struct pipe_context* pipe, void* state)
         r300->flatshade = rs->rs.flatshade;
         r300->clip_halfz = rs->rs.clip_halfz;
     } else {
-        r300->polygon_offset_enabled = FALSE;
+        r300->polygon_offset_enabled = false;
         r300->sprite_coord_enable = 0;
-        r300->two_sided_color = FALSE;
-        r300->msaa_enable = FALSE;
-        r300->flatshade = FALSE;
-        r300->clip_halfz = FALSE;
+        r300->two_sided_color = false;
+        r300->msaa_enable = false;
+        r300->flatshade = false;
+        r300->clip_halfz = false;
     }
 
     UPDATE_STATE(state, r300->rs_state);
@@ -1426,7 +1452,7 @@ static void*
 {
     struct r300_context* r300 = r300_context(pipe);
     struct r300_sampler_state* sampler = CALLOC_STRUCT(r300_sampler_state);
-    boolean is_r500 = r300->screen->caps.is_r500;
+    bool is_r500 = r300->screen->caps.is_r500;
     int lod_bias;
 
     sampler->state = *state;
@@ -1550,7 +1576,6 @@ static void r300_set_sampler_views(struct pipe_context* pipe,
                                    enum pipe_shader_type shader,
                                    unsigned start, unsigned count,
                                    unsigned unbind_num_trailing_slots,
-                                   bool take_ownership,
                                    struct pipe_sampler_view** views)
 {
     struct r300_context* r300 = r300_context(pipe);
@@ -1559,17 +1584,11 @@ static void r300_set_sampler_views(struct pipe_context* pipe,
     struct r300_resource *texture;
     unsigned i, real_num_views = 0, view_index = 0;
     unsigned tex_units = r300->screen->caps.num_tex_units;
-    boolean dirty_tex = FALSE;
+    bool dirty_tex = false;
 
     assert(start == 0);  /* non-zero not handled yet */
 
     if (shader != PIPE_SHADER_FRAGMENT || count > tex_units) {
-       if (take_ownership) {
-          for (unsigned i = 0; i < count; i++) {
-             struct pipe_sampler_view *view = views[i];
-             pipe_sampler_view_reference(&view, NULL);
-          }
-       }
        return;
     }
 
@@ -1580,22 +1599,16 @@ static void r300_set_sampler_views(struct pipe_context* pipe,
     }
 
     for (i = 0; i < count; i++) {
-        if (take_ownership) {
-            pipe_sampler_view_reference(
-                    (struct pipe_sampler_view**)&state->sampler_views[i], NULL);
-            state->sampler_views[i] = (struct r300_sampler_view*)views[i];
-        } else {
-            pipe_sampler_view_reference(
-                    (struct pipe_sampler_view**)&state->sampler_views[i],
-                    views[i]);
-        }
+        pipe_sampler_view_reference(
+                (struct pipe_sampler_view**)&state->sampler_views[i],
+                views[i]);
 
         if (!views[i]) {
             continue;
         }
 
         /* A new sampler view (= texture)... */
-        dirty_tex = TRUE;
+        dirty_tex = true;
 
         /* Set the texrect factor in the fragment shader.
              * Needed for RECT and NPOT fallback. */
@@ -1635,8 +1648,8 @@ r300_create_sampler_view_custom(struct pipe_context *pipe,
 {
     struct r300_sampler_view *view = CALLOC_STRUCT(r300_sampler_view);
     struct r300_resource *tex = r300_resource(texture);
-    boolean is_r500 = r300_screen(pipe->screen)->caps.is_r500;
-    boolean dxtc_swizzle = r300_screen(pipe->screen)->caps.dxtc_swizzle;
+    bool is_r500 = r300_screen(pipe->screen)->caps.is_r500;
+    bool dxtc_swizzle = r300_screen(pipe->screen)->caps.dxtc_swizzle;
 
     if (view) {
         unsigned hwformat;
@@ -1773,53 +1786,46 @@ static void r300_set_viewport_states(struct pipe_context* pipe,
 }
 
 static void r300_set_vertex_buffers_hwtcl(struct pipe_context* pipe,
-                                    unsigned start_slot, unsigned count,
-                                    unsigned unbind_num_trailing_slots,
-                                    bool take_ownership,
+                                    unsigned count,
                                     const struct pipe_vertex_buffer* buffers)
 {
     struct r300_context* r300 = r300_context(pipe);
 
     util_set_vertex_buffers_count(r300->vertex_buffer,
-                                  &r300->nr_vertex_buffers,
-                                  buffers, start_slot, count,
-                                  unbind_num_trailing_slots, take_ownership);
+                                  &r300->nr_vertex_buffers, buffers, count,
+                                  true);
 
     /* There must be at least one vertex buffer set, otherwise it locks up. */
     if (!r300->nr_vertex_buffers) {
         util_set_vertex_buffers_count(r300->vertex_buffer,
                                       &r300->nr_vertex_buffers,
-                                      &r300->dummy_vb, 0, 1, 0, false);
+                                      &r300->dummy_vb, 1, false);
     }
 
-    r300->vertex_arrays_dirty = TRUE;
+    r300->vertex_arrays_dirty = true;
 }
 
 static void r300_set_vertex_buffers_swtcl(struct pipe_context* pipe,
-                                    unsigned start_slot, unsigned count,
-                                    unsigned unbind_num_trailing_slots,
-                                    bool take_ownership,
+                                    unsigned count,
                                     const struct pipe_vertex_buffer* buffers)
 {
     struct r300_context* r300 = r300_context(pipe);
     unsigned i;
 
     util_set_vertex_buffers_count(r300->vertex_buffer,
-                                  &r300->nr_vertex_buffers,
-                                  buffers, start_slot, count,
-                                  unbind_num_trailing_slots, take_ownership);
-    draw_set_vertex_buffers(r300->draw, start_slot, count,
-                            unbind_num_trailing_slots, buffers);
+                                  &r300->nr_vertex_buffers, buffers, count,
+                                  true);
+    draw_set_vertex_buffers(r300->draw, count, buffers);
 
     if (!buffers)
         return;
 
     for (i = 0; i < count; i++) {
         if (buffers[i].is_user_buffer) {
-            draw_set_mapped_vertex_buffer(r300->draw, start_slot + i,
+            draw_set_mapped_vertex_buffer(r300->draw, i,
                                           buffers[i].buffer.user, ~0);
         } else if (buffers[i].buffer.resource) {
-            draw_set_mapped_vertex_buffer(r300->draw, start_slot + i,
+            draw_set_mapped_vertex_buffer(r300->draw, i,
                                           r300_resource(buffers[i].buffer.resource)->malloced_buffer, ~0);
         }
     }
@@ -1929,7 +1935,7 @@ static void r300_bind_vertex_elements_state(struct pipe_context *pipe,
 
     UPDATE_STATE(&velems->vertex_stream, r300->vertex_stream_state);
     r300->vertex_stream_state.size = (1 + velems->vertex_stream.count) * 2;
-    r300->vertex_arrays_dirty = TRUE;
+    r300->vertex_arrays_dirty = true;
 }
 
 static void r300_delete_vertex_elements_state(struct pipe_context *pipe, void *state)
@@ -1947,27 +1953,22 @@ static void* r300_create_vs_state(struct pipe_context* pipe,
     vs->state = *shader;
 
     if (vs->state.type == PIPE_SHADER_IR_NIR) {
-       static const struct nir_to_tgsi_options swtcl_options = {0};
-       static const struct nir_to_tgsi_options hwtcl_r300_options = {
-           .lower_cmp = true,
-           .lower_fabs = true,
-       };
-       static const struct nir_to_tgsi_options hwtcl_r500_options = {
-           .lower_cmp = true,
-       };
-       const struct nir_to_tgsi_options *ntt_options;
-       if (r300->screen->caps.has_tcl) {
-           if (r300->screen->caps.is_r500) {
-               ntt_options = &hwtcl_r500_options;
-               NIR_PASS_V(shader->ir.nir, r300_transform_vs_trig_input);
-           }
-            else
-               ntt_options = &hwtcl_r300_options;
-       } else {
-           ntt_options = &swtcl_options;
-       }
-       vs->state.tokens = nir_to_tgsi_options(shader->ir.nir, pipe->screen,
-                                              ntt_options);
+        r300_optimize_nir(shader->ir.nir, r300->screen);
+
+        /* R300/R400 can not do any kind of control flow, so abort early here. */
+        if (!r300->screen->caps.is_r500 && r300->screen->caps.has_tcl) {
+            char *msg = r300_check_control_flow(shader->ir.nir);
+            if (msg && shader->report_compile_error) {
+                fprintf(stderr, "r300 VP: Compiler error: %s\n", msg);
+                ((struct pipe_shader_state *)shader)->error_message = strdup(msg);
+                ralloc_free(shader->ir.nir);
+                FREE(vs);
+                return NULL;
+            }
+        }
+
+       struct r300_fragment_program_external_state state = {};
+       vs->state.tokens = nir_to_rc(shader->ir.nir, pipe->screen, state);
     } else {
        assert(vs->state.type == PIPE_SHADER_IR_TGSI);
        /* we need to keep a local copy of the tokens */
@@ -1980,6 +1981,19 @@ static void* r300_create_vs_state(struct pipe_context* pipe,
         r300_translate_vertex_shader(r300, vs);
     } else {
         r300_draw_init_vertex_shader(r300, vs);
+    }
+
+    if (r300->screen->caps.has_tcl && vs->shader->error) {
+        if (shader->report_compile_error && !DBG_ON(r300, DBG_DUMMYSH)) {
+            fprintf(stderr, "r300 VP: Compiler error: %s\n"
+                    "r300 VP: Use RADEON_DEBUG=dummysh to silently skip instead.\n",
+                    vs->shader->error);
+            ((struct pipe_shader_state *)shader)->error_message = strdup(vs->shader->error);
+            r300_delete_vs_state(pipe, vs);
+            return NULL;
+        }
+        fprintf(stderr, "r300 VP: Compiler error: %s\n"
+                "r300 VP: Corresponding draws will be skipped.\n", vs->shader->error);
     }
 
     return vs;
@@ -2033,6 +2047,7 @@ static void r300_delete_vs_state(struct pipe_context* pipe, void* shader)
         while (vs->shader) {
             rc_constants_destroy(&vs->shader->code.constants);
             FREE(vs->shader->code.constants_remap_table);
+            free(vs->shader->error);
             vs->shader = vs->shader->next;
             FREE(vs->first);
             vs->first = vs->shader;
@@ -2162,6 +2177,7 @@ void r300_init_state_functions(struct r300_context* r300)
     r300->context.set_sampler_views = r300_set_sampler_views;
     r300->context.create_sampler_view = r300_create_sampler_view;
     r300->context.sampler_view_destroy = r300_sampler_view_destroy;
+    r300->context.sampler_view_release = u_default_sampler_view_release;
 
     r300->context.set_scissor_states = r300_set_scissor_states;
 

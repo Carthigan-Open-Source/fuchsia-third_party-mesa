@@ -19,13 +19,10 @@
  * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
  * IN THE SOFTWARE.
- *
- * Authors:
- *    Jason Ekstrand (jason@jlekstrand.net)
- *
  */
 
 #include "nir_worklist.h"
+#include "nir.h"
 
 void
 nir_block_worklist_add_all(nir_block_worklist *w, nir_function_impl *impl)
@@ -39,10 +36,7 @@ static bool
 nir_instr_worklist_add_srcs_cb(nir_src *src, void *state)
 {
    nir_instr_worklist *wl = state;
-
-   if (src->is_ssa)
-      nir_instr_worklist_push_tail(wl, src->ssa->parent_instr);
-
+   nir_instr_worklist_push_tail(wl, src->ssa->parent_instr);
    return true;
 }
 

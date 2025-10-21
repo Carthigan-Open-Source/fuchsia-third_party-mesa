@@ -94,7 +94,7 @@ lima_extend_viewport(struct lima_context *ctx, const struct pipe_draw_info *info
    ctx->ext_viewport.bottom = ctx->viewport.bottom;
    ctx->ext_viewport.top = ctx->viewport.top;
 
-   if (info->mode != PIPE_PRIM_LINES)
+   if (info->mode != MESA_PRIM_LINES)
       return;
 
    if (!ctx->rasterizer)
@@ -128,16 +128,16 @@ lima_update_job_wb(struct lima_context *ctx, unsigned buffers)
    /* add to job when the buffer is dirty and resolve is clear (not added before) */
    if (fb->base.nr_cbufs && (buffers & PIPE_CLEAR_COLOR0) &&
        !(job->resolve & PIPE_CLEAR_COLOR0)) {
-      struct lima_resource *res = lima_resource(fb->base.cbufs[0]->texture);
+      struct lima_resource *res = lima_resource(fb->base.cbufs[0].texture);
       lima_flush_job_accessing_bo(ctx, res->bo, true);
       _mesa_hash_table_insert(ctx->write_jobs, &res->base, job);
       lima_job_add_bo(job, LIMA_PIPE_PP, res->bo, LIMA_SUBMIT_BO_WRITE);
    }
 
    /* add to job when the buffer is dirty and resolve is clear (not added before) */
-   if (fb->base.zsbuf && (buffers & (PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL)) &&
+   if (fb->base.zsbuf.texture && (buffers & (PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL)) &&
        !(job->resolve & (PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL))) {
-      struct lima_resource *res = lima_resource(fb->base.zsbuf->texture);
+      struct lima_resource *res = lima_resource(fb->base.zsbuf.texture);
       lima_flush_job_accessing_bo(ctx, res->bo, true);
       _mesa_hash_table_insert(ctx->write_jobs, &res->base, job);
       lima_job_add_bo(job, LIMA_PIPE_PP, res->bo, LIMA_SUBMIT_BO_WRITE);
@@ -164,39 +164,38 @@ lima_clear(struct pipe_context *pctx, unsigned buffers, const struct pipe_scisso
 
    /* no need to reload if cleared */
    if (ctx->framebuffer.base.nr_cbufs && (buffers & PIPE_CLEAR_COLOR0)) {
-      struct lima_surface *surf = lima_surface(ctx->framebuffer.base.cbufs[0]);
-      surf->reload &= ~PIPE_CLEAR_COLOR0;
+      struct pipe_surface *psurf = &ctx->framebuffer.base.cbufs[0];
+      struct lima_resource *res = lima_resource(psurf->texture);
+      res->reload &= ~PIPE_CLEAR_COLOR0;
    }
 
    struct lima_job_clear *clear = &job->clear;
    clear->buffers = buffers;
 
    if (buffers & PIPE_CLEAR_COLOR0) {
-      clear->color_8pc =
-         ((uint32_t)float_to_ubyte(color->f[3]) << 24) |
-         ((uint32_t)float_to_ubyte(color->f[2]) << 16) |
-         ((uint32_t)float_to_ubyte(color->f[1]) << 8) |
-         float_to_ubyte(color->f[0]);
-
-      clear->color_16pc =
-         ((uint64_t)float_to_ushort(color->f[3]) << 48) |
-         ((uint64_t)float_to_ushort(color->f[2]) << 32) |
-         ((uint64_t)float_to_ushort(color->f[1]) << 16) |
-         float_to_ushort(color->f[0]);
+      clear->color[0] = color->f[0];
+      clear->color[1] = color->f[1];
+      clear->color[2] = color->f[2];
+      clear->color[3] = color->f[3];
    }
 
-   struct lima_surface *zsbuf = lima_surface(ctx->framebuffer.base.zsbuf);
-
    if (buffers & PIPE_CLEAR_DEPTH) {
+      struct pipe_surface *psurf = &ctx->framebuffer.base.zsbuf;
       clear->depth = util_pack_z(PIPE_FORMAT_Z24X8_UNORM, depth);
-      if (zsbuf)
-         zsbuf->reload &= ~PIPE_CLEAR_DEPTH;
+      if (psurf->texture) {
+         struct lima_resource *res = lima_resource(psurf->texture);
+         res->reload &= ~PIPE_CLEAR_DEPTH;
+      }
    }
 
    if (buffers & PIPE_CLEAR_STENCIL) {
-      clear->stencil = stencil;
-      if (zsbuf)
-         zsbuf->reload &= ~PIPE_CLEAR_STENCIL;
+      struct pipe_surface *psurf = &ctx->framebuffer.base.zsbuf;
+      // the provided stencil value seems to be 16 bit, truncate
+      clear->stencil = stencil & 0xFF;
+      if (psurf->texture) {
+         struct lima_resource *res = lima_resource(psurf->texture);
+         res->reload &= ~PIPE_CLEAR_STENCIL;
+      }
    }
 
    ctx->dirty |= LIMA_CONTEXT_DIRTY_CLEAR;
@@ -363,11 +362,11 @@ lima_pack_plbu_cmd(struct lima_context *ctx, const struct pipe_draw_info *info,
    }
 
    /* Specify point size with PLBU command if shader doesn't write */
-   if (info->mode == PIPE_PRIM_POINTS && ctx->vs->state.point_size_idx == -1)
+   if (info->mode == MESA_PRIM_POINTS && ctx->vs->state.point_size_idx == -1)
       force_point_size = true;
 
    /* Specify line width with PLBU command for lines */
-   if (info->mode > PIPE_PRIM_POINTS && info->mode < PIPE_PRIM_TRIANGLES)
+   if (info->mode > MESA_PRIM_POINTS && info->mode < MESA_PRIM_TRIANGLES)
       force_point_size = true;
 
    PLBU_CMD_PRIMITIVE_SETUP(force_point_size, cull, info->index_size);
@@ -392,10 +391,10 @@ lima_pack_plbu_cmd(struct lima_context *ctx, const struct pipe_draw_info *info,
    PLBU_CMD_DEPTH_RANGE_NEAR(fui(ctx->viewport.near));
    PLBU_CMD_DEPTH_RANGE_FAR(fui(ctx->viewport.far));
 
-   if ((info->mode == PIPE_PRIM_POINTS && ctx->vs->state.point_size_idx == -1) ||
-       ((info->mode >= PIPE_PRIM_LINES) && (info->mode < PIPE_PRIM_TRIANGLES)))
+   if ((info->mode == MESA_PRIM_POINTS && ctx->vs->state.point_size_idx == -1) ||
+       ((info->mode >= MESA_PRIM_LINES) && (info->mode < MESA_PRIM_TRIANGLES)))
    {
-      uint32_t v = info->mode == PIPE_PRIM_POINTS ?
+      uint32_t v = info->mode == MESA_PRIM_POINTS ?
          fui(ctx->rasterizer->base.point_size) : fui(ctx->rasterizer->base.line_width);
       PLBU_CMD_LOW_PRIM_SIZE(v);
    }
@@ -588,7 +587,7 @@ lima_pack_render_state(struct lima_context *ctx, const struct pipe_draw_info *in
    bool pixel_kill = true;
 
    /* do hw support RGBA independ blend?
-    * PIPE_CAP_INDEP_BLEND_ENABLE
+    * pipe_caps.indep_blend_enable
     *
     * how to handle the no cbuf only zbuf case?
     */
@@ -631,7 +630,7 @@ lima_pack_render_state(struct lima_context *ctx, const struct pipe_draw_info *in
       render->depth_test |= 0x801;
    }
 
-   ushort far, near;
+   uint16_t far, near;
 
    near = float_to_ushort(ctx->viewport.near);
    far = float_to_ushort(ctx->viewport.far);
@@ -674,9 +673,9 @@ lima_pack_render_state(struct lima_context *ctx, const struct pipe_draw_info *in
    }
 
    /* need more investigation */
-   if (info->mode == PIPE_PRIM_POINTS)
+   if (info->mode == MESA_PRIM_POINTS)
       render->multi_sample = 0x00000000;
-   else if (info->mode < PIPE_PRIM_TRIANGLES)
+   else if (info->mode < MESA_PRIM_TRIANGLES)
       render->multi_sample = 0x00000400;
    else
       render->multi_sample = 0x00000800;
@@ -837,8 +836,8 @@ lima_update_gp_attribute_info(struct lima_context *ctx, const struct pipe_draw_i
 
       unsigned start = info->index_size ? (ctx->min_index + draw->index_bias) : draw->start;
       attribute[n++] = res->bo->va + pvb->buffer_offset + pve->src_offset
-         + start * pvb->stride;
-      attribute[n++] = (pvb->stride << 11) |
+         + start * pve->src_stride;
+      attribute[n++] = (pve->src_stride << 11) |
          (lima_pipe_format_to_attrib_type(pve->src_format) << 2) |
          (util_format_get_nr_components(pve->src_format) - 1);
    }
@@ -1020,7 +1019,7 @@ lima_draw_vbo_update(struct pipe_context *pctx,
    struct lima_context_framebuffer *fb = &ctx->framebuffer;
    unsigned buffers = 0;
 
-   if (fb->base.zsbuf) {
+   if (fb->base.zsbuf.texture) {
       if (ctx->zsa->base.depth_enabled)
          buffers |= PIPE_CLEAR_DEPTH;
       if (ctx->zsa->base.stencil[0].enabled ||
@@ -1091,15 +1090,17 @@ lima_draw_vbo_indexed(struct pipe_context *pctx,
    else {
       ctx->index_res = lima_resource(info->index.resource);
       ctx->index_offset = 0;
-      needs_indices = !panfrost_minmax_cache_get(ctx->index_res->index_cache, draw->start,
-                                                 draw->count, &ctx->min_index, &ctx->max_index);
+      needs_indices = !pan_minmax_cache_get(ctx->index_res->index_cache, info->index_size,
+                                            draw->start, draw->count,
+                                            &ctx->min_index, &ctx->max_index);
    }
 
    if (needs_indices) {
       u_vbuf_get_minmax_index(pctx, info, draw, &ctx->min_index, &ctx->max_index);
       if (!info->has_user_indices)
-         panfrost_minmax_cache_add(ctx->index_res->index_cache, draw->start, draw->count,
-                                   ctx->min_index, ctx->max_index);
+         pan_minmax_cache_add(ctx->index_res->index_cache, info->index_size,
+                              draw->start, draw->count,
+                              ctx->min_index, ctx->max_index);
    }
 
    lima_job_add_bo(job, LIMA_PIPE_GP, ctx->index_res->bo, LIMA_SUBMIT_BO_READ);

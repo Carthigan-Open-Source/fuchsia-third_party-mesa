@@ -2,30 +2,7 @@
  * SGI FREE SOFTWARE LICENSE B (Version 2.0, Sept. 18, 2008)
  * Copyright (C) 1991-2000 Silicon Graphics, Inc. All Rights Reserved.
  *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice including the dates of first publication and
- * either this permission notice or a reference to
- * http://oss.sgi.com/projects/FreeB/
- * shall be included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
- * OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
- * SILICON GRAPHICS, INC. BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
- * OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
- * Except as contained in this notice, the name of Silicon Graphics, Inc.
- * shall not be used in advertising or otherwise to promote the sale, use or
- * other dealings in this Software without prior written authorization from
- * Silicon Graphics, Inc.
+ * SPDX-License-Identifier: SGI-B-2.0
  */
 
 #include <stdio.h>
@@ -39,6 +16,7 @@
 #include <xcb/xcb.h>
 #include <xcb/glx.h>
 #include <X11/Xlib-xcb.h>
+#include "dispatch.h"
 
 #if !defined(__GNUC__)
 #  define __builtin_expect(x, y) x
@@ -862,52 +840,4 @@ __indirect_glAreTexturesResident(GLsizei n, const GLuint * textures,
       free(reply);
    }
    return retval;
-}
-
-
-/**
- * This was previously auto-generated, but we need to special-case
- * how we handle writing into the 'residences' buffer when n%4!=0.
- */
-#define X_GLvop_AreTexturesResidentEXT 11
-GLboolean
-glAreTexturesResidentEXT(GLsizei n, const GLuint * textures,
-                         GLboolean * residences)
-{
-   struct glx_context *const gc = __glXGetCurrentContext();
-
-   if (gc->isDirect) {
-      const _glapi_proc *const table = (_glapi_proc *) GET_DISPATCH();
-      PFNGLARETEXTURESRESIDENTEXTPROC p =
-         (PFNGLARETEXTURESRESIDENTEXTPROC) table[332];
-
-      return p(n, textures, residences);
-   }
-   else {
-      struct glx_context *const gc = __glXGetCurrentContext();
-      Display *const dpy = gc->currentDpy;
-      GLboolean retval = (GLboolean) 0;
-      const GLuint cmdlen = 4 + __GLX_PAD((n * 4));
-      if (__builtin_expect((n >= 0) && (dpy != NULL), 1)) {
-         GLubyte const *pc =
-            __glXSetupVendorRequest(gc, X_GLXVendorPrivateWithReply,
-                                    X_GLvop_AreTexturesResidentEXT,
-                                    cmdlen);
-         (void) memcpy((void *) (pc + 0), (void *) (&n), 4);
-         (void) memcpy((void *) (pc + 4), (void *) (textures), (n * 4));
-         if (n & 3) {
-            /* see comments in __indirect_glAreTexturesResident() */
-            GLboolean *res4 = malloc((n + 3) & ~3);
-            retval = (GLboolean) __glXReadReply(dpy, 1, res4, GL_TRUE);
-            memcpy(residences, res4, n);
-            free(res4);
-         }
-         else {
-            retval = (GLboolean) __glXReadReply(dpy, 1, residences, GL_TRUE);
-         }
-         UnlockDisplay(dpy);
-         SyncHandle();
-      }
-      return retval;
-   }
 }

@@ -27,6 +27,7 @@
 #include "pipe/p_context.h"
 #include "util/slab.h"
 #include "util/list.h"
+#include "util/u_framebuffer.h"
 
 #include "virgl_staging_mgr.h"
 #include "virgl_transfer_queue.h"
@@ -76,6 +77,7 @@ struct virgl_context {
 
    struct virgl_vertex_elements_state *vertex_elements;
 
+   PIPE_FB_SURFACES; //STOP USING THIS
    struct pipe_framebuffer_state framebuffer;
 
    struct slab_child_pool transfer_pool;
@@ -88,7 +90,7 @@ struct virgl_context {
 
    struct pipe_vertex_buffer vertex_buffer[PIPE_MAX_ATTRIBS];
    unsigned num_vertex_buffers;
-   boolean vertex_array_dirty;
+   bool vertex_array_dirty;
 
    struct virgl_rasterizer_state rs_state;
    struct virgl_so_target so_targets[PIPE_MAX_SO_BUFFERS];
@@ -101,6 +103,13 @@ struct virgl_context {
 
    /* The total size of staging resources used in queued copy transfers. */
    uint64_t queued_staging_res_size;
+};
+
+struct virgl_vertex_elements_state {
+   uint32_t handle;
+   uint8_t binding_map[PIPE_MAX_ATTRIBS];
+   uint8_t num_bindings;
+   uint16_t strides[PIPE_MAX_ATTRIBS];
 };
 
 static inline struct virgl_sampler_view *

@@ -5,61 +5,28 @@ use crate::pipe::resource::*;
 use crate::util::disk_cache::*;
 
 use mesa_rust_gen::*;
-use mesa_rust_util::string::*;
+use mesa_rust_util::has_required_feature;
+use mesa_rust_util::ptr::ThreadSafeCPtr;
 
-use std::convert::TryInto;
-use std::mem::size_of;
+use std::ffi::CStr;
+use std::num::NonZeroU64;
+use std::os::raw::c_schar;
+use std::os::raw::c_uchar;
 use std::os::raw::c_void;
 use std::ptr;
+use std::ptr::NonNull;
 use std::sync::Arc;
 
 #[derive(PartialEq)]
 pub struct PipeScreen {
     ldev: PipeLoaderDevice,
-    screen: *mut pipe_screen,
+    screen: ThreadSafeCPtr<pipe_screen>,
 }
 
-// until we have a better solution
-pub trait ComputeParam<T> {
-    fn compute_param(&self, cap: pipe_compute_cap) -> T;
-}
+pub const UUID_SIZE: usize = PIPE_UUID_SIZE as usize;
+const LUID_SIZE: usize = PIPE_LUID_SIZE as usize;
 
-macro_rules! compute_param_impl {
-    ($ty:ty) => {
-        impl ComputeParam<$ty> for PipeScreen {
-            fn compute_param(&self, cap: pipe_compute_cap) -> $ty {
-                let size = self.compute_param_wrapped(cap, ptr::null_mut());
-                let mut d = [0; size_of::<$ty>()];
-                assert_eq!(size as usize, d.len());
-                self.compute_param_wrapped(cap, d.as_mut_ptr().cast());
-                <$ty>::from_ne_bytes(d)
-            }
-        }
-    };
-}
-
-compute_param_impl!(u32);
-compute_param_impl!(u64);
-
-impl ComputeParam<Vec<u64>> for PipeScreen {
-    fn compute_param(&self, cap: pipe_compute_cap) -> Vec<u64> {
-        let size = self.compute_param_wrapped(cap, ptr::null_mut());
-        let elems = (size / 8) as usize;
-
-        let mut res: Vec<u64> = Vec::new();
-        let mut d: Vec<u8> = vec![0; size as usize];
-
-        self.compute_param_wrapped(cap, d.as_mut_ptr().cast());
-        for i in 0..elems {
-            let offset = i * 8;
-            let slice = &d[offset..offset + 8];
-            res.push(u64::from_ne_bytes(slice.try_into().expect("")));
-        }
-        res
-    }
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ResourceType {
     Normal,
     Staging,
@@ -69,7 +36,7 @@ impl ResourceType {
     fn apply(&self, tmpl: &mut pipe_resource) {
         match self {
             Self::Staging => {
-                tmpl.set_usage(pipe_resource_usage::PIPE_USAGE_STAGING.0);
+                tmpl.set_usage(pipe_resource_usage::PIPE_USAGE_STAGING);
                 tmpl.flags |= PIPE_RESOURCE_FLAG_MAP_PERSISTENT | PIPE_RESOURCE_FLAG_MAP_COHERENT;
                 tmpl.bind |= PIPE_BIND_LINEAR;
             }
@@ -78,31 +45,87 @@ impl ResourceType {
     }
 }
 
+pub struct ScreenVMAllocation<'a> {
+    screen: &'a PipeScreen,
+    alloc: NonNull<pipe_vm_allocation>,
+}
+
+impl Drop for ScreenVMAllocation<'_> {
+    fn drop(&mut self) {
+        if let Some(free_vm) = self.screen.screen().free_vm {
+            unsafe {
+                free_vm(self.screen.screen.as_ptr(), self.alloc.as_ptr());
+            }
+        }
+    }
+}
+
 impl PipeScreen {
-    pub(super) fn new(ldev: PipeLoaderDevice, screen: *mut pipe_screen) -> Option<Arc<Self>> {
+    pub(super) fn new(ldev: PipeLoaderDevice, screen: *mut pipe_screen) -> Option<Self> {
         if screen.is_null() || !has_required_cbs(screen) {
             return None;
         }
 
-        Some(Arc::new(Self { ldev, screen }))
+        Some(Self {
+            ldev,
+            // SAFETY: `pipe_screen` is considered a thread-safe type
+            screen: unsafe { ThreadSafeCPtr::new(screen)? },
+        })
     }
 
-    pub fn create_context(self: &Arc<Self>) -> Option<PipeContext> {
+    fn screen(&self) -> &pipe_screen {
+        // SAFETY: We own the pointer, so it's valid for every caller of this function as we are
+        //         responsible of freeing it.
+        unsafe { self.screen.as_ref() }
+    }
+
+    pub fn caps(&self) -> &pipe_caps {
+        &self.screen().caps
+    }
+
+    pub fn create_context(self: &Arc<Self>, prio: PipeContextPrio) -> Option<PipeContext> {
+        let flags: u32 = prio.into();
         PipeContext::new(
             unsafe {
-                (*self.screen).context_create.unwrap()(
-                    self.screen,
+                self.screen().context_create.unwrap()(
+                    self.screen.as_ptr(),
                     ptr::null_mut(),
-                    PIPE_CONTEXT_COMPUTE_ONLY,
+                    flags | PIPE_CONTEXT_COMPUTE_ONLY | PIPE_CONTEXT_NO_LOD_BIAS,
                 )
             },
+            prio,
             self,
         )
     }
 
+    pub fn alloc_vm(&self, start: NonZeroU64, size: NonZeroU64) -> Option<ScreenVMAllocation<'_>> {
+        let alloc =
+            unsafe { self.screen().alloc_vm?(self.screen.as_ptr(), start.get(), size.get()) };
+        Some(ScreenVMAllocation {
+            screen: self,
+            alloc: NonNull::new(alloc)?,
+        })
+    }
+
+    pub fn resource_assign_vma(&self, res: &PipeResource, address: u64) -> bool {
+        if let Some(resource_assign_vma) = self.screen().resource_assign_vma {
+            // Validate that we already acquired the vm range
+            if cfg!(debug_assertions) {
+                if let Some(address) = NonZeroU64::new(address) {
+                    debug_assert!(self
+                        .alloc_vm(address, NonZeroU64::new(1).unwrap())
+                        .is_none());
+                }
+            }
+            unsafe { resource_assign_vma(self.screen.as_ptr(), res.pipe(), address) }
+        } else {
+            false
+        }
+    }
+
     fn resource_create(&self, tmpl: &pipe_resource) -> Option<PipeResource> {
         PipeResource::new(
-            unsafe { (*self.screen).resource_create.unwrap()(self.screen, tmpl) },
+            unsafe { self.screen().resource_create.unwrap()(self.screen.as_ptr(), tmpl) },
             false,
         )
     }
@@ -112,19 +135,18 @@ impl PipeScreen {
         tmpl: &pipe_resource,
         mem: *mut c_void,
     ) -> Option<PipeResource> {
-        unsafe {
-            if let Some(func) = (*self.screen).resource_from_user_memory {
-                PipeResource::new(func(self.screen, tmpl, mem), true)
-            } else {
-                None
-            }
-        }
+        PipeResource::new(
+            unsafe { self.screen().resource_from_user_memory?(self.screen.as_ptr(), tmpl, mem) },
+            true,
+        )
     }
 
     pub fn resource_create_buffer(
         &self,
         size: u32,
         res_type: ResourceType,
+        pipe_bind: u32,
+        pipe_flags: u32,
     ) -> Option<PipeResource> {
         let mut tmpl = pipe_resource::default();
 
@@ -133,7 +155,8 @@ impl PipeScreen {
         tmpl.height0 = 1;
         tmpl.depth0 = 1;
         tmpl.array_size = 1;
-        tmpl.bind = PIPE_BIND_GLOBAL;
+        tmpl.bind = pipe_bind;
+        tmpl.flags = pipe_flags;
 
         res_type.apply(&mut tmpl);
 
@@ -144,6 +167,8 @@ impl PipeScreen {
         &self,
         size: u32,
         mem: *mut c_void,
+        pipe_bind: u32,
+        pipe_flags: u32,
     ) -> Option<PipeResource> {
         let mut tmpl = pipe_resource::default();
 
@@ -152,7 +177,8 @@ impl PipeScreen {
         tmpl.height0 = 1;
         tmpl.depth0 = 1;
         tmpl.array_size = 1;
-        tmpl.bind = PIPE_BIND_GLOBAL;
+        tmpl.bind = pipe_bind;
+        tmpl.flags = pipe_flags;
 
         self.resource_create_from_user(&tmpl, mem)
     }
@@ -166,6 +192,7 @@ impl PipeScreen {
         target: pipe_texture_target,
         format: pipe_format,
         res_type: ResourceType,
+        support_image: bool,
     ) -> Option<PipeResource> {
         let mut tmpl = pipe_resource::default();
 
@@ -175,7 +202,11 @@ impl PipeScreen {
         tmpl.height0 = height;
         tmpl.depth0 = depth;
         tmpl.array_size = array_size;
-        tmpl.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_SHADER_IMAGE;
+        tmpl.bind = PIPE_BIND_SAMPLER_VIEW;
+
+        if support_image {
+            tmpl.bind |= PIPE_BIND_SHADER_IMAGE;
+        }
 
         res_type.apply(&mut tmpl);
 
@@ -191,6 +222,7 @@ impl PipeScreen {
         target: pipe_texture_target,
         format: pipe_format,
         mem: *mut c_void,
+        support_image: bool,
     ) -> Option<PipeResource> {
         let mut tmpl = pipe_resource::default();
 
@@ -200,42 +232,142 @@ impl PipeScreen {
         tmpl.height0 = height;
         tmpl.depth0 = depth;
         tmpl.array_size = array_size;
-        tmpl.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_SHADER_IMAGE;
+        tmpl.bind = PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_LINEAR;
+
+        if support_image {
+            tmpl.bind |= PIPE_BIND_SHADER_IMAGE;
+        }
 
         self.resource_create_from_user(&tmpl, mem)
     }
 
-    pub fn param(&self, cap: pipe_cap) -> i32 {
-        unsafe { (*self.screen).get_param.unwrap()(self.screen, cap) }
-    }
+    pub fn resource_import_dmabuf(
+        &self,
+        handle: u32,
+        modifier: u64,
+        target: pipe_texture_target,
+        format: pipe_format,
+        stride: u32,
+        width: u32,
+        height: u16,
+        depth: u16,
+        array_size: u16,
+        support_image: bool,
+    ) -> Option<PipeResource> {
+        let mut tmpl = pipe_resource::default();
+        let mut handle = winsys_handle {
+            type_: WINSYS_HANDLE_TYPE_FD,
+            handle: handle,
+            modifier: modifier,
+            format: format as u64,
+            stride: stride,
+            ..Default::default()
+        };
 
-    pub fn shader_param(&self, t: pipe_shader_type, cap: pipe_shader_cap) -> i32 {
-        unsafe { (*self.screen).get_shader_param.unwrap()(self.screen, t, cap) }
-    }
+        tmpl.set_target(target);
+        tmpl.set_format(format);
+        tmpl.width0 = width;
+        tmpl.height0 = height;
+        tmpl.depth0 = depth;
+        tmpl.array_size = array_size;
 
-    fn compute_param_wrapped(&self, cap: pipe_compute_cap, ptr: *mut c_void) -> i32 {
-        let s = &mut unsafe { *self.screen };
+        if target == pipe_texture_target::PIPE_BUFFER {
+            tmpl.bind = PIPE_BIND_GLOBAL
+        } else {
+            tmpl.bind = PIPE_BIND_SAMPLER_VIEW;
+            if support_image {
+                tmpl.bind |= PIPE_BIND_SHADER_IMAGE;
+            }
+        }
+
         unsafe {
-            s.get_compute_param.unwrap()(self.screen, pipe_shader_ir::PIPE_SHADER_IR_NIR, cap, ptr)
+            PipeResource::new(
+                self.screen().resource_from_handle.unwrap()(
+                    self.screen.as_ptr(),
+                    &tmpl,
+                    &mut handle,
+                    0,
+                ),
+                false,
+            )
         }
     }
 
-    pub fn name(&self) -> String {
-        unsafe {
-            let s = *self.screen;
-            c_string_to_string(s.get_name.unwrap()(self.screen))
-        }
+    pub fn shader_caps(&self, t: pipe_shader_type) -> &pipe_shader_caps {
+        &self.screen().shader_caps[t as usize]
     }
 
-    pub fn device_vendor(&self) -> String {
+    pub fn compute_caps(&self) -> &pipe_compute_caps {
+        &self.screen().compute_caps
+    }
+
+    pub fn driver_name(&self) -> &CStr {
+        self.ldev.driver_name()
+    }
+
+    pub fn name(&self) -> &CStr {
+        unsafe { CStr::from_ptr(self.screen().get_name.unwrap()(self.screen.as_ptr())) }
+    }
+
+    pub fn device_node_mask(&self) -> Option<u32> {
+        unsafe { Some(self.screen().get_device_node_mask?(self.screen.as_ptr())) }
+    }
+
+    pub fn device_uuid(&self) -> Option<[c_uchar; UUID_SIZE]> {
+        let mut uuid = [0; UUID_SIZE];
+        let ptr = uuid.as_mut_ptr();
         unsafe {
-            let s = *self.screen;
-            c_string_to_string(s.get_device_vendor.unwrap()(self.screen))
+            self.screen().get_device_uuid?(self.screen.as_ptr(), ptr.cast());
+        }
+
+        Some(uuid)
+    }
+
+    pub fn device_luid(&self) -> Option<[c_uchar; LUID_SIZE]> {
+        let mut luid = [0; LUID_SIZE];
+        let ptr = luid.as_mut_ptr();
+        unsafe { self.screen().get_device_luid?(self.screen.as_ptr(), ptr.cast()) }
+
+        Some(luid)
+    }
+
+    pub fn device_vendor(&self) -> &CStr {
+        unsafe {
+            CStr::from_ptr(self.screen().get_device_vendor.unwrap()(
+                self.screen.as_ptr(),
+            ))
         }
     }
 
     pub fn device_type(&self) -> pipe_loader_device_type {
-        unsafe { *self.ldev.ldev }.type_
+        self.ldev.device_type()
+    }
+
+    pub fn driver_uuid(&self) -> Option<[c_schar; UUID_SIZE]> {
+        let mut uuid = [0; UUID_SIZE];
+        let ptr = uuid.as_mut_ptr();
+        unsafe {
+            self.screen().get_driver_uuid?(self.screen.as_ptr(), ptr.cast());
+        }
+
+        Some(uuid)
+    }
+
+    pub fn cl_cts_version(&self) -> &CStr {
+        unsafe {
+            let ptr = self
+                .screen()
+                .get_cl_cts_version
+                .map_or(ptr::null(), |get_cl_cts_version| {
+                    get_cl_cts_version(self.screen.as_ptr())
+                });
+            if ptr.is_null() {
+                // this string is good enough to pass the CTS
+                c"v0000-01-01-00"
+            } else {
+                CStr::from_ptr(ptr)
+            }
+        }
     }
 
     pub fn is_format_supported(
@@ -244,79 +376,111 @@ impl PipeScreen {
         target: pipe_texture_target,
         bindings: u32,
     ) -> bool {
-        let s = &mut unsafe { *self.screen };
-        unsafe { s.is_format_supported.unwrap()(self.screen, format, target, 0, 0, bindings) }
+        unsafe {
+            self.screen().is_format_supported.unwrap()(
+                self.screen.as_ptr(),
+                format,
+                target,
+                0,
+                0,
+                bindings,
+            )
+        }
+    }
+
+    pub fn get_timestamp(&self) -> u64 {
+        unsafe {
+            self.screen()
+                .get_timestamp
+                .unwrap_or(u_default_get_timestamp)(self.screen.as_ptr())
+        }
+    }
+
+    pub fn is_res_handle_supported(&self) -> bool {
+        self.screen().resource_from_handle.is_some() && self.screen().resource_get_handle.is_some()
+    }
+
+    pub fn is_fixed_address_supported(&self) -> bool {
+        self.screen().resource_get_address.is_some()
+    }
+
+    pub fn is_vm_supported(&self) -> bool {
+        self.screen().resource_assign_vma.is_some()
+            && self.screen().alloc_vm.is_some()
+            && self.screen().free_vm.is_some()
     }
 
     pub fn nir_shader_compiler_options(
         &self,
         shader: pipe_shader_type,
     ) -> *const nir_shader_compiler_options {
-        unsafe {
-            (*self.screen).get_compiler_options.unwrap()(
-                self.screen,
-                pipe_shader_ir::PIPE_SHADER_IR_NIR,
-                shader,
-            )
-            .cast()
-        }
+        unsafe { self.screen().get_compiler_options.unwrap()(self.screen.as_ptr(), shader) }
     }
 
     pub fn shader_cache(&self) -> Option<DiskCacheBorrowed> {
-        let s = &mut unsafe { *self.screen };
-
-        let ptr = if let Some(func) = s.get_disk_shader_cache {
-            unsafe { func(self.screen) }
-        } else {
-            ptr::null_mut()
-        };
+        let ptr = unsafe { self.screen().get_disk_shader_cache?(self.screen.as_ptr()) };
 
         DiskCacheBorrowed::from_ptr(ptr)
     }
 
-    pub fn finalize_nir(&self, nir: &NirShader) {
-        let s = &mut unsafe { *self.screen };
-        if let Some(func) = s.finalize_nir {
+    /// returns true if finalize_nir was called
+    pub fn finalize_nir(&self, nir: &NirShader) -> bool {
+        if let Some(func) = self.screen().finalize_nir {
             unsafe {
-                func(self.screen, nir.get_nir().cast());
+                func(self.screen.as_ptr(), nir.get_nir().cast());
             }
+            true
+        } else {
+            false
         }
     }
 
     pub(super) fn unref_fence(&self, mut fence: *mut pipe_fence_handle) {
         unsafe {
-            let s = &mut *self.screen;
-            s.fence_reference.unwrap()(s, &mut fence, ptr::null_mut());
+            self.screen().fence_reference.unwrap()(
+                self.screen.as_ptr(),
+                &mut fence,
+                ptr::null_mut(),
+            );
         }
     }
 
     pub(super) fn fence_finish(&self, fence: *mut pipe_fence_handle) {
         unsafe {
-            let s = &mut *self.screen;
-            s.fence_finish.unwrap()(s, ptr::null_mut(), fence, PIPE_TIMEOUT_INFINITE as u64);
+            self.screen().fence_finish.unwrap()(
+                self.screen.as_ptr(),
+                ptr::null_mut(),
+                fence,
+                OS_TIMEOUT_INFINITE as u64,
+            );
         }
+    }
+
+    pub fn query_memory_info(&self) -> Option<pipe_memory_info> {
+        let mut info = pipe_memory_info::default();
+        unsafe {
+            self.screen().query_memory_info?(self.screen.as_ptr(), &mut info);
+        }
+        Some(info)
     }
 }
 
 impl Drop for PipeScreen {
     fn drop(&mut self) {
-        unsafe {
-            (*self.screen).destroy.unwrap()(self.screen);
-        }
+        unsafe { self.screen().destroy.unwrap()(self.screen.as_ptr()) }
     }
 }
 
 fn has_required_cbs(screen: *mut pipe_screen) -> bool {
-    let s = unsafe { *screen };
-    s.context_create.is_some()
-        && s.destroy.is_some()
-        && s.fence_finish.is_some()
-        && s.fence_reference.is_some()
-        && s.get_compiler_options.is_some()
-        && s.get_compute_param.is_some()
-        && s.get_name.is_some()
-        && s.get_param.is_some()
-        && s.get_shader_param.is_some()
-        && s.is_format_supported.is_some()
-        && s.resource_create.is_some()
+    let screen = unsafe { *screen };
+    // Use '&' to evaluate all features and to not stop
+    // on first missing one to list all missing features.
+    has_required_feature!(screen, context_create)
+        & has_required_feature!(screen, destroy)
+        & has_required_feature!(screen, fence_finish)
+        & has_required_feature!(screen, fence_reference)
+        & has_required_feature!(screen, get_compiler_options)
+        & has_required_feature!(screen, get_name)
+        & has_required_feature!(screen, is_format_supported)
+        & has_required_feature!(screen, resource_create)
 }

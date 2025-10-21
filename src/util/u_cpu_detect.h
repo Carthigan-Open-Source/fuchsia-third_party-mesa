@@ -37,7 +37,6 @@
 
 #include <stdbool.h>
 
-#include "pipe/p_config.h"
 #include "util/macros.h"
 #include "util/u_atomic.h"
 #include "util/u_thread.h"
@@ -49,18 +48,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-enum cpu_family {
-   CPU_UNKNOWN,
-
-   CPU_AMD_ZEN1_ZEN2,
-   CPU_AMD_ZEN_HYGON,
-   CPU_AMD_ZEN3,
-   CPU_AMD_ZEN_NEXT,
-   CPU_AMD_LAST,
-
-   CPU_S390X,
-};
 
 typedef uint32_t util_affinity_mask[UTIL_MAX_CPUS / 32];
 
@@ -82,16 +69,10 @@ struct util_cpu_caps_t {
     */
    int16_t max_cpus;
 
-   enum cpu_family family;
-
    /* Feature flags */
    int x86_cpu_type;
    unsigned cacheline;
 
-   unsigned has_intel:1;
-   unsigned has_tsc:1;
-   unsigned has_mmx:1;
-   unsigned has_mmx2:1;
    unsigned has_sse:1;
    unsigned has_sse2:1;
    unsigned has_sse3:1;
@@ -103,14 +84,13 @@ struct util_cpu_caps_t {
    unsigned has_avx2:1;
    unsigned has_f16c:1;
    unsigned has_fma:1;
-   unsigned has_3dnow:1;
-   unsigned has_3dnow_ext:1;
-   unsigned has_xop:1;
    unsigned has_altivec:1;
    unsigned has_vsx:1;
    unsigned has_daz:1;
    unsigned has_neon:1;
    unsigned has_msa:1;
+   unsigned has_lsx:1;
+   unsigned has_lasx:1;
 
    unsigned has_avx512f:1;
    unsigned has_avx512dq:1;
@@ -122,13 +102,26 @@ struct util_cpu_caps_t {
    unsigned has_avx512vl:1;
    unsigned has_avx512vbmi:1;
 
+   unsigned has_clflushopt:1;
+
    unsigned num_L3_caches;
    unsigned num_cpu_mask_bits;
    unsigned max_vector_bits;
 
    uint16_t cpu_to_L3[UTIL_MAX_CPUS];
+
    /* Affinity masks for each L3 cache. */
    util_affinity_mask *L3_affinity_mask;
+   /**
+    * number of "big" CPUs in big.LITTLE configuration
+    * 
+    * a "big" CPU is defined as anything with >= 50% the capacity of the largest CPU,
+    * useful for drivers determining how many and what kinds of threads to use
+    * example: 1x prime + 3x big + 4x little = 4x "big" cores
+    * 
+    * A value of zero indicates that CPUs are homogeneous.
+    */
+   int16_t nr_big_cpus;
 };
 
 struct _util_cpu_caps_state_t {

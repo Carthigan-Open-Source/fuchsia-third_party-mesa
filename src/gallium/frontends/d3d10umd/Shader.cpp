@@ -50,7 +50,7 @@
  *
  * CreateEmptyShader --
  *
- *    Update the driver's currently bound constant buffers.
+ *    The CreateEmptyShader function creates a empty shader.
  *
  * ----------------------------------------------------------------------
  */
@@ -110,9 +110,9 @@ CreateEmptyShader(Device *pDevice,
 /*
  * ----------------------------------------------------------------------
  *
- * CreateEmptyShader --
+ * DeleteEmptyShader --
  *
- *    Update the driver's currently bound constant buffers.
+ *    The DeleteEmptyShader function delete a empty shader.
  *
  * ----------------------------------------------------------------------
  */
@@ -174,7 +174,7 @@ SetConstantBuffers(enum pipe_shader_type shader_type,    // IN
       pipe->set_constant_buffer(pipe,
                                 shader_type,
                                 StartBuffer + i,
-                                FALSE,
+                                false,
                                 &cb);
    }
 }
@@ -213,9 +213,9 @@ SetSamplers(enum pipe_shader_type shader_type,     // IN
 /*
  * ----------------------------------------------------------------------
  *
- * SetSamplers --
+ * SetShaderResources --
  *
- *    Update the driver's currently bound sampler state.
+ *    Update the driver's currently shader resources.
  *
  * ----------------------------------------------------------------------
  */
@@ -240,7 +240,7 @@ SetShaderResources(enum pipe_shader_type shader_type,                  // IN
          sampler_views[Offset + i] = sampler_view;
       } else {
          if (sampler_view) {
-            LOG_UNSUPPORTED(TRUE);
+            LOG_UNSUPPORTED(true);
             break;
          }
       }
@@ -251,7 +251,7 @@ SetShaderResources(enum pipe_shader_type shader_type,                  // IN
     * probably think about not updating all always... It should just work.
     */
    pipe->set_sampler_views(pipe, shader_type, 0, PIPE_MAX_SHADER_SAMPLER_VIEWS,
-                           0, false, sampler_views);
+                           0, sampler_views);
 }
 
 
@@ -545,7 +545,7 @@ CreateVertexShader(D3D10DDI_HDEVICE hDevice,                                  //
    Shader *pShader = CastShader(hShader);
 
    pShader->type = PIPE_SHADER_VERTEX;
-   pShader->output_resolved = TRUE;
+   pShader->output_resolved = true;
 
    memset(&pShader->state, 0, sizeof pShader->state);
    pShader->state.tokens = Shader_tgsi_translate(pCode, pShader->output_mapping);
@@ -681,7 +681,7 @@ CreateGeometryShader(D3D10DDI_HDEVICE hDevice,                                //
    Shader *pShader = CastShader(hShader);
 
    pShader->type = PIPE_SHADER_GEOMETRY;
-   pShader->output_resolved = TRUE;
+   pShader->output_resolved = true;
 
    memset(&pShader->state, 0, sizeof pShader->state);
    pShader->state.tokens = Shader_tgsi_translate(pShaderCode, pShader->output_mapping);
@@ -842,7 +842,7 @@ CreateGeometryShaderWithStreamOutput(
    Shader *pShader = CastShader(hShader);
    int total_components[PIPE_MAX_SO_BUFFERS] = {0};
    unsigned num_holes = 0;
-   boolean all_slot_zero = TRUE;
+   bool all_slot_zero = true;
 
    pShader->type = PIPE_SHADER_GEOMETRY;
 
@@ -889,7 +889,7 @@ CreateGeometryShaderWithStreamOutput(
          pShader->state.stream_output.output[idx].dst_offset =
             total_components[pOutputStreamDecl->OutputSlot];
          if (pOutputStreamDecl->OutputSlot != 0)
-            all_slot_zero = FALSE;
+            all_slot_zero = false;
       }
       total_components[pOutputStreamDecl->OutputSlot] += num_components;
    }
@@ -968,7 +968,7 @@ SoSetTargets(D3D10DDI_HDEVICE hDevice,                                     // IN
    }
 
    pipe->set_stream_output_targets(pipe, SOTargets, pDevice->so_targets,
-                                   pOffsets);
+                                   pOffsets, MESA_PRIM_UNKNOWN);
 }
 
 
@@ -997,7 +997,7 @@ CreatePixelShader(D3D10DDI_HDEVICE hDevice,                                // IN
    Shader *pShader = CastShader(hShader);
 
    pShader->type = PIPE_SHADER_FRAGMENT;
-   pShader->output_resolved = TRUE;
+   pShader->output_resolved = true;
 
    memset(&pShader->state, 0, sizeof pShader->state);
    pShader->state.tokens = Shader_tgsi_translate(pShaderCode,
@@ -1156,9 +1156,9 @@ CalcPrivateShaderResourceViewSize(
 /*
  * ----------------------------------------------------------------------
  *
- * CalcPrivateShaderResourceViewSize --
+ * CalcPrivateShaderResourceViewSize1 --
  *
- *    The CalcPrivateShaderResourceViewSize function determines the size
+ *    The CalcPrivateShaderResourceViewSize1 function determines the size
  *    of the usermode display driver's private region of memory
  *    (that is, the size of internal driver structures, not the size of
  *    the resource video memory) for a shader resource view.
@@ -1203,7 +1203,7 @@ CreateShaderResourceView(
    struct pipe_sampler_view desc;
    memset(&desc, 0, sizeof desc);
    resource = CastPipeResource(pCreateSRView->hDrvResource);
-   format = FormatTranslate(pCreateSRView->Format, FALSE);
+   format = FormatTranslate(pCreateSRView->Format, false);
 
    u_sampler_view_default_template(&desc,
                                    resource,
@@ -1260,7 +1260,7 @@ CreateShaderResourceView(
  *
  * CreateShaderResourceView1 --
  *
- *    The CreateShaderResourceView function creates a shader
+ *    The CreateShaderResourceView1 function creates a shader
  *    resource view.
  *
  * ----------------------------------------------------------------------
@@ -1283,7 +1283,7 @@ CreateShaderResourceView1(
    struct pipe_sampler_view desc;
    memset(&desc, 0, sizeof desc);
    resource = CastPipeResource(pCreateSRView->hDrvResource);
-   format = FormatTranslate(pCreateSRView->Format, FALSE);
+   format = FormatTranslate(pCreateSRView->Format, false);
 
    u_sampler_view_default_template(&desc,
                                    resource,
@@ -1358,7 +1358,11 @@ DestroyShaderResourceView(D3D10DDI_HDEVICE hDevice,                           //
 
    ShaderResourceView *pSRView = CastShaderResourceView(hShaderResourceView);
 
-   pipe_sampler_view_reference(&pSRView->handle, NULL);
+   Device *pDevice = CastDevice(hDevice);
+   struct pipe_context *pipe = pDevice->pipe;
+
+   pipe->sampler_view_release(pipe, pSRView->handle);
+   pSRView->handle = NULL;
 }
 
 

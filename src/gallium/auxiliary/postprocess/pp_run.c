@@ -34,6 +34,7 @@
 #include "util/u_sampler.h"
 
 #include "tgsi/tgsi_parse.h"
+#include "tgsi/tgsi_text.h"
 
 
 void
@@ -61,7 +62,7 @@ pp_blit(struct pipe_context *pipe,
    blit.src.box.depth = 1;
 
    blit.dst.resource = dst->texture;
-   blit.dst.level = dst->u.tex.level;
+   blit.dst.level = dst->level;
    blit.dst.format = dst->format;
    blit.dst.box.x = dstX0;
    blit.dst.box.y = dstY0;
@@ -109,7 +110,7 @@ pp_run(struct pp_queue_t *ppq, struct pipe_resource *in,
 
 
       pp_blit(ppq->p->pipe, in, 0, 0,
-              w, h, 0, ppq->tmps[0],
+              w, h, 0, &ppq->tmps[0],
               0, 0, w, h);
 
       in = ppq->tmp[0];
@@ -138,11 +139,11 @@ pp_run(struct pp_queue_t *ppq, struct pipe_resource *in,
    /* set default state */
    cso_set_sample_mask(cso, ~0);
    cso_set_min_samples(cso, 1);
-   cso_set_stream_outputs(cso, 0, NULL, NULL);
+   cso_set_stream_outputs(cso, 0, NULL, NULL, 0);
    cso_set_tessctrl_shader_handle(cso, NULL);
    cso_set_tesseval_shader_handle(cso, NULL);
    cso_set_geometry_shader_handle(cso, NULL);
-   cso_set_render_condition(cso, NULL, FALSE, 0);
+   cso_set_render_condition(cso, NULL, false, 0);
 
    // Kept only for this frame.
    pipe_resource_reference(&ppq->depth, indepth);
@@ -187,16 +188,15 @@ pp_run(struct pp_queue_t *ppq, struct pipe_resource *in,
    cso_restore_state(cso, CSO_UNBIND_FS_SAMPLERVIEWS |
                           CSO_UNBIND_FS_IMAGE0 |
                           CSO_UNBIND_VS_CONSTANTS |
-                          CSO_UNBIND_FS_CONSTANTS |
-                          CSO_UNBIND_VERTEX_BUFFER0);
+                          CSO_UNBIND_FS_CONSTANTS);
 
    /* restore states not restored by cso */
    if (ppq->p->st) {
-      ppq->p->st->invalidate_state(ppq->p->st,
-                                   ST_INVALIDATE_FS_SAMPLER_VIEWS |
-                                   ST_INVALIDATE_FS_CONSTBUF0 |
-                                   ST_INVALIDATE_VS_CONSTBUF0 |
-                                   ST_INVALIDATE_VERTEX_BUFFERS);
+      ppq->p->st_invalidate_state(ppq->p->st,
+                                  ST_INVALIDATE_FS_SAMPLER_VIEWS |
+                                  ST_INVALIDATE_FS_CONSTBUF0 |
+                                  ST_INVALIDATE_VS_CONSTBUF0 |
+                                  ST_INVALIDATE_VERTEX_BUFFERS);
    }
 
    pipe_resource_reference(&ppq->depth, NULL);
@@ -223,15 +223,15 @@ pp_filter_setup_out(struct pp_program *p, struct pipe_resource *out)
 {
    p->surf.format = out->format;
 
-   p->framebuffer.cbufs[0] = p->pipe->create_surface(p->pipe, out, &p->surf);
+   p->framebuffer.cbufs[0] = p->surf;
+   p->framebuffer.cbufs[0].texture = out;
 }
 
 /** Clean up the input and output set with the above. */
 void
 pp_filter_end_pass(struct pp_program *p)
 {
-   pipe_surface_reference(&p->framebuffer.cbufs[0], NULL);
-   pipe_sampler_view_reference(&p->view, NULL);
+   pipe_sampler_view_release_ptr(&p->view);
 }
 
 /**
@@ -258,7 +258,7 @@ pp_tgsi_to_state(struct pipe_context *pipe, const char *text, bool isvs,
       return NULL;
    }
 
-   if (tgsi_text_translate(text, tokens, PP_MAX_TOKENS) == FALSE) {
+   if (tgsi_text_translate(text, tokens, PP_MAX_TOKENS) == false) {
       _debug_printf("pp: Failed to translate a shader for %s\n", name);
       return NULL;
    }
@@ -292,8 +292,8 @@ pp_filter_misc_state(struct pp_program *p)
 void
 pp_filter_draw(struct pp_program *p)
 {
-   util_draw_vertex_buffer(p->pipe, p->cso, p->vbuf, 0, 0,
-                           PIPE_PRIM_QUADS, 4, 2);
+   util_draw_vertex_buffer(p->pipe, p->cso, p->vbuf, 0, false,
+                           MESA_PRIM_QUADS, 4, 2);
 }
 
 /** Set the framebuffer as active. */

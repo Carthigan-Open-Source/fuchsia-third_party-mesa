@@ -25,7 +25,7 @@
  *    Chia-I Wu <olv@lunarg.com>
  */
 
-#include <GL/internal/dri_interface.h>
+#include "mesa_interface.h"
 #include "main/errors.h"
 #include "main/texobj.h"
 #include "main/teximage.h"
@@ -48,6 +48,13 @@ is_format_supported(struct pipe_screen *screen, enum pipe_format format,
    bool supported = screen->is_format_supported(screen, format, PIPE_TEXTURE_2D,
                                                 nr_samples, nr_storage_samples,
                                                 usage);
+
+   if (!supported && (usage & PIPE_BIND_SAMPLER_VIEW)) {
+      supported = screen->is_format_supported(screen, format, PIPE_TEXTURE_2D,
+                                              nr_samples, nr_storage_samples,
+                                              usage | PIPE_BIND_SAMPLER_VIEW_SUBOPTIMAL);
+   }
+
    *native_supported = supported;
 
    /* for sampling, some formats can be emulated.. it doesn't matter that
@@ -63,6 +70,8 @@ is_format_supported(struct pipe_screen *screen, enum pipe_format format,
                                                  nr_storage_samples, usage);
          break;
       case PIPE_FORMAT_NV12:
+      case PIPE_FORMAT_NV21:
+      case PIPE_FORMAT_NV16:
          supported = screen->is_format_supported(screen, PIPE_FORMAT_R8_UNORM,
                                                  PIPE_TEXTURE_2D, nr_samples,
                                                  nr_storage_samples, usage) &&
@@ -73,10 +82,24 @@ is_format_supported(struct pipe_screen *screen, enum pipe_format format,
       case PIPE_FORMAT_P010:
       case PIPE_FORMAT_P012:
       case PIPE_FORMAT_P016:
+      case PIPE_FORMAT_P030:
          supported = screen->is_format_supported(screen, PIPE_FORMAT_R16_UNORM,
                                                  PIPE_TEXTURE_2D, nr_samples,
                                                  nr_storage_samples, usage) &&
                      screen->is_format_supported(screen, PIPE_FORMAT_R16G16_UNORM,
+                                                 PIPE_TEXTURE_2D, nr_samples,
+                                                 nr_storage_samples, usage);
+         break;
+      case PIPE_FORMAT_Y10X6_U10X6_V10X6_420_UNORM:
+      case PIPE_FORMAT_Y10X6_U10X6_V10X6_422_UNORM:
+      case PIPE_FORMAT_Y10X6_U10X6_V10X6_444_UNORM:
+      case PIPE_FORMAT_Y12X4_U12X4_V12X4_420_UNORM:
+      case PIPE_FORMAT_Y12X4_U12X4_V12X4_422_UNORM:
+      case PIPE_FORMAT_Y12X4_U12X4_V12X4_444_UNORM:
+      case PIPE_FORMAT_Y16_U16_V16_420_UNORM:
+      case PIPE_FORMAT_Y16_U16_V16_422_UNORM:
+      case PIPE_FORMAT_Y16_U16_V16_444_UNORM:
+         supported = screen->is_format_supported(screen, PIPE_FORMAT_R16_UNORM,
                                                  PIPE_TEXTURE_2D, nr_samples,
                                                  nr_storage_samples, usage);
          break;
@@ -112,8 +135,30 @@ is_format_supported(struct pipe_screen *screen, enum pipe_format format,
                                                   PIPE_TEXTURE_2D, nr_samples,
                                                   nr_storage_samples, usage));
          break;
+      case PIPE_FORMAT_YVYU:
+         supported = screen->is_format_supported(screen, PIPE_FORMAT_R8B8_R8G8_UNORM,
+                                                 PIPE_TEXTURE_2D, nr_samples,
+                                                 nr_storage_samples, usage) ||
+                     (screen->is_format_supported(screen, PIPE_FORMAT_RG88_UNORM,
+                                                  PIPE_TEXTURE_2D, nr_samples,
+                                                  nr_storage_samples, usage) &&
+                      screen->is_format_supported(screen, PIPE_FORMAT_BGRA8888_UNORM,
+                                                  PIPE_TEXTURE_2D, nr_samples,
+                                                  nr_storage_samples, usage));
+         break;
       case PIPE_FORMAT_UYVY:
          supported = screen->is_format_supported(screen, PIPE_FORMAT_G8R8_B8R8_UNORM,
+                                                 PIPE_TEXTURE_2D, nr_samples,
+                                                 nr_storage_samples, usage) ||
+                     (screen->is_format_supported(screen, PIPE_FORMAT_RG88_UNORM,
+                                                  PIPE_TEXTURE_2D, nr_samples,
+                                                  nr_storage_samples, usage) &&
+                      screen->is_format_supported(screen, PIPE_FORMAT_RGBA8888_UNORM,
+                                                  PIPE_TEXTURE_2D, nr_samples,
+                                                  nr_storage_samples, usage));
+         break;
+      case PIPE_FORMAT_VYUY:
+         supported = screen->is_format_supported(screen, PIPE_FORMAT_B8R8_G8R8_UNORM,
                                                  PIPE_TEXTURE_2D, nr_samples,
                                                  nr_storage_samples, usage) ||
                      (screen->is_format_supported(screen, PIPE_FORMAT_RG88_UNORM,
@@ -142,7 +187,7 @@ is_format_supported(struct pipe_screen *screen, enum pipe_format format,
 }
 
 static bool
-is_nv12_as_r8_g8b8_supported(struct pipe_screen *screen, struct st_egl_image *out,
+is_fmt_as_r8_g8b8_supported(struct pipe_screen *screen, struct st_egl_image *out,
                              unsigned usage, bool *native_supported)
 {
    if (out->format == PIPE_FORMAT_NV12 &&
@@ -156,40 +201,164 @@ is_nv12_as_r8_g8b8_supported(struct pipe_screen *screen, struct st_egl_image *ou
       return true;
    }
 
+   if (out->format == PIPE_FORMAT_NV21 &&
+       out->texture->format == PIPE_FORMAT_R8_B8G8_420_UNORM &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R8_B8G8_420_UNORM,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+   if (out->format == PIPE_FORMAT_NV16 &&
+       out->texture->format == PIPE_FORMAT_R8_G8B8_422_UNORM &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R8_G8B8_422_UNORM,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+
    return false;
 }
 
+static bool
+is_fmt_as_r10_g10b10_supported(struct pipe_screen *screen, struct st_egl_image *out,
+                             unsigned usage, bool *native_supported)
+{
+   if (out->format == PIPE_FORMAT_NV15 &&
+       out->texture->format == PIPE_FORMAT_R10_G10B10_420_UNORM &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R10_G10B10_420_UNORM,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+   if (out->format == PIPE_FORMAT_NV20 &&
+       out->texture->format == PIPE_FORMAT_R10_G10B10_422_UNORM &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R10_G10B10_422_UNORM,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+   return false;
+}
+
+static bool
+is_yuv420_as_r8g8b8_supported(struct pipe_screen *screen,
+                              struct st_egl_image *out,
+                              unsigned usage, bool *native_supported)
+{
+   if (out->format == PIPE_FORMAT_Y8U8V8_420_UNORM_PACKED &&
+       out->texture->format == PIPE_FORMAT_R8G8B8_420_UNORM_PACKED &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R8G8B8_420_UNORM_PACKED,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+   return false;
+}
+
+static bool
+is_yuv420_as_r10g10b10_supported(struct pipe_screen *screen,
+                                 struct st_egl_image *out,
+                                 unsigned usage, bool *native_supported)
+{
+   if (out->format == PIPE_FORMAT_Y10U10V10_420_UNORM_PACKED &&
+       out->texture->format == PIPE_FORMAT_R10G10B10_420_UNORM_PACKED &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R10G10B10_420_UNORM_PACKED,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+   return false;
+}
+
+static bool
+is_i420_as_r8_g8_b8_420_supported(struct pipe_screen *screen,
+                                  struct st_egl_image *out,
+                                  unsigned usage, bool *native_supported)
+{
+   if (out->format == PIPE_FORMAT_IYUV &&
+       out->texture->format == PIPE_FORMAT_R8_G8_B8_420_UNORM &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R8_G8_B8_420_UNORM,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+
+   if (out->format == PIPE_FORMAT_IYUV &&
+       out->texture->format == PIPE_FORMAT_R8_B8_G8_420_UNORM &&
+       screen->is_format_supported(screen, PIPE_FORMAT_R8_B8_G8_420_UNORM,
+                                   PIPE_TEXTURE_2D,
+                                   out->texture->nr_samples,
+                                   out->texture->nr_storage_samples,
+                                   usage)) {
+      *native_supported = false;
+      return true;
+   }
+
+   return false;
+}
 
 /**
  * Return the gallium texture of an EGLImage.
  */
 bool
 st_get_egl_image(struct gl_context *ctx, GLeglImageOES image_handle,
-                 unsigned usage, const char *error, struct st_egl_image *out,
-                 bool *native_supported)
+                 unsigned usage, bool tex_compression, const char *error,
+                 struct st_egl_image *out, bool *native_supported)
 {
    struct st_context *st = st_context(ctx);
    struct pipe_screen *screen = st->screen;
-   struct st_manager *smapi =
-      (struct st_manager *) st->iface.st_context_private;
+   struct pipe_frontend_screen *fscreen = st->frontend_screen;
 
-   if (!smapi || !smapi->get_egl_image)
+   if (!fscreen || !fscreen->get_egl_image)
       return false;
 
    memset(out, 0, sizeof(*out));
-   if (!smapi->get_egl_image(smapi, (void *) image_handle, out)) {
+   if (!fscreen->get_egl_image(fscreen, (void *) image_handle, out)) {
       /* image_handle does not refer to a valid EGL image object */
       _mesa_error(ctx, GL_INVALID_VALUE, "%s(image handle not found)", error);
       return false;
    }
 
-   if (!is_nv12_as_r8_g8b8_supported(screen, out, usage, native_supported) &&
+   if (!is_fmt_as_r8_g8b8_supported(screen, out, usage, native_supported) &&
+       !is_fmt_as_r10_g10b10_supported(screen, out, usage, native_supported) &&
+       !is_i420_as_r8_g8_b8_420_supported(screen, out, usage, native_supported) &&
+       !is_yuv420_as_r8g8b8_supported(screen, out, usage, native_supported) &&
+       !is_yuv420_as_r10g10b10_supported(screen, out, usage, native_supported) &&
        !is_format_supported(screen, out->format, out->texture->nr_samples,
                             out->texture->nr_storage_samples, usage,
                             native_supported)) {
       /* unable to specify a texture object using the specified EGL image */
       pipe_resource_reference(&out->texture, NULL);
       _mesa_error(ctx, GL_INVALID_OPERATION, "%s(format not supported)", error);
+      return false;
+   }
+
+   if (out->texture->compression_rate != PIPE_COMPRESSION_FIXED_RATE_NONE &&
+       !tex_compression) {
+      /* texture is fixed-rate compressed but a uncompressed one is expected */
+      pipe_resource_reference(&out->texture, NULL);
+      _mesa_error(ctx, GL_INVALID_OPERATION, "%s(fixed-rate compression not enabled)", error);
       return false;
    }
 
@@ -235,29 +404,22 @@ st_egl_image_target_renderbuffer_storage(struct gl_context *ctx,
    struct st_egl_image stimg;
    bool native_supported;
 
-   if (st_get_egl_image(ctx, image_handle, PIPE_BIND_RENDER_TARGET,
+   if (st_get_egl_image(ctx, image_handle, PIPE_BIND_RENDER_TARGET, false,
                         "glEGLImageTargetRenderbufferStorage",
                         &stimg, &native_supported)) {
-      struct pipe_context *pipe = st_context(ctx)->pipe;
-      struct pipe_surface *ps, surf_tmpl;
+      struct pipe_surface surf_tmpl;
 
       u_surface_default_template(&surf_tmpl, stimg.texture);
-      surf_tmpl.format = stimg.format;
-      surf_tmpl.u.tex.level = stimg.level;
-      surf_tmpl.u.tex.first_layer = stimg.layer;
-      surf_tmpl.u.tex.last_layer = stimg.layer;
-      ps = pipe->create_surface(pipe, stimg.texture, &surf_tmpl);
-      pipe_resource_reference(&stimg.texture, NULL);
+      surf_tmpl.level = stimg.level;
+      surf_tmpl.first_layer = stimg.layer;
+      surf_tmpl.last_layer = stimg.layer;
 
-      if (!ps)
-         return;
-
-      rb->Format = st_pipe_format_to_mesa_format(ps->format);
-      rb->_BaseFormat = st_pipe_format_to_base_format(ps->format);
+      rb->Format = st_pipe_format_to_mesa_format(surf_tmpl.format);
+      rb->_BaseFormat = st_pipe_format_to_base_format(surf_tmpl.format);
       rb->InternalFormat = rb->_BaseFormat;
 
-      st_set_ws_renderbuffer_surface(rb, ps);
-      pipe_surface_reference(&ps, NULL);
+      st_set_ws_renderbuffer_surface(rb, &surf_tmpl);
+      pipe_resource_reference(&stimg.texture, NULL);
    }
 }
 
@@ -300,8 +462,20 @@ st_bind_egl_image(struct gl_context *ctx,
     */
    if (!native_supported) {
       switch (stimg->format) {
+      case PIPE_FORMAT_Y8U8V8_420_UNORM_PACKED:
+         assert(stimg->texture->format == PIPE_FORMAT_R8G8B8_420_UNORM_PACKED);
+         texFormat = MESA_FORMAT_R8G8B8X8_UNORM;
+         texObj->RequiredTextureImageUnits = 1;
+         break;
+      case PIPE_FORMAT_Y10U10V10_420_UNORM_PACKED:
+         assert(stimg->texture->format == PIPE_FORMAT_R10G10B10_420_UNORM_PACKED);
+         texFormat = MESA_FORMAT_R10G10B10X2_UNORM;
+         texObj->RequiredTextureImageUnits = 1;
+         break;
       case PIPE_FORMAT_NV12:
-         if (stimg->texture->format == PIPE_FORMAT_R8_G8B8_420_UNORM) {
+      case PIPE_FORMAT_NV21:
+         if (stimg->texture->format == PIPE_FORMAT_R8_G8B8_420_UNORM ||
+             stimg->texture->format == PIPE_FORMAT_R8_B8G8_420_UNORM) {
             texFormat = MESA_FORMAT_R8G8B8X8_UNORM;
             texObj->RequiredTextureImageUnits = 1;
          } else {
@@ -309,9 +483,36 @@ st_bind_egl_image(struct gl_context *ctx,
             texObj->RequiredTextureImageUnits = 2;
          }
          break;
+      case PIPE_FORMAT_NV16:
+         if (stimg->texture->format == PIPE_FORMAT_R8_G8B8_422_UNORM ||
+             stimg->texture->format == PIPE_FORMAT_R8_B8G8_422_UNORM) {
+            texFormat = MESA_FORMAT_R8G8B8X8_UNORM;
+            texObj->RequiredTextureImageUnits = 1;
+         } else {
+            texFormat = MESA_FORMAT_R_UNORM8;
+            texObj->RequiredTextureImageUnits = 2;
+         }
+         break;
+      case PIPE_FORMAT_NV15:
+         if (stimg->texture->format == PIPE_FORMAT_R10_G10B10_420_UNORM) {
+            texFormat = MESA_FORMAT_R10G10B10X2_UNORM;
+            texObj->RequiredTextureImageUnits = 1;
+         } else {
+            unreachable("NV15 emulation requires R10_G10B10_420_UNORM support");
+         }
+         break;
+      case PIPE_FORMAT_NV20:
+         if (stimg->texture->format == PIPE_FORMAT_R10_G10B10_422_UNORM) {
+            texFormat = MESA_FORMAT_R10G10B10X2_UNORM;
+            texObj->RequiredTextureImageUnits = 1;
+         } else {
+            unreachable("NV20 emulation requires R10_G10B10_422_UNORM support");
+         }
+         break;
       case PIPE_FORMAT_P010:
       case PIPE_FORMAT_P012:
       case PIPE_FORMAT_P016:
+      case PIPE_FORMAT_P030:
          texFormat = MESA_FORMAT_R_UNORM16;
          texObj->RequiredTextureImageUnits = 2;
          break;
@@ -333,16 +534,42 @@ st_bind_egl_image(struct gl_context *ctx,
          texObj->RequiredTextureImageUnits = 1;
          break;
       case PIPE_FORMAT_IYUV:
-         texFormat = MESA_FORMAT_R_UNORM8;
+         if (stimg->texture->format == PIPE_FORMAT_R8_G8_B8_420_UNORM ||
+             stimg->texture->format == PIPE_FORMAT_R8_B8_G8_420_UNORM) {
+            texFormat = MESA_FORMAT_R8G8B8X8_UNORM;
+            texObj->RequiredTextureImageUnits = 1;
+         } else {
+            texFormat = MESA_FORMAT_R_UNORM8;
+            texObj->RequiredTextureImageUnits = 3;
+         }
+         break;
+      case PIPE_FORMAT_Y10X6_U10X6_V10X6_420_UNORM:
+      case PIPE_FORMAT_Y10X6_U10X6_V10X6_422_UNORM:
+      case PIPE_FORMAT_Y10X6_U10X6_V10X6_444_UNORM:
+      case PIPE_FORMAT_Y12X4_U12X4_V12X4_420_UNORM:
+      case PIPE_FORMAT_Y12X4_U12X4_V12X4_422_UNORM:
+      case PIPE_FORMAT_Y12X4_U12X4_V12X4_444_UNORM:
+      case PIPE_FORMAT_Y16_U16_V16_420_UNORM:
+      case PIPE_FORMAT_Y16_U16_V16_422_UNORM:
+      case PIPE_FORMAT_Y16_U16_V16_444_UNORM:
+         texFormat = MESA_FORMAT_R_UNORM16;
          texObj->RequiredTextureImageUnits = 3;
          break;
       case PIPE_FORMAT_YUYV:
+      case PIPE_FORMAT_YVYU:
       case PIPE_FORMAT_UYVY:
+      case PIPE_FORMAT_VYUY:
          if (stimg->texture->format == PIPE_FORMAT_R8G8_R8B8_UNORM) {
             texFormat = MESA_FORMAT_RG_RB_UNORM8;
             texObj->RequiredTextureImageUnits = 1;
+         } else if (stimg->texture->format == PIPE_FORMAT_R8B8_R8G8_UNORM) {
+            texFormat = MESA_FORMAT_RB_RG_UNORM8;
+            texObj->RequiredTextureImageUnits = 1;
          } else if (stimg->texture->format == PIPE_FORMAT_G8R8_B8R8_UNORM) {
             texFormat = MESA_FORMAT_GR_BR_UNORM8;
+            texObj->RequiredTextureImageUnits = 1;
+         } else if (stimg->texture->format == PIPE_FORMAT_B8R8_G8R8_UNORM) {
+            texFormat = MESA_FORMAT_BR_GR_UNORM8;
             texObj->RequiredTextureImageUnits = 1;
          } else {
             texFormat = MESA_FORMAT_RG_UNORM8;
@@ -364,6 +591,7 @@ st_bind_egl_image(struct gl_context *ctx,
       }
    } else {
       texFormat = st_pipe_format_to_mesa_format(stimg->format);
+
       /* Use previously derived internalformat as specified by
        * EXT_EGL_image_storage.
        */
@@ -409,6 +637,8 @@ st_bind_egl_image(struct gl_context *ctx,
    if (stimg->yuv_range == __DRI_YUV_FULL_RANGE)
       texObj->yuv_full_range = true;
 
+   texObj->CompressionRate = stimg->texture->compression_rate;
+
    texObj->level_override = stimg->level;
    texObj->layer_override = stimg->layer;
    _mesa_update_texture_object_swizzle(ctx, texObj);
@@ -416,20 +646,11 @@ st_bind_egl_image(struct gl_context *ctx,
    _mesa_dirty_texobj(ctx, texObj);
 }
 
-static GLboolean
+bool
 st_validate_egl_image(struct gl_context *ctx, GLeglImageOES image_handle)
 {
    struct st_context *st = st_context(ctx);
-   struct st_manager *smapi =
-      (struct st_manager *) st->iface.st_context_private;
+   struct pipe_frontend_screen *fscreen = st->frontend_screen;
 
-   return smapi->validate_egl_image(smapi, (void *)image_handle);
-}
-
-void
-st_init_eglimage_functions(struct dd_function_table *functions,
-                           bool has_egl_image_validate)
-{
-   if (has_egl_image_validate)
-      functions->ValidateEGLImage = st_validate_egl_image;
+   return fscreen->validate_egl_image(fscreen, (void *)image_handle);
 }

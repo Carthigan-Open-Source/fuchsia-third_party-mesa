@@ -35,6 +35,8 @@
 #include "draw_private.h"
 #include "draw_vertex.h"
 
+#include "tgsi/tgsi_scan.h"
+
 
 struct draw_context;
 struct pipe_shader_state;
@@ -79,12 +81,12 @@ struct draw_vs_variant {
                       unsigned stride,
                       unsigned max_stride);
 
-   void (PIPE_CDECL *run_linear)(struct draw_vs_variant *shader,
+   void (UTIL_CDECL *run_linear)(struct draw_vs_variant *shader,
                                  unsigned start,
                                  unsigned count,
                                  void *output_buffer);
 
-   void (PIPE_CDECL *run_elts)(struct draw_vs_variant *shader,
+   void (UTIL_CDECL *run_elts)(struct draw_vs_variant *shader,
                                const unsigned *elts,
                                unsigned count,
                                void *output_buffer);
@@ -129,8 +131,7 @@ struct draw_vertex_shader {
    void (*run_linear)(struct draw_vertex_shader *shader,
                       const float (*input)[4],
                       float (*output)[4],
-                      const void *constants[PIPE_MAX_CONSTANT_BUFFERS],
-                      const unsigned const_size[PIPE_MAX_CONSTANT_BUFFERS],
+                      const struct draw_buffer_info *constants,
                       unsigned count,
                       unsigned input_stride,
                       unsigned output_stride,
@@ -153,7 +154,7 @@ struct draw_vertex_shader *
 draw_create_vs_exec(struct draw_context *draw,
                     const struct pipe_shader_state *templ);
 
-#ifdef DRAW_LLVM_AVAILABLE
+#if DRAW_LLVM_AVAILABLE
 struct draw_vertex_shader *
 draw_create_vs_llvm(struct draw_context *draw,
                     const struct pipe_shader_state *state);

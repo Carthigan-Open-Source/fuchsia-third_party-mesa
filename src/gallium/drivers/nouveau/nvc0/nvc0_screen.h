@@ -20,8 +20,6 @@
 #define NVC0_MAX_CONST_BUFFERS  16
 #define NVC0_MAX_CONSTBUF_SIZE  65536
 
-#define NVC0_MAX_SURFACE_SLOTS 16
-
 #define NVC0_MAX_VIEWPORTS 16
 
 #define NVC0_MAX_BUFFERS 32
@@ -126,6 +124,7 @@ struct nvc0_screen {
    struct nouveau_object *eng3d; /* sqrt(1/2)|kepler> + sqrt(1/2)|fermi> */
    struct nouveau_object *eng2d;
    struct nouveau_object *m2mf;
+   struct nouveau_object *copy;
    struct nouveau_object *compute;
    struct nouveau_object *nvsw;
 };

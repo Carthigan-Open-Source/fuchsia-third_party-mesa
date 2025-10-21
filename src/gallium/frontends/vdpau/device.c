@@ -25,7 +25,7 @@
  *
  **************************************************************************/
 
-#include "pipe/p_compiler.h"
+#include "util/compiler.h"
 
 #include "util/u_memory.h"
 #include "util/u_debug.h"
@@ -65,8 +65,6 @@ vdp_imp_device_create_x11(Display *display, int screen, VdpDevice *device,
 
    dev->vscreen = vl_dri3_screen_create(display, screen);
    if (!dev->vscreen)
-      dev->vscreen = vl_dri2_screen_create(display, screen);
-   if (!dev->vscreen)
       dev->vscreen = vl_xlib_swrast_screen_create(display, screen);
    if (!dev->vscreen) {
       ret = VDP_STATUS_RESOURCES;
@@ -74,13 +72,19 @@ vdp_imp_device_create_x11(Display *display, int screen, VdpDevice *device,
    }
 
    pscreen = dev->vscreen->pscreen;
-   dev->context = pipe_create_multimedia_context(pscreen);
+   /* video cannot work if these are not supported */
+   if (!pscreen->get_video_param || !pscreen->is_video_format_supported) {
+      ret = VDP_STATUS_RESOURCES;
+      goto no_vscreen;
+   }
+
+   dev->context = pipe_create_multimedia_context(pscreen, false);
    if (!dev->context) {
       ret = VDP_STATUS_RESOURCES;
       goto no_context;
    }
 
-   if (!pscreen->get_param(pscreen, PIPE_CAP_NPOT_TEXTURES)) {
+   if (!pscreen->caps.npot_textures) {
       ret = VDP_STATUS_NO_IMPLEMENTATION;
       goto no_context;
    }
@@ -128,7 +132,7 @@ vdp_imp_device_create_x11(Display *display, int screen, VdpDevice *device,
       goto no_handle;
    }
 
-   if (!vl_compositor_init(&dev->compositor, dev->context)) {
+   if (!vl_compositor_init(&dev->compositor, dev->context, false)) {
        ret = VDP_STATUS_ERROR;
        goto no_compositor;
    }
@@ -142,7 +146,7 @@ vdp_imp_device_create_x11(Display *display, int screen, VdpDevice *device,
 no_compositor:
    vlRemoveDataHTAB(*device);
 no_handle:
-   pipe_sampler_view_reference(&dev->dummy_sv, NULL);
+   dev->context->sampler_view_release(dev->context, dev->dummy_sv);
 no_resource:
    dev->context->destroy(dev->context);
 no_context:
@@ -235,7 +239,7 @@ vlVdpDeviceFree(vlVdpDevice *dev)
 {
    mtx_destroy(&dev->mutex);
    vl_compositor_cleanup(&dev->compositor);
-   pipe_sampler_view_reference(&dev->dummy_sv, NULL);
+   dev->context->sampler_view_release(dev->context, dev->dummy_sv);
    dev->context->destroy(dev->context);
    dev->vscreen->destroy(dev->vscreen);
    FREE(dev);

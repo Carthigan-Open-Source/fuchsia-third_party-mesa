@@ -1,27 +1,9 @@
-/**********************************************************
- * Copyright 2008-2022 VMware, Inc.  All rights reserved.
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use, copy,
- * modify, merge, publish, distribute, sublicense, and/or sell copies
- * of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
- * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
- * BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
- * ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
- * CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
- **********************************************************/
+/*
+ * Copyright (c) 2008-2024 Broadcom. All Rights Reserved.
+ * The term “Broadcom” refers to Broadcom Inc.
+ * and/or its subsidiaries.
+ * SPDX-License-Identifier: MIT
+ */
 
 #include "util/u_inlines.h"
 #include "pipe/p_defines.h"
@@ -53,7 +35,7 @@
 static const struct tgsi_token *
 get_dummy_fragment_shader(void)
 {
-#ifdef DEBUG
+#if MESA_DEBUG
    static const float color[4] = { 1.0, 0.0, 0.0, 0.0 }; /* red */
 #else
    static const float color[4] = { 0.0, 0.0, 0.0, 0.0 }; /* black */
@@ -147,7 +129,7 @@ make_fs_key(const struct svga_context *svga,
    if (!svga->state.sw.need_swtnl) {
       /* SVGA_NEW_RAST, SVGA_NEW_REDUCED_PRIMITIVE
        */
-      enum pipe_prim_type prim_mode;
+      enum mesa_prim prim_mode;
       struct svga_shader *shader;
 
       /* Find the last shader in the vertex pipeline and the output primitive mode
@@ -167,18 +149,18 @@ make_fs_key(const struct svga_context *svga,
       key->fs.light_twoside = svga->curr.rast->templ.light_twoside;
       key->fs.front_ccw = svga->curr.rast->templ.front_ccw;
       key->fs.pstipple = (svga->curr.rast->templ.poly_stipple_enable &&
-                          prim_mode == PIPE_PRIM_TRIANGLES);
+                          prim_mode == MESA_PRIM_TRIANGLES);
 
       if (svga->curr.gs) {
          key->fs.aa_point = (svga->curr.rast->templ.point_smooth &&
-			     shader->info.gs.in_prim == PIPE_PRIM_POINTS &&
+                             shader->info.gs.in_prim == MESA_PRIM_POINTS &&
                              (svga->curr.rast->pointsize > 1.0 ||
                               shader->info.writes_psize));
 
          if (key->fs.aa_point) {
             assert(svga->curr.gs->aa_point_coord_index != -1);
             key->fs.aa_point_coord_index = svga->curr.gs->aa_point_coord_index;
-	 }
+         }
       }
    }
 
@@ -186,27 +168,27 @@ make_fs_key(const struct svga_context *svga,
     * requires that the incoming fragment color be white.  This change
     * achieves that by creating a variant of the current fragment
     * shader that overrides all output colors with 1,1,1,1
-    *   
+    *
     * This will work for most shaders, including those containing
     * TEXKIL and/or depth-write.  However, it will break on the
     * combination of xor-logicop plus alphatest.
     *
     * Ultimately, we could implement alphatest in the shader using
     * texkil prior to overriding the outgoing fragment color.
-    *   
+    *
     * SVGA_NEW_BLEND
     */
    key->fs.white_fragments = svga->curr.blend->need_white_fragments;
 
    key->fs.alpha_to_one = svga->curr.blend->alpha_to_one;
 
-#ifdef DEBUG
+#if MESA_DEBUG
    /*
     * We expect a consistent set of samplers and sampler views.
     * Do some debug checks/warnings here.
     */
    {
-      static boolean warned = FALSE;
+      static bool warned = false;
       unsigned i, n = MAX2(svga->curr.num_sampler_views[shader],
                            svga->curr.num_samplers[shader]);
       /* Only warn once to prevent too much debug output */
@@ -225,7 +207,7 @@ make_fs_key(const struct svga_context *svga,
                             i, svga->curr.sampler_views[shader][i],
                             i, svga->curr.sampler[shader][i]);
          }
-         warned = TRUE;
+         warned = true;
       }
    }
 #endif
@@ -305,7 +287,7 @@ make_fs_key(const struct svga_context *svga,
    if (fs->base.info.fs.color0_writes_all_cbufs ||
        svga->curr.blend->need_white_fragments) {
       /* Replicate color0 output (or white) to N colorbuffers */
-      key->fs.write_color0_to_n_cbufs = svga->curr.framebuffer.nr_cbufs;
+      key->fs.write_color0_to_n_cbufs = svga->curr.framebuffer.base.nr_cbufs;
    }
 
    return PIPE_OK;
@@ -344,7 +326,7 @@ svga_reemit_fs_bindings(struct svga_context *svga)
    if (ret != PIPE_OK)
       return ret;
 
-   svga->rebind.flags.fs = FALSE;
+   svga->rebind.flags.fs = false;
    return PIPE_OK;
 }
 
@@ -380,7 +362,7 @@ emit_hw_fs(struct svga_context *svga, uint64_t dirty)
          if (ret != PIPE_OK)
             goto done;
       }
-      svga->rebind.flags.fs = FALSE;
+      svga->rebind.flags.fs = false;
       svga->state.hw_draw.fs = NULL;
       goto done;
    }
@@ -412,7 +394,7 @@ emit_hw_fs(struct svga_context *svga, uint64_t dirty)
       if (ret != PIPE_OK)
          goto done;
 
-      svga->rebind.flags.fs = FALSE;
+      svga->rebind.flags.fs = false;
 
       svga->dirty |= SVGA_NEW_FS_VARIANT;
       svga->state.hw_draw.fs = variant;
@@ -423,7 +405,7 @@ done:
    return ret;
 }
 
-struct svga_tracked_state svga_hw_fs = 
+struct svga_tracked_state svga_hw_fs =
 {
    "fragment shader (hwtnl)",
    (SVGA_NEW_FS |

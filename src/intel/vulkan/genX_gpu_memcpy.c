@@ -52,14 +52,45 @@ gcd_pow2_u64(uint64_t a, uint64_t b)
 }
 
 static void
-emit_common_so_memcpy(struct anv_batch *batch, struct anv_device *device,
+emit_common_so_memcpy(struct anv_memcpy_state *state,
+                      const struct intel_urb_config *urb_cfg_in,
                       const struct intel_l3_config *l3_config)
 {
+   struct anv_batch *batch = state->batch;
+   struct anv_device *device = state->device;
+
+   if (state->cmd_buffer) {
+      /* Wa_14015814527 */
+      genX(apply_task_urb_workaround)(state->cmd_buffer);
+
+      genX(cmd_buffer_apply_pipe_flushes)(state->cmd_buffer);
+
+      genX(flush_pipeline_select_3d)(state->cmd_buffer);
+
+#if GFX_VER == 9
+      genX(cmd_buffer_update_dirty_vbs_for_gfx8_vb_flush)(
+         state->cmd_buffer, SEQUENTIAL, 1ull << 32);
+#endif
+   }
+
    anv_batch_emit(batch, GENX(3DSTATE_VF_INSTANCING), vfi) {
       vfi.InstancingEnable = false;
       vfi.VertexElementIndex = 0;
    }
+   anv_batch_emit(batch, GENX(3DSTATE_VF_STATISTICS), vfs);
+   anv_batch_emit(batch, GENX(3DSTATE_VF), vf) {
+#if GFX_VERx10 >= 125
+      /* Memcpy has no requirement that we need to disable geometry
+       * distribution.
+       */
+      vf.GeometryDistributionEnable =
+         device->physical->instance->enable_vf_distribution;
+#endif
+   }
    anv_batch_emit(batch, GENX(3DSTATE_VF_SGVS), sgvs);
+#if GFX_VER >= 11
+   anv_batch_emit(batch, GENX(3DSTATE_VF_SGVS_2), sgvs);
+#endif
 
    /* Disable all shader stages */
    anv_batch_emit(batch, GENX(3DSTATE_VS), vs);
@@ -73,7 +104,7 @@ emit_common_so_memcpy(struct anv_batch *batch, struct anv_device *device,
    /* Disable Mesh, we can't have this and streamout enabled at the same
     * time.
     */
-   if (device->info->has_mesh_shading) {
+   if (device->vk.enabled_extensions.EXT_mesh_shader) {
       anv_batch_emit(batch, GENX(3DSTATE_MESH_CONTROL), mesh);
       anv_batch_emit(batch, GENX(3DSTATE_TASK_CONTROL), task);
    }
@@ -95,9 +126,11 @@ emit_common_so_memcpy(struct anv_batch *batch, struct anv_device *device,
     * store the data that VF is going to pass to SOL.
     */
    const unsigned entry_size[4] = { DIV_ROUND_UP(32, 64), 1, 1, 1 };
+   memcpy(state->urb_cfg.size, &entry_size, sizeof(entry_size));
 
    genX(emit_urb_setup)(device, batch, l3_config,
-                        VK_SHADER_STAGE_VERTEX_BIT, entry_size, NULL);
+                        VK_SHADER_STAGE_VERTEX_BIT, urb_cfg_in, &state->urb_cfg,
+                        NULL);
 
 #if GFX_VER >= 12
    /* Disable Primitive Replication. */
@@ -114,10 +147,13 @@ emit_common_so_memcpy(struct anv_batch *batch, struct anv_device *device,
 }
 
 static void
-emit_so_memcpy(struct anv_batch *batch, struct anv_device *device,
+emit_so_memcpy(struct anv_memcpy_state *state,
                struct anv_address dst, struct anv_address src,
                uint32_t size)
 {
+   struct anv_batch *batch = state->batch;
+   struct anv_device *device = state->device;
+
    /* The maximum copy block size is 4 32-bit components at a time. */
    assert(size % 4 == 0);
    unsigned bs = gcd_pow2_u64(16, size);
@@ -160,6 +196,15 @@ emit_so_memcpy(struct anv_batch *batch, struct anv_device *device,
       });
 
 
+   /* Wa_16011411144:
+    *
+    * SW must insert a PIPE_CONTROL cmd before and after the
+    * 3dstate_so_buffer_index_0/1/2/3 states to ensure so_buffer_index_*
+    * state is not combined with other state changes.
+    */
+   if (intel_needs_workaround(device->info, 16011411144))
+      genx_batch_emit_pipe_control(batch, device->info, _3D, ANV_PIPE_CS_STALL_BIT);
+
    anv_batch_emit(batch, GENX(3DSTATE_SO_BUFFER), sob) {
 #if GFX_VER < 12
       sob.SOBufferIndex = 0;
@@ -167,7 +212,7 @@ emit_so_memcpy(struct anv_batch *batch, struct anv_device *device,
       sob._3DCommandOpcode = 0;
       sob._3DCommandSubOpcode = SO_BUFFER_INDEX_0_CMD;
 #endif
-      sob.MOCS = anv_mocs(device, dst.bo, 0),
+      sob.MOCS = anv_mocs(device, dst.bo, ISL_SURF_USAGE_STREAM_OUT_BIT),
       sob.SurfaceBaseAddress = dst;
 
       sob.SOBufferEnable = true;
@@ -181,6 +226,10 @@ emit_so_memcpy(struct anv_batch *batch, struct anv_device *device,
       sob.StreamOffsetWriteEnable = true;
       sob.StreamOffset = 0;
    }
+
+   /* Wa_16011411144: also CS_STALL after touching SO_BUFFER change */
+   if (intel_needs_workaround(device->info, 16011411144))
+      genx_batch_emit_pipe_control(batch, device->info, _3D, ANV_PIPE_CS_STALL_BIT);
 
    dw = anv_batch_emitn(batch, 5, GENX(3DSTATE_SO_DECL_LIST),
                         .StreamtoBufferSelects0 = (1 << 0),
@@ -196,9 +245,7 @@ emit_so_memcpy(struct anv_batch *batch, struct anv_device *device,
 
 #if GFX_VERx10 == 125
       /* Wa_14015946265: Send PC with CS stall after SO_DECL. */
-      anv_batch_emit(batch, GENX(PIPE_CONTROL), pc) {
-         pc.CommandStreamerStallEnable = true;
-      }
+      genx_batch_emit_pipe_control(batch, device->info, _3D, ANV_PIPE_CS_STALL_BIT);
 #endif
 
    anv_batch_emit(batch, GENX(3DSTATE_STREAMOUT), so) {
@@ -209,6 +256,7 @@ emit_so_memcpy(struct anv_batch *batch, struct anv_device *device,
       so.Buffer0SurfacePitch = bs;
    }
 
+   genX(emit_breakpoint)(batch, device, true);
    anv_batch_emit(batch, GENX(3DPRIMITIVE), prim) {
       prim.VertexAccessType         = SEQUENTIAL;
       prim.VertexCountPerInstance   = size / bs;
@@ -218,39 +266,115 @@ emit_so_memcpy(struct anv_batch *batch, struct anv_device *device,
       prim.BaseVertexLocation       = 0;
    }
 
-#if GFX_VERx10 == 125
-   genX(batch_emit_dummy_post_sync_op)(batch, device, _3DPRIM_POINTLIST,
-                                       size / bs);
-#endif
+   genX(batch_emit_post_3dprimitive_was)(batch,
+                                         device,
+                                         _3DPRIM_POINTLIST, size / bs);
+
+   genX(emit_breakpoint)(batch, device, false);
 }
 
 void
 genX(emit_so_memcpy_init)(struct anv_memcpy_state *state,
                           struct anv_device *device,
+                          struct anv_cmd_buffer *cmd_buffer,
                           struct anv_batch *batch)
 {
    memset(state, 0, sizeof(*state));
 
+   state->cmd_buffer = cmd_buffer;
    state->batch = batch;
    state->device = device;
 
-   const struct intel_l3_config *cfg = intel_get_default_l3_config(device->info);
-   genX(emit_l3_config)(batch, device, cfg);
+   if (state->cmd_buffer) {
+      /* Wa_16013994831 - Disable preemption during streamout. */
+      genX(cmd_buffer_set_preemption)(cmd_buffer, false);
 
-   anv_batch_emit(batch, GENX(PIPELINE_SELECT), ps) {
-      ps.MaskBits = GFX_VER >= 12 ? 0x13 : 3;
-      ps.MediaSamplerDOPClockGateEnable = GFX_VER >= 12;
-      ps.PipelineSelection = _3D;
+      if (!cmd_buffer->state.current_l3_config) {
+         genX(cmd_buffer_config_l3)(cmd_buffer,
+                                    intel_get_default_l3_config(device->info));
+      }
+      emit_common_so_memcpy(state,
+                            &state->cmd_buffer->state.gfx.urb_cfg,
+                            cmd_buffer->state.current_l3_config);
+   } else {
+#if INTEL_WA_16013994831_GFX_VER
+      /* Wa_16013994831 - Disable preemption during streamout. */
+      if (intel_needs_workaround(device->info, 16013994831))
+         genX(batch_set_preemption)(batch, device, _3D, false);
+#endif
+
+      const struct intel_l3_config *cfg = intel_get_default_l3_config(device->info);
+      genX(emit_l3_config)(batch, device, cfg);
+      genX(emit_pipeline_select)(batch, _3D, device);
+
+      /* Dummy URB config, will trigger URB reemission */
+      struct intel_urb_config urb_cfg_in = { 0 };
+      emit_common_so_memcpy(state, &urb_cfg_in, cfg);
    }
-
-   emit_common_so_memcpy(batch, device, cfg);
 }
 
 void
 genX(emit_so_memcpy_fini)(struct anv_memcpy_state *state)
 {
    genX(emit_apply_pipe_flushes)(state->batch, state->device, _3D,
-                                 ANV_PIPE_END_OF_PIPE_SYNC_BIT);
+                                 ANV_PIPE_END_OF_PIPE_SYNC_BIT,
+                                 NULL);
+
+   if (state->cmd_buffer) {
+      /* Flag all the instructions emitted by the memcpy. */
+      struct anv_gfx_dynamic_state *hw_state =
+         &state->cmd_buffer->state.gfx.dyn_state;
+
+#if INTEL_WA_14018283232_GFX_VER
+      genX(cmd_buffer_ensure_wa_14018283232)(state->cmd_buffer, false);
+#endif
+
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_URB);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_VF_STATISTICS);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_VF);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_VF_TOPOLOGY);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_VERTEX_INPUT);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_VF_SGVS);
+#if GFX_VER >= 11
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_VF_SGVS_2);
+#endif
+#if GFX_VER >= 12
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_PRIMITIVE_REPLICATION);
+#endif
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_SO_DECL_LIST);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_STREAMOUT);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_SAMPLE_MASK);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_MULTISAMPLE);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_SF);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_SBE);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_VS);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_HS);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_DS);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_TE);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_GS);
+      BITSET_SET(hw_state->dirty, ANV_GFX_STATE_PS);
+      if (state->cmd_buffer->device->vk.enabled_extensions.EXT_mesh_shader) {
+         BITSET_SET(hw_state->dirty, ANV_GFX_STATE_MESH_CONTROL);
+         BITSET_SET(hw_state->dirty, ANV_GFX_STATE_TASK_CONTROL);
+      }
+
+      state->cmd_buffer->state.gfx.dirty |= ~(ANV_CMD_DIRTY_PIPELINE |
+                                              ANV_CMD_DIRTY_INDEX_BUFFER |
+                                              ANV_CMD_DIRTY_INDEX_TYPE);
+
+      memcpy(&state->cmd_buffer->state.gfx.urb_cfg, &state->urb_cfg,
+             sizeof(struct intel_urb_config));
+   }
+}
+
+void
+genX(emit_so_memcpy_end)(struct anv_memcpy_state *state)
+{
+#if INTEL_WA_16013994831_GFX_VER
+   /* Turn preemption back on when we're done */
+   if (intel_needs_workaround(state->device->info, 16013994831))
+      genX(batch_set_preemption)(state->batch, state->device, _3D, true);
+#endif
 
    anv_batch_emit(state->batch, GENX(MI_BATCH_BUFFER_END), end);
 
@@ -269,11 +393,12 @@ genX(emit_so_memcpy)(struct anv_memcpy_state *state,
                                                   src, size)) {
       genX(emit_apply_pipe_flushes)(state->batch, state->device, _3D,
                                     ANV_PIPE_CS_STALL_BIT |
-                                    ANV_PIPE_VF_CACHE_INVALIDATE_BIT);
+                                    ANV_PIPE_VF_CACHE_INVALIDATE_BIT,
+                                    NULL);
       memset(&state->vb_dirty, 0, sizeof(state->vb_dirty));
    }
 
-   emit_so_memcpy(state->batch, state->device, dst, src, size);
+   emit_so_memcpy(state, dst, src, size);
 }
 
 void
@@ -284,33 +409,11 @@ genX(cmd_buffer_so_memcpy)(struct anv_cmd_buffer *cmd_buffer,
    if (size == 0)
       return;
 
-   if (!cmd_buffer->state.current_l3_config) {
-      const struct intel_l3_config *cfg =
-         intel_get_default_l3_config(cmd_buffer->device->info);
-      genX(cmd_buffer_config_l3)(cmd_buffer, cfg);
-   }
-
-#if GFX_VER == 9
-   genX(cmd_buffer_set_binding_for_gfx8_vb_flush)(cmd_buffer, 32, src, size);
-#endif
-   genX(cmd_buffer_apply_pipe_flushes)(cmd_buffer);
-
-   genX(flush_pipeline_select_3d)(cmd_buffer);
-
-   emit_common_so_memcpy(&cmd_buffer->batch, cmd_buffer->device,
-                         cmd_buffer->state.current_l3_config);
-   emit_so_memcpy(&cmd_buffer->batch, cmd_buffer->device, dst, src, size);
-
-#if GFX_VER == 9
-   genX(cmd_buffer_update_dirty_vbs_for_gfx8_vb_flush)(cmd_buffer, SEQUENTIAL,
-                                                       1ull << 32);
-#endif
-
-   /* Invalidate pipeline, xfb (for 3DSTATE_SO_BUFFER) & raster discard (for
-    * 3DSTATE_STREAMOUT).
-    */
-   cmd_buffer->state.gfx.dirty |= (ANV_CMD_DIRTY_PIPELINE |
-                                   ANV_CMD_DIRTY_XFB_ENABLE);
-   BITSET_SET(cmd_buffer->vk.dynamic_graphics_state.dirty,
-              MESA_VK_DYNAMIC_RS_RASTERIZER_DISCARD_ENABLE);
+   struct anv_memcpy_state state;
+   genX(emit_so_memcpy_init)(&state,
+                             cmd_buffer->device,
+                             cmd_buffer,
+                             &cmd_buffer->batch);
+   emit_so_memcpy(&state, dst, src, size);
+   genX(emit_so_memcpy_fini)(&state);
 }

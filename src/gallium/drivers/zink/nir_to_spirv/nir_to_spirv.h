@@ -26,9 +26,9 @@
 
 #include <stdlib.h>
 #include <stdint.h>
-#include <vulkan/vulkan.h>
+#include <vulkan/vulkan_core.h>
 
-#include "compiler/nir/nir.h"
+#include "compiler/glsl_types.h"
 #include "compiler/shader_enums.h"
 #include "pipe/p_state.h"
 
@@ -47,7 +47,7 @@ struct pipe_stream_output_info;
 
 struct spirv_shader *
 nir_to_spirv(struct nir_shader *s, const struct zink_shader_info *so_info,
-             uint32_t spirv_version);
+             const struct zink_screen *screen);
 
 void
 spirv_shader_delete(struct spirv_shader *s);
@@ -99,8 +99,6 @@ zink_image_type(const struct glsl_type *type)
    }
    return 0;
 }
-
-struct nir_shader;
 
 bool
 zink_nir_lower_b2b(struct nir_shader *shader);

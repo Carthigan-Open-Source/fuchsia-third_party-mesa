@@ -1,25 +1,8 @@
 /*
  * Copyright 2009 Corbin Simpson <MostAwesomeDude@gmail.com>
  * Copyright 2009 Marek Olšák <maraeo@gmail.com>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ * SPDX-License-Identifier: MIT
+ */
 
 #include "r300_vs.h"
 
@@ -29,8 +12,6 @@
 #include "r300_reg.h"
 
 #include "tgsi/tgsi_dump.h"
-#include "tgsi/tgsi_parse.h"
-#include "tgsi/tgsi_ureg.h"
 
 #include "compiler/radeon_compiler.h"
 
@@ -89,7 +70,7 @@ static void r300_shader_read_vs_outputs(
                 assert(index == 0);
                 /* Draw does clip vertex for us. */
                 if (r300->screen->caps.has_tcl) {
-                    fprintf(stderr, "r300 VP: cannot handle clip vertex output.\n");
+                    unreachable("");
                 }
                 break;
 
@@ -109,8 +90,8 @@ static void set_vertex_inputs_outputs(struct r300_vertex_program_compiler * c)
     struct r300_shader_semantics* outputs = &vs->outputs;
     struct tgsi_shader_info* info = &vs->info;
     int i, reg = 0;
-    boolean any_bcolor_used = outputs->bcolor[0] != ATTR_UNUSED ||
-                              outputs->bcolor[1] != ATTR_UNUSED;
+    bool any_bcolor_used = outputs->bcolor[0] != ATTR_UNUSED ||
+                           outputs->bcolor[1] != ATTR_UNUSED;
 
     /* Fill in the input mapping */
     for (i = 0; i < info->num_inputs; i++)
@@ -188,9 +169,15 @@ void r300_translate_vertex_shader(struct r300_context *r300,
 
     r300_init_vs_outputs(r300, shader);
 
+    /* Nothing to do if the shader does not write gl_Position. */
+    if (vs->outputs.pos == ATTR_UNUSED) {
+        vs->dummy = true;
+        return;
+    }
+
     /* Setup the compiler */
     memset(&compiler, 0, sizeof(compiler));
-    rc_init(&compiler.Base, NULL);
+    rc_init(&compiler.Base, &r300->vs_regalloc_state);
 
     DBG_ON(r300, DBG_VP) ? compiler.Base.Debug |= RC_DBG_LOG : 0;
     compiler.code = &vs->code;
@@ -198,10 +185,15 @@ void r300_translate_vertex_shader(struct r300_context *r300,
     compiler.Base.debug = &r300->context.debug;
     compiler.Base.is_r500 = r300->screen->caps.is_r500;
     compiler.Base.disable_optimizations = DBG_ON(r300, DBG_NO_OPT);
-    compiler.Base.has_half_swizzles = FALSE;
-    compiler.Base.has_presub = FALSE;
-    compiler.Base.has_omod = FALSE;
-    compiler.Base.needs_trig_input_transform = DBG_ON(r300, DBG_USE_TGSI);
+    /* Only R500 has few IEEE math opcodes. */
+    if (r300->screen->options.ieeemath && r300->screen->caps.is_r500) {
+        compiler.Base.math_rules = RC_MATH_IEEE;
+    } else if (r300->screen->options.ffmath) {
+        compiler.Base.math_rules = RC_MATH_FF;
+    }
+    compiler.Base.has_half_swizzles = false;
+    compiler.Base.has_presub = false;
+    compiler.Base.has_omod = false;
     compiler.Base.max_temp_regs = 32;
     compiler.Base.max_constants = 256;
     compiler.Base.max_alu_insts = r300->screen->caps.is_r500 ? 1024 : 256;
@@ -214,19 +206,17 @@ void r300_translate_vertex_shader(struct r300_context *r300,
     /* Translate TGSI to our internal representation */
     ttr.compiler = &compiler.Base;
     ttr.info = &vs->info;
-    ttr.use_half_swizzles = FALSE;
 
     r300_tgsi_to_rc(&ttr, shader->state.tokens);
 
     if (ttr.error) {
-        fprintf(stderr, "r300 VP: Cannot translate a shader. "
-                "Corresponding draws will be skipped.\n");
-        vs->dummy = TRUE;
+        vs->error = strdup("Cannot translate shader from TGSI");
+        vs->dummy = true;
         return;
     }
 
     if (compiler.Base.Program.Constants.Count > 200) {
-        compiler.Base.remove_unused_constants = TRUE;
+        compiler.Base.remove_unused_constants = true;
     }
 
     compiler.RequiredOutputs = ~(~0U << (vs->info.num_outputs + (vs->wpos ? 1 : 0)));
@@ -239,11 +229,9 @@ void r300_translate_vertex_shader(struct r300_context *r300,
     /* Invoke the compiler */
     r3xx_compile_vertex_program(&compiler);
     if (compiler.Base.Error) {
-        fprintf(stderr, "r300 VP: Compiler error:\n%sCorresponding draws will be"
-                " skipped.\n", compiler.Base.ErrorMsg);
-
+        vs->error = strdup(compiler.Base.ErrorMsg);
         rc_destroy(&compiler.Base);
-        vs->dummy = TRUE;
+        vs->dummy = true;
         return;
     }
 

@@ -42,12 +42,7 @@ struct vn_renderer_sync {
 
 struct vn_renderer_info {
    struct {
-      bool has_primary;
-      int primary_major;
-      int primary_minor;
-      bool has_render;
-      int render_major;
-      int render_minor;
+      VkPhysicalDeviceDrmPropertiesEXT props;
    } drm;
 
    struct {
@@ -55,29 +50,24 @@ struct vn_renderer_info {
       uint16_t device_id;
 
       bool has_bus_info;
-      uint16_t domain;
-      uint8_t bus;
-      uint8_t device;
-      uint8_t function;
+      VkPhysicalDevicePCIBusInfoPropertiesEXT props;
    } pci;
 
    bool has_dma_buf_import;
-   bool has_cache_management;
    bool has_external_sync;
    bool has_implicit_fencing;
    bool has_guest_vram;
 
-   uint32_t max_sync_queue_count;
+   uint32_t max_timeline_count;
 
    /* hw capset */
    uint32_t wire_format_version;
    uint32_t vk_xml_version;
    uint32_t vk_ext_command_serialization_spec_version;
    uint32_t vk_mesa_venus_protocol_spec_version;
-   uint32_t supports_blob_id_0;
+
    /* combined mask for vk_extension_mask1, 2,..., N */
    uint32_t vk_extension_mask[32];
-   uint32_t allow_vk_wait_syncs;
 };
 
 struct vn_renderer_submit_batch {
@@ -85,23 +75,18 @@ struct vn_renderer_submit_batch {
    size_t cs_size;
 
    /*
-    * Submit cs to the virtual sync queue identified by sync_queue_index.  The
-    * virtual queue is assumed to be associated with the physical VkQueue
-    * identified by vk_queue_id.  After the execution completes on the
-    * VkQueue, the virtual sync queue is signaled.
+    * Submit cs to the timeline identified by ring_idx. A timeline is
+    * typically associated with a physical VkQueue and bound to the ring_idx
+    * during VkQueue creation. After execution completes on the VkQueue, the
+    * timeline sync point is signaled.
     *
-    * sync_queue_index must be less than max_sync_queue_count.
-    *
-    * vk_queue_id specifies the object id of a VkQueue.
-    *
-    * When sync_queue_cpu is true, it specifies the special CPU sync queue,
-    * and sync_queue_index/vk_queue_id are ignored.  TODO revisit this later
+    * ring_idx 0 is reserved for the context-specific CPU timeline. sync
+    * points on the CPU timeline are signaled immediately after command
+    * processing by the renderer.
     */
-   uint32_t sync_queue_index;
-   bool sync_queue_cpu;
-   vn_object_id vk_queue_id;
+   uint32_t ring_idx;
 
-   /* syncs to update when the virtual sync queue is signaled */
+   /* syncs to update when the timeline is signaled */
    struct vn_renderer_sync *const *syncs;
    /* TODO allow NULL when syncs are all binary? */
    const uint64_t *sync_values;
@@ -233,10 +218,12 @@ struct vn_renderer {
    struct vn_renderer_sync_ops sync_ops;
 };
 
+#ifdef HAVE_LIBDRM
 VkResult
 vn_renderer_create_virtgpu(struct vn_instance *instance,
                            const VkAllocationCallbacks *alloc,
                            struct vn_renderer **renderer);
+#endif
 
 VkResult
 vn_renderer_create_vtest(struct vn_instance *instance,
@@ -248,6 +235,7 @@ vn_renderer_create(struct vn_instance *instance,
                    const VkAllocationCallbacks *alloc,
                    struct vn_renderer **renderer)
 {
+#ifdef HAVE_LIBDRM
    if (VN_DEBUG(VTEST)) {
       VkResult result = vn_renderer_create_vtest(instance, alloc, renderer);
       if (result == VK_SUCCESS)
@@ -255,6 +243,9 @@ vn_renderer_create(struct vn_instance *instance,
    }
 
    return vn_renderer_create_virtgpu(instance, alloc, renderer);
+#else
+   return vn_renderer_create_vtest(instance, alloc, renderer);
+#endif
 }
 
 static inline void

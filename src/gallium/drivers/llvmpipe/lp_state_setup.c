@@ -48,6 +48,7 @@
 #include "lp_state_fs.h"
 #include "lp_state_setup.h"
 
+#include "nir.h"
 
 /** Setup shader number (for debugging) */
 static unsigned setup_no = 0;
@@ -651,7 +652,7 @@ generate_setup_variant(struct lp_setup_variant_key *key,
             variant->no);
 
    struct gallivm_state *gallivm;
-   variant->gallivm = gallivm = gallivm_create(func_name, lp->context, NULL);
+   variant->gallivm = gallivm = gallivm_create(func_name, &lp->context, NULL);
    if (!variant->gallivm) {
       goto fail;
    }
@@ -690,7 +691,14 @@ generate_setup_variant(struct lp_setup_variant_key *key,
    if (!variant->function)
       goto fail;
 
+   variant->function_name = MALLOC(strlen(func_name)+1);
+   if (!variant->function_name)
+      goto fail;
+
+   strcpy(variant->function_name, func_name);
    LLVMSetFunctionCallConv(variant->function, LLVMCCallConv);
+
+   lp_function_add_debug_info(gallivm, variant->function, func_type);
 
    struct lp_setup_args args;
    args.vec4f_type = vec4f_type;
@@ -731,7 +739,7 @@ generate_setup_variant(struct lp_setup_variant_key *key,
    gallivm_compile_module(gallivm);
 
    variant->jit_function = (lp_jit_setup_triangle)
-      gallivm_jit_function(gallivm, variant->function);
+      gallivm_jit_function(gallivm, variant->function, variant->function_name);
    if (!variant->jit_function)
       goto fail;
 
@@ -750,6 +758,7 @@ generate_setup_variant(struct lp_setup_variant_key *key,
 
 fail:
    if (variant) {
+      FREE(variant->function_name);
       if (variant->gallivm) {
          gallivm_destroy(variant->gallivm);
       }
@@ -765,15 +774,16 @@ lp_make_setup_variant_key(const struct llvmpipe_context *lp,
                           struct lp_setup_variant_key *key)
 {
    const struct lp_fragment_shader *fs = lp->fs;
+   struct nir_shader *nir = fs->base.ir.nir;
 
    assert(sizeof key->inputs[0] == sizeof(uint));
 
-   key->num_inputs = fs->info.base.num_inputs;
+   key->num_inputs = nir->num_inputs;
    key->flatshade_first = lp->rasterizer->flatshade_first;
    key->pixel_center_half = lp->rasterizer->half_pixel_center;
    key->multisample = lp->rasterizer->multisample;
    key->twoside = lp->rasterizer->light_twoside;
-   key->size = Offset(struct lp_setup_variant_key, inputs[key->num_inputs]);
+   key->size = offsetof(struct lp_setup_variant_key, inputs[key->num_inputs]);
 
    key->color_slot = lp->color_slot[0];
    key->bcolor_slot = lp->bcolor_slot[0];
@@ -785,13 +795,19 @@ lp_make_setup_variant_key(const struct llvmpipe_context *lp,
     * to the primitive's maximum Z value. Retain the original depth bias
     * value until that stage.
     */
-   key->floating_point_depth = lp->floating_point_depth;
+   key->floating_point_depth = lp->floating_point_depth && !lp->rasterizer->offset_units_unscaled;
 
-   if (key->floating_point_depth) {
-      key->pgon_offset_units = (float) lp->rasterizer->offset_units;
-   } else {
+   key->pgon_offset_units = (float) lp->rasterizer->offset_units;
+   if (lp->rasterizer->offset_units != 0 && !lp->floating_point_depth &&
+       !lp->rasterizer->offset_units_unscaled) {
+      /* Ensure correct rounding if a unorm format is used. */
+      float adjustment =
+         lp->floating_point_depth
+         ? 0
+         : (lp->rasterizer->offset_units > 0 ? 0.5 : -0.5);
+
       key->pgon_offset_units =
-         (float) (lp->rasterizer->offset_units * lp->mrd * 2);
+         (float) ((lp->rasterizer->offset_units + adjustment) * lp->mrd);
    }
 
    key->pgon_offset_scale = lp->rasterizer->offset_scale;
@@ -830,6 +846,7 @@ remove_setup_variant(struct llvmpipe_context *lp,
 
    list_del(&variant->list_item_global.list);
    lp->nr_setup_variants--;
+   FREE(variant->function_name);
    FREE(variant);
 }
 
@@ -847,7 +864,7 @@ cull_setup_variants(struct llvmpipe_context *lp)
     * counting in fragment shaders as they may still be binned
     * Flushing alone might not be sufficient we need to wait on it too.
     */
-   llvmpipe_finish(pipe, __FUNCTION__);
+   llvmpipe_finish(pipe, __func__);
 
    for (int i = 0; i < LP_MAX_SETUP_VARIANTS / 4; i++) {
       struct lp_setup_variant_list_item *item;

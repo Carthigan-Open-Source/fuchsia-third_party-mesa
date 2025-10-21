@@ -19,50 +19,43 @@
 
 enum tu_dynamic_state
 {
-   /* re-use VK_DYNAMIC_STATE_ enums for non-extended dynamic states */
-   TU_DYNAMIC_STATE_SAMPLE_LOCATIONS = VK_DYNAMIC_STATE_STENCIL_REFERENCE + 1,
+   TU_DYNAMIC_STATE_VIEWPORT,
+   TU_DYNAMIC_STATE_SCISSOR,
+   TU_DYNAMIC_STATE_RAST,
+   TU_DYNAMIC_STATE_DEPTH_BIAS,
+   TU_DYNAMIC_STATE_BLEND_CONSTANTS,
+   TU_DYNAMIC_STATE_DS,
    TU_DYNAMIC_STATE_RB_DEPTH_CNTL,
-   TU_DYNAMIC_STATE_RB_STENCIL_CNTL,
+   TU_DYNAMIC_STATE_SAMPLE_LOCATIONS,
    TU_DYNAMIC_STATE_VB_STRIDE,
-   TU_DYNAMIC_STATE_RASTERIZER_DISCARD,
    TU_DYNAMIC_STATE_BLEND,
    TU_DYNAMIC_STATE_VERTEX_INPUT,
    TU_DYNAMIC_STATE_PATCH_CONTROL_POINTS,
+   TU_DYNAMIC_STATE_PRIM_MODE_SYSMEM,
+   TU_DYNAMIC_STATE_A7XX_FRAGMENT_SHADING_RATE = TU_DYNAMIC_STATE_PRIM_MODE_SYSMEM,
    TU_DYNAMIC_STATE_COUNT,
-   /* no associated draw state: */
-   TU_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY = TU_DYNAMIC_STATE_COUNT,
-   TU_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE,
-   TU_DYNAMIC_STATE_LOGIC_OP,
-   TU_DYNAMIC_STATE_COLOR_WRITE_ENABLE,
-   /* re-use the line width enum as it uses GRAS_SU_CNTL: */
-   TU_DYNAMIC_STATE_GRAS_SU_CNTL = VK_DYNAMIC_STATE_LINE_WIDTH,
 };
 
 struct cache_entry;
 
-struct tu_lrz_pipeline
+struct tu_lrz_blend
 {
-   uint32_t force_disable_mask;
-
-   struct {
-      bool has_kill;
-      bool force_early_z;
-      bool early_fragment_tests;
-   } fs;
-
-   bool force_late_z;
+   bool valid;
+   bool reads_dest;
 };
 
-struct tu_compiled_shaders
+struct tu_bandwidth
 {
-   struct vk_pipeline_cache_object base;
+   uint32_t color_bandwidth_per_sample;
+   uint32_t depth_cpp_per_sample;
+   uint32_t stencil_cpp_per_sample;
+   bool valid;
+};
 
-   struct tu_const_state const_state[MESA_SHADER_STAGES];
-   uint8_t active_desc_sets;
-
-   struct ir3_shader_variant *variants[MESA_SHADER_STAGES];
-
-   struct ir3_shader_variant *safe_const_variants[MESA_SHADER_STAGES];
+struct tu_disable_fs
+{
+   bool disable_fs;
+   bool valid;
 };
 
 struct tu_nir_shaders
@@ -75,7 +68,6 @@ struct tu_nir_shaders
    nir_shader *nir[MESA_SHADER_STAGES];
 };
 
-extern const struct vk_pipeline_cache_object_ops tu_shaders_ops;
 extern const struct vk_pipeline_cache_object_ops tu_nir_shaders_ops;
 
 static bool inline
@@ -86,6 +78,10 @@ tu6_shared_constants_enable(const struct tu_pipeline_layout *layout,
           layout->push_constant_size <= (compiler->shared_consts_size * 16);
 }
 
+enum ir3_push_consts_type
+tu_push_consts_type(const struct tu_pipeline_layout *layout,
+                    const struct ir3_compiler *compiler);
+
 struct tu_program_descriptor_linkage
 {
    struct ir3_const_state const_state;
@@ -93,6 +89,70 @@ struct tu_program_descriptor_linkage
    uint32_t constlen;
 
    struct tu_const_state tu_const_state;
+};
+
+struct tu_program_state
+{
+      struct tu_draw_state config_state;
+      struct tu_draw_state vs_state, vs_binning_state;
+      struct tu_draw_state hs_state;
+      struct tu_draw_state ds_state;
+      struct tu_draw_state gs_state, gs_binning_state;
+      struct tu_draw_state vpc_state;
+      struct tu_draw_state fs_state;
+
+      struct tu_push_constant_range shared_consts;
+
+      struct tu_program_descriptor_linkage link[MESA_SHADER_STAGES];
+
+      char stage_sha1[MESA_SHADER_STAGES][SHA1_DIGEST_STRING_LENGTH];
+
+      unsigned dynamic_descriptor_offsets[MAX_SETS];
+
+      /* With FDM, we control the fragment area by overriding the viewport and
+       * scsissor. In order to have different areas for different views, we
+       * need to have a viewport/scissor per FDM layer. There are various
+       * possible scenarios based on the shader and whether multiview or
+       * per-layer sampling is enabled, that are communicated to the driver
+       * via the struct members below:
+       * 
+       * - The shader writes gl_ViewportIndex, managing multiple viewports in
+       *   a way that may not correspond to FDM layer:
+       *   - Set everything to false. The driver will set shared_scale and
+       *     apply the same scaling to all viewports/scissors.
+       * - Multiview is enabled:
+       *   - Set per_view_viewport.
+       *   - Set fake_single_viewport to splat viewport 0 to all viewports.
+       *       - (Not implemented yet) if the user requests per-view
+       *         viewports, don't set fake_single_viewport and let the user
+       *         set multiple viewports that are transformed independently.
+       * - Multiview is not enabled and per-layer FDM sampling is enabled:
+       *   - Inject code into shader and set per_layer_viewport.
+       *   - Set fake_single_viewport to splat viewport 0 to all viewports.
+       */
+
+      /* Whether the per-view-viewport feature should be enabled in HW. This
+       * implicitly adds gl_ViewIndex to gl_ViewportIndex so that from a HW
+       * point of view (but not necessarily the user's point of view!) there
+       * is a viewport per view.
+       */
+      bool per_view_viewport;
+      /* Whether gl_ViewportIndex has been set to gl_Layer, so that from a HW
+       * point of view (but not necessarily the user's point of view!) there
+       * is a viewport per view.
+       */
+      bool per_layer_viewport;
+      /* If per_view_viewport or per_layer_viewport is true and this is true,
+       * the app has provided a single viewport and we need to fake it by
+       * duplicating the viewport across views before transforming each
+       * viewport separately using FDM state.
+       */
+      bool fake_single_viewport;
+
+      bool writes_shading_rate;
+      bool reads_shading_rate;
+      bool accesses_smask;
+      bool uses_ray_intersection;
 };
 
 struct tu_pipeline_executable {
@@ -106,203 +166,129 @@ struct tu_pipeline_executable {
    char *disasm;
 };
 
+enum tu_pipeline_type {
+   TU_PIPELINE_GRAPHICS,
+   TU_PIPELINE_GRAPHICS_LIB,
+   TU_PIPELINE_COMPUTE,
+};
+
 struct tu_pipeline
 {
    struct vk_object_base base;
+   enum tu_pipeline_type type;
 
    struct tu_cs cs;
    struct tu_suballoc_bo bo;
-
-   /* Separate BO for private memory since it should GPU writable */
-   struct tu_bo *pvtmem_bo;
 
    VkShaderStageFlags active_stages;
    uint32_t active_desc_sets;
 
    /* mask of enabled dynamic states
-    * if BIT(i) is set, pipeline->dynamic_state[i] is *NOT* used
+    * if BIT(i) is set, pipeline->dynamic_state[i] is used
     */
-   uint32_t dynamic_state_mask;
+   uint32_t set_state_mask;
    struct tu_draw_state dynamic_state[TU_DYNAMIC_STATE_COUNT];
 
-   VkGraphicsPipelineLibraryFlagsEXT state;
-
-   /* for dynamic states which use the same register: */
-   struct {
-      uint32_t gras_su_cntl, gras_su_cntl_mask;
-      uint32_t pc_raster_cntl, pc_raster_cntl_mask;
-      uint32_t vpc_unknown_9107, vpc_unknown_9107_mask;
-      uint32_t rb_depth_cntl;
-      enum a5xx_line_mode line_mode;
-      bool provoking_vertex_last;
-
-      uint32_t multiview_mask;
-
-      struct tu_draw_state state;
-   } rast;
-
-   /* RB_DEPTH_CNTL state comes from both rast and depth/stencil state.
-    */
-   struct {
-      uint32_t rb_depth_cntl, rb_depth_cntl_mask;
-   } rast_ds;
+   BITSET_DECLARE(static_state_mask, MESA_VK_DYNAMIC_GRAPHICS_STATE_ENUM_MAX);
 
    struct {
-      uint32_t rb_depth_cntl, rb_depth_cntl_mask;
-      uint32_t rb_stencil_cntl, rb_stencil_cntl_mask;
-      uint32_t stencil_wrmask;
       bool raster_order_attachment_access;
-      bool write_enable;
    } ds;
-
-   struct {
-      unsigned num_rts;
-      uint32_t rb_mrt_control[MAX_RTS], rb_mrt_control_mask;
-      uint32_t rb_mrt_blend_control[MAX_RTS];
-      uint32_t sp_blend_cntl, sp_blend_cntl_mask;
-      uint32_t rb_blend_cntl, rb_blend_cntl_mask;
-      uint32_t color_write_enable, blend_enable;
-      bool logic_op_enabled, rop_reads_dst;
-      bool raster_order_attachment_access;
-   } blend;
 
    /* Misc. info from the fragment output interface state that is used
     * elsewhere.
     */
    struct {
-      /* memory bandwidth cost (in bytes) for color attachments */
-      uint32_t color_bandwidth_per_sample;
-      uint32_t depth_cpp_per_sample;
-      uint32_t stencil_cpp_per_sample;
-
-      bool rb_depth_cntl_disable;
-
-      VkSampleCountFlagBits samples;
-
-      bool subpass_feedback_loop_color, subpass_feedback_loop_ds;
-      bool feedback_loop_may_involve_textures;
+      bool raster_order_attachment_access;
    } output;
 
    /* In other words - framebuffer fetch support */
    struct {
       /* If the pipeline sets SINGLE_PRIM_MODE for sysmem. */
       bool sysmem_single_prim_mode;
-      struct tu_draw_state state_sysmem, state_gmem;
+      struct tu_draw_state state_gmem;
    } prim_order;
 
    /* draw states for the pipeline */
    struct tu_draw_state load_state;
 
-   struct {
-      uint32_t num_vbs;
-   } vi;
+   struct tu_shader *shaders[MESA_SHADER_STAGES];
 
-   struct tu_push_constant_range shared_consts;
+   struct tu_program_state program;
 
-   struct
-   {
-      struct tu_draw_state config_state;
-      struct tu_draw_state state;
-      struct tu_draw_state binning_state;
-
-      struct tu_program_descriptor_linkage link[MESA_SHADER_STAGES];
-
-      uint32_t vs_param_stride;
-      uint32_t hs_param_stride;
-      uint32_t hs_param_dwords;
-      uint32_t hs_vertices_out;
-      uint32_t cs_instrlen;
-   } program;
-
-   struct
-   {
-      enum pc_di_primtype primtype;
-      bool primitive_restart;
-   } ia;
-
-   struct
-   {
-      uint32_t patch_type;
-      uint32_t patch_control_points;
-      bool upper_left_domain_origin;
-   } tess;
-
-   struct
-   {
-      uint32_t local_size[3];
-      uint32_t subgroup_size;
-   } compute;
-
-   struct tu_lrz_pipeline lrz;
-
-   struct {
-      bool z_negative_one_to_one;
-   } viewport;
-
-   /* Used only for libraries. compiled_shaders only contains variants compiled
-    * by this pipeline, and it owns them, so when it is freed they disappear.
-    * Similarly, nir_shaders owns the link-time NIR. shaders points to the
-    * shaders from this pipeline and all libraries included in it, for
-    * convenience.
-    */
-   struct tu_compiled_shaders *compiled_shaders;
-   struct tu_nir_shaders *nir_shaders;
-   struct {
-      nir_shader *nir;
-      struct tu_shader_key key;
-      struct tu_const_state const_state;
-      struct ir3_shader_variant *variant, *safe_const_variant;
-   } shaders[MESA_SHADER_FRAGMENT + 1];
-
-   struct ir3_shader_key ir3_key;
-
-   /* Used for libraries, to stitch together an overall layout for the final
-    * pipeline.
-    */
-   struct tu_descriptor_set_layout *layouts[MAX_SETS];
-   unsigned num_sets;
-   unsigned push_constant_size;
-   bool independent_sets;
+   struct tu_lrz_blend lrz_blend;
+   struct tu_bandwidth bandwidth;
+   struct tu_disable_fs disable_fs;
 
    void *executables_mem_ctx;
    /* tu_pipeline_executable */
    struct util_dynarray executables;
 };
+
+struct tu_graphics_lib_pipeline {
+   struct tu_pipeline base;
+
+   VkGraphicsPipelineLibraryFlagsEXT state;
+
+   struct vk_graphics_pipeline_state graphics_state;
+
+   /* For vk_graphics_pipeline_state */
+   void *state_data;
+
+   struct tu_nir_shaders *nir_shaders;
+   struct {
+      nir_shader *nir;
+      struct tu_shader_key key;
+   } shaders[MESA_SHADER_FRAGMENT + 1];
+
+   /* Used to stitch together an overall layout for the final pipeline. */
+   struct tu_descriptor_set_layout *layouts[MAX_SETS];
+   unsigned num_sets;
+   unsigned push_constant_size;
+   bool independent_sets;
+};
+
+struct tu_graphics_pipeline {
+   struct tu_pipeline base;
+
+   struct vk_dynamic_graphics_state dynamic_state;
+
+   /* Only used if the sample locations are static but the enable is dynamic.
+    * Otherwise we should be able to precompile the draw state.
+    */
+   struct vk_sample_locations_state sample_locations;
+
+   VkImageAspectFlags feedback_loops;
+   bool feedback_loop_may_involve_textures;
+};
+
+struct tu_compute_pipeline {
+   struct tu_pipeline base;
+
+   uint32_t local_size[3];
+   uint32_t instrlen;
+};
+
 VK_DEFINE_NONDISP_HANDLE_CASTS(tu_pipeline, base, VkPipeline,
                                VK_OBJECT_TYPE_PIPELINE)
 
-void
-tu6_emit_viewport(struct tu_cs *cs, const VkViewport *viewport, uint32_t num_viewport,
-                  bool z_negative_one_to_one);
+#define TU_DECL_PIPELINE_DOWNCAST(pipe_type, pipe_enum)              \
+   static inline struct tu_##pipe_type##_pipeline *                  \
+   tu_pipeline_to_##pipe_type(struct tu_pipeline *pipeline)          \
+   {                                                                 \
+      assert(pipeline->type == pipe_enum);                           \
+      return (struct tu_##pipe_type##_pipeline *) pipeline;          \
+   }
 
-void
-tu6_emit_scissor(struct tu_cs *cs, const VkRect2D *scs, uint32_t scissor_count);
+TU_DECL_PIPELINE_DOWNCAST(graphics, TU_PIPELINE_GRAPHICS)
+TU_DECL_PIPELINE_DOWNCAST(graphics_lib, TU_PIPELINE_GRAPHICS_LIB)
+TU_DECL_PIPELINE_DOWNCAST(compute, TU_PIPELINE_COMPUTE)
 
-void
-tu6_emit_sample_locations(struct tu_cs *cs, const VkSampleLocationsInfoEXT *samp_loc);
+VkOffset2D tu_fdm_per_bin_offset(VkExtent2D frag_area, VkRect2D bin,
+                                 VkOffset2D common_bin_offset);
 
-void
-tu6_emit_depth_bias(struct tu_cs *cs,
-                    float constant_factor,
-                    float clamp,
-                    float slope_factor);
-
-#define TU6_EMIT_VERTEX_INPUT_MAX_DWORDS (MAX_VERTEX_ATTRIBS * 2 + 1)
-
-void tu6_emit_vertex_input(struct tu_cs *cs,
-                           uint32_t binding_count,
-                           const VkVertexInputBindingDescription2EXT *bindings,
-                           uint32_t attr_count,
-                           const VkVertexInputAttributeDescription2EXT *attrs);
-
-#define EMIT_CONST_DWORDS(const_dwords) (4 + const_dwords)
-#define TU6_EMIT_PATCH_CONTROL_POINTS_DWORDS(hs_param_dwords) \
-   (EMIT_CONST_DWORDS(4) + EMIT_CONST_DWORDS(hs_param_dwords) + 2 + 2 + 2)
-void tu6_emit_patch_control_points(struct tu_cs *cs,
-                                   const struct tu_pipeline *pipeline,
-                                   unsigned patch_control_points);
-
-uint32_t tu6_rb_mrt_control_rop(VkLogicOp op, bool *rop_reads_dst);
+template <chip CHIP>
+uint32_t tu_emit_draw_state(struct tu_cmd_buffer *cmd);
 
 struct tu_pvtmem_config {
    uint64_t iova;
@@ -311,18 +297,17 @@ struct tu_pvtmem_config {
    bool per_wave;
 };
 
+template <chip CHIP>
 void
 tu6_emit_xs_config(struct tu_cs *cs,
                    gl_shader_stage stage,
                    const struct ir3_shader_variant *xs);
 
+template <chip CHIP>
 void
-tu6_emit_xs(struct tu_cs *cs,
-            gl_shader_stage stage,
-            const struct ir3_shader_variant *xs,
-            const struct tu_pvtmem_config *pvtmem,
-            uint64_t binary_iova);
+tu6_emit_shared_consts_enable(struct tu_cs *cs, bool shared_consts_enable);
 
+template <chip CHIP>
 void
 tu6_emit_vpc(struct tu_cs *cs,
              const struct ir3_shader_variant *vs,
@@ -332,6 +317,8 @@ tu6_emit_vpc(struct tu_cs *cs,
              const struct ir3_shader_variant *fs);
 
 void
-tu6_emit_fs_inputs(struct tu_cs *cs, const struct ir3_shader_variant *fs);
+tu_fill_render_pass_state(struct vk_render_pass_state *rp,
+                          const struct tu_render_pass *pass,
+                          const struct tu_subpass *subpass);
 
 #endif /* TU_PIPELINE_H */

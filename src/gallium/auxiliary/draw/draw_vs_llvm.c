@@ -53,8 +53,7 @@ static void
 vs_llvm_run_linear(struct draw_vertex_shader *shader,
                    const float (*input)[4],
                    float (*output)[4],
-                   const void *constants[PIPE_MAX_CONSTANT_BUFFERS],
-                   const unsigned constants_size[PIPE_MAX_CONSTANT_BUFFERS],
+                   const struct draw_buffer_info *constants,
                    unsigned count,
                    unsigned input_stride,
                    unsigned output_stride,
@@ -95,7 +94,7 @@ draw_create_vs_llvm(struct draw_context *draw,
 
    if (state->type == PIPE_SHADER_IR_NIR) {
       vs->base.state.ir.nir = state->ir.nir;
-      nir_shader *nir = (nir_shader *)state->ir.nir;
+      nir_shader *nir = state->ir.nir;
       if (!nir->options->lower_uniforms_to_ubo)
          NIR_PASS_V(state->ir.nir, nir_lower_uniforms_to_ubo, false, false);
       nir_tgsi_scan_shader(state->ir.nir, &vs->base.info, true);

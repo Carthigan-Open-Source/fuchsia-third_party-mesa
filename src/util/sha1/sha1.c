@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "u_endian.h"
+#include "macros.h"
 #include "sha1.h"
 
 #define rol(value, bits) (((value) << (bits)) | ((value) >> (32 - (bits))))
@@ -51,7 +52,7 @@ typedef union {
 /*
  * Hash a single 512-bit block. This is the core of the algorithm.
  */
-void
+static void
 SHA1Transform(uint32_t state[5], const uint8_t buffer[SHA1_BLOCK_LENGTH])
 {
 	uint32_t a, b, c, d, e;
@@ -131,8 +132,10 @@ SHA1Update(SHA1_CTX *context, const uint8_t *data, size_t len)
 	if ((j + len) > 63) {
 		(void)memcpy(&context->buffer[j], data, (i = 64-j));
 		SHA1Transform(context->state, context->buffer);
-		for ( ; i + 63 < len; i += 64)
+		for ( ; i + 63 < len; i += 64) {
+			assume(len >= 64);
 			SHA1Transform(context->state, (uint8_t *)&data[i]);
+		}
 		j = 0;
 	} else {
 		i = 0;
@@ -144,7 +147,7 @@ SHA1Update(SHA1_CTX *context, const uint8_t *data, size_t len)
 /*
  * Add padding and return the message digest.
  */
-void
+static void
 SHA1Pad(SHA1_CTX *context)
 {
 	uint8_t finalcount[8];

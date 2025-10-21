@@ -1,37 +1,28 @@
 /*
  * Copyright 2010 Jerome Glisse <glisse@freedesktop.org>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
+
 #include "r600_formats.h"
 #include "r600_shader.h"
 #include "r600_query.h"
+#include "r600d_common.h"
 #include "evergreend.h"
 
 #include "pipe/p_shader_tokens.h"
+#include "util/u_endian.h"
 #include "util/u_pack_color.h"
 #include "util/u_memory.h"
 #include "util/u_framebuffer.h"
 #include "util/u_dual_blend.h"
 #include "evergreen_compute.h"
 #include "util/u_math.h"
+#include "util/u_upload_mgr.h"
+
+#include <assert.h>
+
+static const unsigned neutral_swz[4] = { PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y,
+					 PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W };
 
 static inline unsigned evergreen_array_mode(unsigned mode)
 {
@@ -225,13 +216,13 @@ static uint32_t r600_translate_dbformat(enum pipe_format format)
 static bool r600_is_sampler_format_supported(struct pipe_screen *screen, enum pipe_format format)
 {
 	return r600_translate_texformat(screen, format, NULL, NULL, NULL,
-                                   FALSE) != ~0U;
+                                   false) != ~0U;
 }
 
 static bool r600_is_colorbuffer_format_supported(enum amd_gfx_level chip, enum pipe_format format)
 {
-	return r600_translate_colorformat(chip, format, FALSE) != ~0U &&
-		r600_translate_colorswap(format, FALSE) != ~0U;
+	return r600_translate_colorformat(chip, format, false) != ~0U &&
+		r600_translate_colorswap(format, false) != ~0U;
 }
 
 static bool r600_is_zs_format_supported(enum pipe_format format)
@@ -254,6 +245,9 @@ bool evergreen_is_format_supported(struct pipe_screen *screen,
 		return false;
 	}
 
+	if (util_format_get_num_planes(format) > 1)
+		return false;
+
 	if (MAX2(1, sample_count) != MAX2(1, storage_sample_count))
 		return false;
 
@@ -273,7 +267,10 @@ bool evergreen_is_format_supported(struct pipe_screen *screen,
 
 	if (usage & PIPE_BIND_SAMPLER_VIEW) {
 		if (target == PIPE_BUFFER) {
-			if (r600_is_buffer_format_supported(format, false))
+			if (r600_is_buffer_format_supported(format, false,
+							    rscreen->b.family >= CHIP_PALM ?
+							    R600_PBO_WORKAROUND_PALM_TO_ARUBA :
+							    R600_PBO_WORKAROUND_CEDAR_TO_HEMLOCK))
 				retval |= PIPE_BIND_SAMPLER_VIEW;
 		} else {
 			if (r600_is_sampler_format_supported(screen, format))
@@ -303,7 +300,10 @@ bool evergreen_is_format_supported(struct pipe_screen *screen,
 	}
 
 	if ((usage & PIPE_BIND_VERTEX_BUFFER) &&
-	    r600_is_buffer_format_supported(format, true)) {
+	    r600_is_buffer_format_supported(format, true,
+					    rscreen->b.family >= CHIP_PALM ?
+					    R600_PBO_WORKAROUND_PALM_TO_ARUBA :
+					    R600_PBO_WORKAROUND_CEDAR_TO_HEMLOCK)) {
 		retval |= PIPE_BIND_VERTEX_BUFFER;
 	}
 
@@ -324,6 +324,7 @@ static void *evergreen_create_blend_state_mode(struct pipe_context *ctx,
 					       const struct pipe_blend_state *state, int mode)
 {
 	uint32_t color_control = 0, target_mask = 0;
+	uint32_t alpha_to_mask = 0;
 	struct r600_blend_state *blend = CALLOC_STRUCT(r600_blend_state);
 
 	if (!blend) {
@@ -359,14 +360,27 @@ static void *evergreen_create_blend_state_mode(struct pipe_context *ctx,
 	else
 		color_control |= S_028808_MODE(V_028808_CB_DISABLE);
 
-
 	r600_store_context_reg(&blend->buffer, R_028808_CB_COLOR_CONTROL, color_control);
-	r600_store_context_reg(&blend->buffer, R_028B70_DB_ALPHA_TO_MASK,
-			       S_028B70_ALPHA_TO_MASK_ENABLE(state->alpha_to_coverage) |
-			       S_028B70_ALPHA_TO_MASK_OFFSET0(2) |
-			       S_028B70_ALPHA_TO_MASK_OFFSET1(2) |
-			       S_028B70_ALPHA_TO_MASK_OFFSET2(2) |
-			       S_028B70_ALPHA_TO_MASK_OFFSET3(2));
+
+	if (state->alpha_to_coverage) {
+		if (state->alpha_to_coverage_dither) {
+			alpha_to_mask = S_028B70_ALPHA_TO_MASK_ENABLE(1) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET0(3) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET1(1) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET2(0) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET3(2) |
+			                S_028B70_OFFSET_ROUND(1);
+		} else {
+			alpha_to_mask = S_028B70_ALPHA_TO_MASK_ENABLE(1) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET0(2) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET1(2) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET2(2) |
+			                S_028B70_ALPHA_TO_MASK_OFFSET3(2) |
+			                S_028B70_OFFSET_ROUND(0);
+		}
+	}
+	r600_store_context_reg(&blend->buffer, R_028B70_DB_ALPHA_TO_MASK, alpha_to_mask);
+
 	r600_store_context_reg_seq(&blend->buffer, R_028780_CB_BLEND0_CONTROL, 8);
 
 	/* Copy over the dwords set so far into buffer_no_blend.
@@ -502,12 +516,12 @@ static void *evergreen_create_rs_state(struct pipe_context *ctx,
 		S_028810_DX_LINEAR_ATTR_CLIP_ENA(1) |
 		S_028810_DX_RASTERIZATION_KILL(state->rasterizer_discard);
 	rs->multisample_enable = state->multisample;
+	rs->line_width = state->line_width;
 
 	/* offset */
 	rs->offset_units = state->offset_units;
 	rs->offset_scale = state->offset_scale * 16.0f;
 	rs->offset_enable = state->offset_point || state->offset_line || state->offset_tri;
-	rs->offset_units_unscaled = state->offset_units_unscaled;
 
 	if (state->point_size_per_vertex) {
 		psize_min = util_get_min_point_size(state);
@@ -517,6 +531,7 @@ static void *evergreen_create_rs_state(struct pipe_context *ctx,
 		psize_min = state->point_size;
 		psize_max = state->point_size;
 	}
+	rs->max_point_size = psize_max;
 
 	spi_interp = S_0286D4_FLAT_SHADE_ENA(1);
 	spi_interp |= S_0286D4_PNT_SPRITE_ENA(1) |
@@ -548,10 +563,12 @@ static void *evergreen_create_rs_state(struct pipe_context *ctx,
 	if (rctx->b.gfx_level == CAYMAN) {
 		r600_store_context_reg(&rs->buffer, CM_R_028BE4_PA_SU_VTX_CNTL,
 				       S_028C08_PIX_CENTER_HALF(state->half_pixel_center) |
+				       S_028C08_ROUND_MODE(V_028C08_X_ROUND_TO_EVEN) |
 				       S_028C08_QUANT_MODE(V_028C08_X_1_256TH));
 	} else {
 		r600_store_context_reg(&rs->buffer, R_028C08_PA_SU_VTX_CNTL,
 				       S_028C08_PIX_CENTER_HALF(state->half_pixel_center) |
+				       S_028C08_ROUND_MODE(V_028C08_X_ROUND_TO_EVEN) |
 				       S_028C08_QUANT_MODE(V_028C08_X_1_256TH));
 	}
 
@@ -591,7 +608,8 @@ static void *evergreen_create_sampler_state(struct pipe_context *ctx,
 	 * MIP_FILTER will also be set to NONE. However, if more then one LOD is
 	 * configured, then the texture lookup seems to fail for some specific texture
 	 * formats. Forcing the number of LODs to one in this case fixes it. */
-	if (state->min_mip_filter == PIPE_TEX_MIPFILTER_NONE)
+	if (state->min_mip_filter == PIPE_TEX_MIPFILTER_NONE &&
+	    state->mag_img_filter == state->min_img_filter)
 		max_lod = state->min_lod;
 
 	ss->border_color_use = sampler_state_needs_border_color(state);
@@ -605,7 +623,7 @@ static void *evergreen_create_sampler_state(struct pipe_context *ctx,
 		S_03C000_XY_MIN_FILTER(eg_tex_filter(state->min_img_filter, max_aniso)) |
 		S_03C000_MIP_FILTER(r600_tex_mipfilter(state->min_mip_filter)) |
 		S_03C000_MAX_ANISO_RATIO(max_aniso_ratio) |
-		S_03C000_DEPTH_COMPARE_FUNCTION(r600_tex_compare(state->compare_func)) |
+		S_03C000_DEPTH_COMPARE_FUNCTION(r600_tex_compare(state->compare_mode, state->compare_func)) |
 		S_03C000_BORDER_COLOR_TYPE(ss->border_color_use ? V_03C000_SQ_TEX_BORDER_COLOR_REGISTER : 0);
 	/* R_03C004_SQ_TEX_SAMPLER_WORD1_0 */
 	ss->tex_sampler_words[1] =
@@ -654,9 +672,9 @@ static void evergreen_fill_buffer_resource_words(struct r600_context *rctx,
 	desc = util_format_description(params->pipe_format);
 
 	if (params->force_swizzle)
-		swizzle_res = r600_get_swizzle_combined(params->swizzle, NULL, TRUE);
+		swizzle_res = r600_get_swizzle_combined(params->swizzle, NULL, true);
 	else
-		swizzle_res = r600_get_swizzle_combined(desc->swizzle, params->swizzle, TRUE);
+		swizzle_res = r600_get_swizzle_combined(desc->swizzle, params->swizzle, true);
 
 	va = tmp->resource.gpu_address + params->offset;
 	*skip_mip_address_reloc = true;
@@ -682,8 +700,7 @@ static void evergreen_fill_buffer_resource_words(struct r600_context *rctx,
 
 static struct pipe_sampler_view *
 texture_buffer_sampler_view(struct r600_context *rctx,
-			    struct r600_pipe_sampler_view *view,
-			    unsigned width0, unsigned height0)
+			    struct r600_pipe_sampler_view *view)
 {
 	struct r600_texture *tmp = (struct r600_texture*)view->base.texture;
 	struct eg_buf_res_params params;
@@ -692,7 +709,9 @@ texture_buffer_sampler_view(struct r600_context *rctx,
 
 	params.pipe_format = view->base.format;
 	params.offset = view->base.u.buf.offset;
-	params.size = view->base.u.buf.size;
+	params.size = MIN2(util_format_get_blocksize(view->base.format) *
+			   rctx->screen->b.b.caps.max_texel_buffer_elements,
+			   view->base.u.buf.size);
 	params.swizzle[0] = view->base.swizzle_r;
 	params.swizzle[1] = view->base.swizzle_g;
 	params.swizzle[2] = view->base.swizzle_b;
@@ -738,7 +757,7 @@ static int evergreen_fill_tex_resource_words(struct r600_context *rctx,
 	unsigned base_level, first_level, last_level;
 	unsigned dim, last_layer;
 	uint64_t va;
-	bool do_endian_swap = FALSE;
+	bool do_endian_swap = false;
 
 	tile_split = tmp->surface.u.legacy.tile_split;
 	surflevel = tmp->surface.u.legacy.level;
@@ -767,7 +786,7 @@ static int evergreen_fill_tex_resource_words(struct r600_context *rctx,
 		}
 	}
 
-	if (R600_BIG_ENDIAN)
+	if (UTIL_ARCH_BIG_ENDIAN)
 		do_endian_swap = !tmp->db_compatible;
 
 	format = r600_translate_texformat(rctx->b.b.screen, params->pipe_format,
@@ -933,7 +952,7 @@ evergreen_create_sampler_view_custom(struct pipe_context *ctx,
 	view->base.context = ctx;
 
 	if (state->target == PIPE_BUFFER)
-		return texture_buffer_sampler_view(rctx, view, width0, height0);
+		return texture_buffer_sampler_view(rctx, view);
 
 	memset(&params, 0, sizeof(params));
 	params.pipe_format = state->format;
@@ -1042,7 +1061,7 @@ struct r600_tex_color_info {
 	unsigned fmask;
 	unsigned fmask_slice;
 	uint64_t offset;
-	boolean export_16bpc;
+	bool export_16bpc;
 };
 
 static void evergreen_set_color_surface_buffer(struct r600_context *rctx,
@@ -1063,17 +1082,13 @@ static void evergreen_set_color_surface_buffer(struct r600_context *rctx,
 
 	width_elements = last_element - first_element + 1;
 
-	format = r600_translate_colorformat(rctx->b.gfx_level, pformat, FALSE);
-	swap = r600_translate_colorswap(pformat, FALSE);
+	format = r600_translate_colorformat(rctx->b.gfx_level, pformat, false);
+	swap = r600_translate_colorswap(pformat, false);
 
-	endian = r600_colorformat_endian_swap(format, FALSE);
+	endian = r600_colorformat_endian_swap(format, false);
 
 	desc = util_format_description(pformat);
-	for (i = 0; i < 4; i++) {
-		if (desc->channel[i].type != UTIL_FORMAT_TYPE_VOID) {
-			break;
-		}
-	}
+	i = util_format_get_first_non_void_channel(pformat);
 	ntype = V_028C70_NUMBER_UNORM;
 	if (desc->colorspace == UTIL_FORMAT_COLORSPACE_SRGB)
 		ntype = V_028C70_NUMBER_SRGB;
@@ -1126,7 +1141,7 @@ static void evergreen_set_color_surface_common(struct r600_context *rctx,
 	unsigned non_disp_tiling, macro_aspect, tile_split, bankh, bankw, fmask_bankh, nbanks;
 	unsigned format, swap, ntype, endian;
 	const struct util_format_description *desc;
-	bool blend_clamp = 0, blend_bypass = 0, do_endian_swap = FALSE;
+	bool blend_clamp = 0, blend_bypass = 0, do_endian_swap = false;
 	int i;
 
 	color->offset = (uint64_t)rtex->surface.u.legacy.level[level].offset_256B * 256;
@@ -1179,11 +1194,7 @@ static void evergreen_set_color_surface_common(struct r600_context *rctx,
 	}
 	nbanks = eg_num_banks(rscreen->b.info.r600_num_banks);
 	desc = util_format_description(pformat);
-	for (i = 0; i < 4; i++) {
-		if (desc->channel[i].type != UTIL_FORMAT_TYPE_VOID) {
-			break;
-		}
-	}
+	i = util_format_get_first_non_void_channel(pformat);
 	color->attrib = S_028C74_TILE_SPLIT(tile_split)|
 		S_028C74_NUM_BANKS(nbanks) |
 		S_028C74_BANK_WIDTH(bankw) |
@@ -1220,7 +1231,7 @@ static void evergreen_set_color_surface_common(struct r600_context *rctx,
 		ntype = V_028C70_NUMBER_FLOAT;
 	}
 
-	if (R600_BIG_ENDIAN)
+	if (UTIL_ARCH_BIG_ENDIAN)
 		do_endian_swap = !rtex->db_compatible;
 
 	format = r600_translate_colorformat(rctx->b.gfx_level, pformat, do_endian_swap);
@@ -1323,12 +1334,12 @@ void evergreen_init_color_surface(struct r600_context *rctx,
 				  struct r600_surface *surf)
 {
 	struct r600_texture *rtex = (struct r600_texture*)surf->base.texture;
-	unsigned level = surf->base.u.tex.level;
+	unsigned level = surf->base.level;
 	struct r600_tex_color_info color;
 
 	evergreen_set_color_surface_common(rctx, rtex, level,
-					   surf->base.u.tex.first_layer,
-					   surf->base.u.tex.last_layer,
+					   surf->base.first_layer,
+					   surf->base.last_layer,
 					   surf->base.format,
 					   &color);
 
@@ -1355,7 +1366,7 @@ static void evergreen_init_depth_surface(struct r600_context *rctx,
 {
 	struct r600_screen *rscreen = rctx->screen;
 	struct r600_texture *rtex = (struct r600_texture*)surf->base.texture;
-	unsigned level = surf->base.u.tex.level;
+	unsigned level = surf->base.level;
 	struct legacy_surf_level *levelinfo = &rtex->surface.u.legacy.level[level];
 	uint64_t offset;
 	unsigned format, array_mode;
@@ -1403,8 +1414,8 @@ static void evergreen_init_depth_surface(struct r600_context *rctx,
 	assert(levelinfo->nblk_x % 8 == 0 && levelinfo->nblk_y % 8 == 0);
 
 	surf->db_depth_base = offset;
-	surf->db_depth_view = S_028008_SLICE_START(surf->base.u.tex.first_layer) |
-			      S_028008_SLICE_MAX(surf->base.u.tex.last_layer);
+	surf->db_depth_view = S_028008_SLICE_START(surf->base.first_layer) |
+			      S_028008_SLICE_MAX(surf->base.last_layer);
 	surf->db_depth_size = S_028058_PITCH_TILE_MAX(levelinfo->nblk_x / 8 - 1) |
 			      S_028058_HEIGHT_TILE_MAX(levelinfo->nblk_y / 8 - 1);
 	surf->db_depth_slice = S_02805C_SLICE_TILE_MAX(levelinfo->nblk_x *
@@ -1460,17 +1471,18 @@ static void evergreen_set_framebuffer_state(struct pipe_context *ctx,
 			 R600_CONTEXT_FLUSH_AND_INV_DB_META |
 			 R600_CONTEXT_INV_TEX_CACHE;
 
+	util_framebuffer_init(ctx, state, rctx->framebuffer.fb_cbufs, &rctx->framebuffer.fb_zsbuf);
 	util_copy_framebuffer_state(&rctx->framebuffer.state, state);
 
 	/* Colorbuffers. */
 	rctx->framebuffer.export_16bpc = state->nr_cbufs != 0;
-	rctx->framebuffer.cb0_is_integer = state->nr_cbufs && state->cbufs[0] &&
-					   util_format_is_pure_integer(state->cbufs[0]->format);
+	rctx->framebuffer.cb0_is_integer = state->nr_cbufs && state->cbufs[0].texture &&
+					   util_format_is_pure_integer(state->cbufs[0].format);
 	rctx->framebuffer.compressed_cb_mask = 0;
 	rctx->framebuffer.nr_samples = util_framebuffer_get_num_samples(state);
 
 	for (i = 0; i < state->nr_cbufs; i++) {
-		surf = (struct r600_surface*)state->cbufs[i];
+		surf = (struct r600_surface*)rctx->framebuffer.fb_cbufs[i];
 		if (!surf)
 			continue;
 
@@ -1478,7 +1490,7 @@ static void evergreen_set_framebuffer_state(struct pipe_context *ctx,
 
 		rtex = (struct r600_texture*)surf->base.texture;
 
-		r600_context_add_resource_size(ctx, state->cbufs[i]->texture);
+		r600_context_add_resource_size(ctx, state->cbufs[i].texture);
 
 		if (!surf->color_initialized) {
 			evergreen_init_color_surface(rctx, surf);
@@ -1499,7 +1511,7 @@ static void evergreen_set_framebuffer_state(struct pipe_context *ctx,
 		bool alphatest_bypass = false;
 		bool export_16bpc = true;
 
-		surf = (struct r600_surface*)state->cbufs[0];
+		surf = (struct r600_surface*)rctx->framebuffer.fb_cbufs[0];
 		if (surf) {
 			alphatest_bypass = surf->alphatest_bypass;
 			export_16bpc = surf->export_16bpc;
@@ -1516,17 +1528,17 @@ static void evergreen_set_framebuffer_state(struct pipe_context *ctx,
 	}
 
 	/* ZS buffer. */
-	if (state->zsbuf) {
-		surf = (struct r600_surface*)state->zsbuf;
+	if (state->zsbuf.texture) {
+		surf = (struct r600_surface*)rctx->framebuffer.fb_zsbuf;
 
-		r600_context_add_resource_size(ctx, state->zsbuf->texture);
+		r600_context_add_resource_size(ctx, state->zsbuf.texture);
 
 		if (!surf->depth_initialized) {
 			evergreen_init_depth_surface(rctx, surf);
 		}
 
-		if (state->zsbuf->format != rctx->poly_offset_state.zs_format) {
-			rctx->poly_offset_state.zs_format = state->zsbuf->format;
+		if (state->zsbuf.format != rctx->poly_offset_state.zs_format) {
+			rctx->poly_offset_state.zs_format = state->zsbuf.format;
 			r600_mark_atom_dirty(rctx, &rctx->poly_offset_state.atom);
 		}
 
@@ -1578,7 +1590,7 @@ static void evergreen_set_framebuffer_state(struct pipe_context *ctx,
 	rctx->framebuffer.atom.num_dw += (12 - state->nr_cbufs) * 3;
 
 	/* ZS buffer. */
-	if (state->zsbuf) {
+	if (state->zsbuf.texture) {
 		rctx->framebuffer.atom.num_dw += 24;
 		rctx->framebuffer.atom.num_dw += 2;
 	} else {
@@ -1703,6 +1715,96 @@ static void evergreen_emit_msaa_state(struct r600_context *rctx, int nr_samples,
 	}
 }
 
+static void
+evergreen_emit_arb_shader_image_load_store_incomplete(struct r600_context *rctx,
+						      struct radeon_cmdbuf *cs,
+						      const uint32_t pkt_flags,
+						      const int immed_id_base,
+						      const int res_id_base,
+						      const int k)
+{
+	static const uint32_t immed_resource_words[] = {
+		0x00000000,
+		0x0000ffff,
+		0x00000000,
+		S_03000C_UNCACHED(0) |
+		S_03000C_DST_SEL_X(PIPE_SWIZZLE_0) |
+		S_03000C_DST_SEL_Y(PIPE_SWIZZLE_0) |
+		S_03000C_DST_SEL_Z(PIPE_SWIZZLE_0) |
+		S_03000C_DST_SEL_W(PIPE_SWIZZLE_0),
+		0x00000000,
+		0x00000000,
+		0x00000000,
+		S_03001C_DATA_FORMAT(FMT_INVALID) |
+		S_03001C_TYPE(V_03001C_SQ_TEX_VTX_VALID_BUFFER),
+	};
+	static const uint32_t resource_words[] = {
+		0x00000000,
+		0x0000ffff,
+		0x00000000,
+		S_03000C_UNCACHED(0) |
+		S_03000C_DST_SEL_X(PIPE_SWIZZLE_0) |
+		S_03000C_DST_SEL_Y(PIPE_SWIZZLE_0) |
+		S_03000C_DST_SEL_Z(PIPE_SWIZZLE_0) |
+		S_03000C_DST_SEL_W(PIPE_SWIZZLE_0),
+		0x00000000,
+		0x00000000,
+		S_030018_TILE_SPLIT(4),
+		S_03001C_DATA_FORMAT(FMT_32) |
+		S_03001C_MACRO_TILE_ASPECT(3) |
+		S_03001C_BANK_WIDTH(0) |
+		S_03001C_BANK_HEIGHT(0) |
+		S_03001C_DEPTH_SAMPLE_ORDER(0) |
+		S_03001C_NUM_BANKS(2) |
+		S_03001C_TYPE(V_03001C_SQ_TEX_VTX_VALID_TEXTURE),
+	};
+	struct pipe_resource *dummy = NULL;
+	unsigned dummy_reloc;
+	unsigned dummy_offset;
+	void *ptr;
+
+	assert(ARRAY_SIZE(immed_resource_words) == 8);
+	assert(ARRAY_SIZE(resource_words) == 8);
+
+	u_upload_alloc(rctx->b.b.stream_uploader, 0,
+		       4,
+		       256,
+		       &dummy_offset,
+		       &dummy, &ptr);
+
+	if (!ptr)
+		return;
+
+	dummy_reloc = radeon_add_to_buffer_list(&rctx->b,
+						&rctx->b.gfx,
+						r600_resource(dummy),
+						RADEON_USAGE_READ |
+						RADEON_PRIO_SHADER_RW_BUFFER);
+
+	{
+		radeon_emit(cs, PKT3(PKT3_SET_RESOURCE, ARRAY_SIZE(immed_resource_words), 0) | pkt_flags);
+		radeon_emit(cs, (immed_id_base + k) * 8);
+		radeon_emit_array(cs, immed_resource_words, ARRAY_SIZE(immed_resource_words));
+
+		radeon_emit(cs, PKT3(PKT3_NOP, 0, 0) | pkt_flags);
+		radeon_emit(cs, dummy_reloc);
+	}
+
+	{
+		radeon_emit(cs, PKT3(PKT3_SET_RESOURCE, ARRAY_SIZE(resource_words), 0) | pkt_flags);
+		radeon_emit(cs, (res_id_base + k) * 8);
+		radeon_emit_array(cs, resource_words, ARRAY_SIZE(resource_words));
+
+		radeon_emit(cs, PKT3(PKT3_NOP, 0, 0) | pkt_flags);
+		radeon_emit(cs, dummy_reloc);
+
+		radeon_emit(cs, PKT3(PKT3_NOP, 0, 0) | pkt_flags);
+		radeon_emit(cs, dummy_reloc);
+	}
+
+	pipe_resource_reference(&dummy, NULL);
+}
+
 static void evergreen_emit_image_state(struct r600_context *rctx, struct r600_atom *atom,
 				       int immed_id_base, int res_id_base, int offset, uint32_t pkt_flags)
 {
@@ -1713,6 +1815,8 @@ static void evergreen_emit_image_state(struct r600_context *rctx, struct r600_at
 	struct r600_resource *resource;
 	int i;
 
+	assert(!(state->enabled_mask & state->incomplete_mask));
+
 	for (i = 0; i < R600_MAX_IMAGES; i++) {
 		struct r600_image_view *image = &state->views[i];
 		unsigned reloc, immed_reloc;
@@ -1720,8 +1824,17 @@ static void evergreen_emit_image_state(struct r600_context *rctx, struct r600_at
 
 		if (!pkt_flags)
 			idx += fb_state->nr_cbufs + (rctx->dual_src_blend ? 1 : 0);
-		if (!image->base.resource)
+		if (!image->base.resource) {
+			if (state->incomplete_mask & (1<<i)) {
+				evergreen_emit_arb_shader_image_load_store_incomplete(rctx,
+										      cs,
+										      pkt_flags,
+										      immed_id_base,
+										      res_id_base,
+										      i + offset);
+			}
 			continue;
+		}
 
 		resource = (struct r600_resource *)image->base.resource;
 		if (resource->b.b.target != PIPE_BUFFER)
@@ -1851,7 +1964,7 @@ static void evergreen_emit_framebuffer_state(struct r600_context *rctx, struct r
 	for (i = 0; i < nr_cbufs; i++) {
 		unsigned reloc, cmask_reloc;
 
-		cb = (struct r600_surface*)state->cbufs[i];
+		cb = (struct r600_surface*)rctx->framebuffer.fb_cbufs[i];
 		if (!cb) {
 			radeon_set_context_reg(cs, R_028C70_CB_COLOR0_INFO + i * 0x3C,
 					       S_028C70_FORMAT(V_028C70_COLOR_INVALID));
@@ -1902,7 +2015,7 @@ static void evergreen_emit_framebuffer_state(struct r600_context *rctx, struct r
 		radeon_emit(cs, reloc);
 	}
 	/* set CB_COLOR1_INFO for possible dual-src blending */
-	if (rctx->framebuffer.dual_src_blend && i == 1 && state->cbufs[0]) {
+	if (rctx->framebuffer.dual_src_blend && i == 1 && state->cbufs[0].texture) {
 		radeon_set_context_reg(cs, R_028C70_CB_COLOR0_INFO + 1 * 0x3C,
 				       cb->cb_color_info | tex->cb_color_info);
 		i++;
@@ -1915,11 +2028,11 @@ static void evergreen_emit_framebuffer_state(struct r600_context *rctx, struct r
 		radeon_set_context_reg(cs, R_028E50_CB_COLOR8_INFO + (i - 8) * 0x1C, 0);
 
 	/* ZS buffer. */
-	if (state->zsbuf) {
-		struct r600_surface *zb = (struct r600_surface*)state->zsbuf;
+	if (state->zsbuf.texture) {
+		struct r600_surface *zb = (struct r600_surface*)rctx->framebuffer.fb_zsbuf;
 		unsigned reloc = radeon_add_to_buffer_list(&rctx->b,
 						       &rctx->b.gfx,
-						       (struct r600_resource*)state->zsbuf->texture,
+						       (struct r600_resource*)state->zsbuf.texture,
 						       RADEON_USAGE_READWRITE |
 						       (zb->base.texture->nr_samples > 1 ?
 							       RADEON_PRIO_DEPTH_BUFFER_MSAA :
@@ -1977,26 +2090,24 @@ static void evergreen_emit_polygon_offset(struct r600_context *rctx, struct r600
 	float offset_scale = state->offset_scale;
 	uint32_t pa_su_poly_offset_db_fmt_cntl = 0;
 
-	if (!state->offset_units_unscaled) {
-		switch (state->zs_format) {
-		case PIPE_FORMAT_Z24X8_UNORM:
-		case PIPE_FORMAT_Z24_UNORM_S8_UINT:
-		case PIPE_FORMAT_X8Z24_UNORM:
-		case PIPE_FORMAT_S8_UINT_Z24_UNORM:
-			offset_units *= 2.0f;
-			pa_su_poly_offset_db_fmt_cntl =
-				S_028B78_POLY_OFFSET_NEG_NUM_DB_BITS((char)-24);
-			break;
-		case PIPE_FORMAT_Z16_UNORM:
-			offset_units *= 4.0f;
-			pa_su_poly_offset_db_fmt_cntl =
-				S_028B78_POLY_OFFSET_NEG_NUM_DB_BITS((char)-16);
-			break;
-		default:
-			pa_su_poly_offset_db_fmt_cntl =
-				S_028B78_POLY_OFFSET_NEG_NUM_DB_BITS((char)-23) |
-				S_028B78_POLY_OFFSET_DB_IS_FLOAT_FMT(1);
-		}
+	switch (state->zs_format) {
+	case PIPE_FORMAT_Z24X8_UNORM:
+	case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+	case PIPE_FORMAT_X8Z24_UNORM:
+	case PIPE_FORMAT_S8_UINT_Z24_UNORM:
+		offset_units *= 2.0f;
+		pa_su_poly_offset_db_fmt_cntl =
+			S_028B78_POLY_OFFSET_NEG_NUM_DB_BITS((char)-24);
+		break;
+	case PIPE_FORMAT_Z16_UNORM:
+		offset_units *= 4.0f;
+		pa_su_poly_offset_db_fmt_cntl =
+			S_028B78_POLY_OFFSET_NEG_NUM_DB_BITS((char)-16);
+		break;
+	default:
+		pa_su_poly_offset_db_fmt_cntl =
+			S_028B78_POLY_OFFSET_NEG_NUM_DB_BITS((char)-23) |
+			S_028B78_POLY_OFFSET_DB_IS_FLOAT_FMT(1);
 	}
 
 	radeon_set_context_reg_seq(cs, R_028B80_PA_SU_POLY_OFFSET_FRONT_SCALE, 4);
@@ -2033,7 +2144,7 @@ static void evergreen_emit_cb_misc_state(struct r600_context *rctx, struct r600_
 	struct r600_cb_misc_state *a = (struct r600_cb_misc_state*)atom;
 	unsigned fb_colormask = a->bound_cbufs_target_mask;
 	unsigned ps_colormask = a->ps_color_export_mask;
-	unsigned rat_colormask = evergreen_construct_rat_mask(rctx, a, a->nr_cbufs);
+	unsigned rat_colormask = evergreen_construct_rat_mask(rctx, a, a->nr_cbufs + (a->dual_src_blend ? 1 : 0));
 	radeon_set_context_reg_seq(cs, R_028238_CB_TARGET_MASK, 2);
 	radeon_emit(cs, (a->blend_colormask & fb_colormask) | rat_colormask); /* R_028238_CB_TARGET_MASK */
 	/* This must match the used export instructions exactly.
@@ -2123,13 +2234,17 @@ static void evergreen_emit_vertex_buffers(struct r600_context *rctx,
 					  unsigned pkt_flags)
 {
 	struct radeon_cmdbuf *cs = &rctx->b.gfx.cs;
-	uint32_t dirty_mask = state->dirty_mask;
+	struct r600_fetch_shader *shader = (struct r600_fetch_shader*)rctx->vertex_fetch_shader.cso;
+	uint32_t buffer_mask = shader ? shader->buffer_mask : ~0;
+	uint32_t dirty_mask = state->dirty_mask & buffer_mask;
 
 	while (dirty_mask) {
 		struct pipe_vertex_buffer *vb;
 		struct r600_resource *rbuffer;
 		uint64_t va;
 		unsigned buffer_index = u_bit_scan(&dirty_mask);
+		unsigned stride = pkt_flags == RADEON_CP_PACKET3_COMPUTE_MODE ?
+				  1 : shader->strides[buffer_index];
 
 		vb = &state->vb[buffer_index];
 		rbuffer = (struct r600_resource*)vb->buffer.resource;
@@ -2141,10 +2256,11 @@ static void evergreen_emit_vertex_buffers(struct r600_context *rctx,
 		radeon_emit(cs, PKT3(PKT3_SET_RESOURCE, 8, 0) | pkt_flags);
 		radeon_emit(cs, (resource_offset + buffer_index) * 8);
 		radeon_emit(cs, va); /* RESOURCEi_WORD0 */
-		radeon_emit(cs, rbuffer->b.b.width0 - vb->buffer_offset - 1); /* RESOURCEi_WORD1 */
+		radeon_emit(cs, rbuffer->b.b.width0 - vb->buffer_offset - 1 +
+			    (shader ? shader->width_correction[buffer_index] : 0)); /* RESOURCEi_WORD1 */
 		radeon_emit(cs, /* RESOURCEi_WORD2 */
 				 S_030008_ENDIAN_SWAP(r600_endian_swap(32)) |
-				 S_030008_STRIDE(vb->stride) |
+				 S_030008_STRIDE(stride) |
 				 S_030008_BASE_ADDRESS_HI(va >> 32UL));
 		radeon_emit(cs, /* RESOURCEi_WORD3 */
 				 S_03000C_DST_SEL_X(V_03000C_SQ_SEL_X) |
@@ -2160,7 +2276,7 @@ static void evergreen_emit_vertex_buffers(struct r600_context *rctx,
 		radeon_emit(cs, radeon_add_to_buffer_list(&rctx->b, &rctx->b.gfx, rbuffer,
 						      RADEON_USAGE_READ | RADEON_PRIO_VERTEX_BUFFER));
 	}
-	state->dirty_mask = 0;
+	state->dirty_mask &= ~buffer_mask;
 }
 
 static void evergreen_fs_emit_vertex_buffers(struct r600_context *rctx, struct r600_atom * atom)
@@ -2197,7 +2313,7 @@ static void evergreen_emit_constant_buffers(struct r600_context *rctx,
 
 		va = rbuffer->gpu_address + cb->buffer_offset;
 
-		if (buffer_index < R600_MAX_HW_CONST_BUFFERS) {
+		if (buffer_index < R600_MAX_ALU_CONST_BUFFERS) {
 			radeon_set_context_reg_flag(cs, reg_alu_constbuf_size + buffer_index * 4,
 						    DIV_ROUND_UP(cb->buffer_size, 256), pkt_flags);
 			radeon_set_context_reg_flag(cs, reg_alu_const_cache + buffer_index * 4, va >> 8,
@@ -2405,24 +2521,273 @@ static void evergreen_emit_cs_sampler_views(struct r600_context *rctx, struct r6
 	                             EG_FETCH_CONSTANTS_OFFSET_CS + R600_MAX_CONST_BUFFERS, RADEON_CP_PACKET3_COMPUTE_MODE);
 }
 
-static void evergreen_convert_border_color(union pipe_color_union *in,
-                                           union pipe_color_union *out,
-                                           enum pipe_format format)
+static void border_swizzle_nr_channels_2(const unsigned *swizzle,
+					 unsigned *output_swz)
 {
-	if (util_format_is_pure_integer(format) &&
-		 !util_format_is_depth_or_stencil(format)) {
-		const struct util_format_description *d = util_format_description(format);
+	memcpy(output_swz, neutral_swz, sizeof(neutral_swz));
 
-		for (int i = 0; i < d->nr_channels; ++i) {
-			int cs = d->channel[i].size;
-			if (d->channel[i].type == UTIL_FORMAT_TYPE_SIGNED)
-				out->f[i] = (double)(in->i[i]) / ((1ul << (cs - 1)) - 1 );
-			else if (d->channel[i].type == UTIL_FORMAT_TYPE_UNSIGNED)
-				out->f[i] = (double)(in->ui[i]) / ((1ul << cs) - 1 );
-			else
-				out->f[i] = 0;
+	if (swizzle[PIPE_SWIZZLE_X] < PIPE_SWIZZLE_Z &&
+	    swizzle[PIPE_SWIZZLE_Z] < PIPE_SWIZZLE_Z) {
+		output_swz[PIPE_SWIZZLE_Z] = PIPE_SWIZZLE_W;
+		output_swz[PIPE_SWIZZLE_W] = PIPE_SWIZZLE_Z;
+	} else if (swizzle[PIPE_SWIZZLE_Y] < PIPE_SWIZZLE_Z &&
+		   swizzle[PIPE_SWIZZLE_Z] < PIPE_SWIZZLE_Z) {
+		const bool inverted =
+			(swizzle[PIPE_SWIZZLE_Y] == PIPE_SWIZZLE_X) ^
+			(swizzle[PIPE_SWIZZLE_W] == PIPE_SWIZZLE_1);
+		output_swz[PIPE_SWIZZLE_Y] = inverted ?
+			PIPE_SWIZZLE_W : PIPE_SWIZZLE_X;
+		output_swz[PIPE_SWIZZLE_Z] = inverted ?
+			PIPE_SWIZZLE_X : PIPE_SWIZZLE_W;
+		output_swz[PIPE_SWIZZLE_X] = PIPE_SWIZZLE_Z;
+		output_swz[PIPE_SWIZZLE_W] = PIPE_SWIZZLE_Y;
+	} else if (swizzle[PIPE_SWIZZLE_Z] < PIPE_SWIZZLE_Z &&
+		   swizzle[PIPE_SWIZZLE_W] < PIPE_SWIZZLE_Z) {
+		const bool inverted =
+			(swizzle[PIPE_SWIZZLE_W] == PIPE_SWIZZLE_X) ^
+			(swizzle[PIPE_SWIZZLE_X] == PIPE_SWIZZLE_1);
+		output_swz[PIPE_SWIZZLE_Z] = inverted ?
+			PIPE_SWIZZLE_W : PIPE_SWIZZLE_X;
+		output_swz[PIPE_SWIZZLE_W] = inverted ?
+			PIPE_SWIZZLE_X : PIPE_SWIZZLE_W;
+		output_swz[PIPE_SWIZZLE_X] = PIPE_SWIZZLE_Z;
+	} else if (swizzle[PIPE_SWIZZLE_X] < PIPE_SWIZZLE_Z &&
+		   swizzle[PIPE_SWIZZLE_W] < PIPE_SWIZZLE_Z) {
+		output_swz[PIPE_SWIZZLE_W] = PIPE_SWIZZLE_Y;
+		output_swz[PIPE_SWIZZLE_Y] = PIPE_SWIZZLE_W;
+	} else if (swizzle[PIPE_SWIZZLE_Y] < PIPE_SWIZZLE_Z &&
+		   swizzle[PIPE_SWIZZLE_W] < PIPE_SWIZZLE_Z) {
+		const bool inverted =
+			(swizzle[PIPE_SWIZZLE_Y] == PIPE_SWIZZLE_X) ^
+			(swizzle[PIPE_SWIZZLE_Z] == PIPE_SWIZZLE_1);
+		output_swz[PIPE_SWIZZLE_Y] = inverted ?
+			PIPE_SWIZZLE_Y : PIPE_SWIZZLE_X;
+		output_swz[PIPE_SWIZZLE_W] = inverted ?
+			PIPE_SWIZZLE_X : PIPE_SWIZZLE_Y;
+		output_swz[PIPE_SWIZZLE_X] = PIPE_SWIZZLE_W;
+	}
+}
+
+/* These two functions cayman_sint8() and cayman_sint16() calculate
+ * the sint border color value in a way compatible with cayman.
+ * The functions check first that the value is in the representable
+ * range, if not the value is clamped. In both cases the value is
+ * truncated to be compatible with what cayman expects. */
+static inline unsigned cayman_sint8(const unsigned value)
+{
+	const unsigned mask = 0xffffff80U;
+	const unsigned value_masked = value & mask;
+
+	if (likely(!value_masked ||
+		   value_masked == mask))
+		return value & 0xff;
+
+	return value & (1U<<31) ?
+		0x80 :
+		0x7f;
+}
+
+static inline unsigned cayman_sint16(const unsigned value)
+{
+	const unsigned mask = 0xffff8000U;
+	const unsigned value_masked = value & mask;
+
+	if (likely(!value_masked ||
+		   value_masked == mask))
+		return value & 0xffff;
+
+	return value & (1U<<31) ?
+		0x8000 :
+		0x7fff;
+}
+
+static void cayman_convert_border_color(union pipe_color_union *in,
+                                        union pipe_color_union *out,
+                                        struct pipe_sampler_view *view)
+{
+	const enum pipe_format format = view->format;
+	const struct util_format_description *d = util_format_description(format);
+
+	if (unlikely((d->nr_channels <= 2 &&
+		      !util_format_is_compressed(format)) ||
+		     format == PIPE_FORMAT_RGTC1_UNORM ||
+		     format == PIPE_FORMAT_RGTC1_SNORM ||
+		     format == PIPE_FORMAT_RGTC2_UNORM ||
+		     format == PIPE_FORMAT_RGTC2_SNORM)) {
+		const unsigned swizzle[4] = { view->swizzle_r, view->swizzle_g,
+					      view->swizzle_b, view->swizzle_a };
+		unsigned output_swz[4];
+
+		if ((d->nr_channels == 2 &&
+		     (swizzle[PIPE_SWIZZLE_X] > PIPE_SWIZZLE_Y ||
+		      swizzle[PIPE_SWIZZLE_Y] > PIPE_SWIZZLE_Y)) ||
+		    format == PIPE_FORMAT_RGTC2_UNORM ||
+		    format == PIPE_FORMAT_RGTC2_SNORM) {
+			border_swizzle_nr_channels_2(swizzle, output_swz);
+		} else if (d->nr_channels == 1 && swizzle[PIPE_SWIZZLE_X] != PIPE_SWIZZLE_X) {
+			memcpy(output_swz, neutral_swz, sizeof(output_swz));
+			for (unsigned i = PIPE_SWIZZLE_Y; i <= PIPE_SWIZZLE_W; ++i) {
+				if (swizzle[i] == PIPE_SWIZZLE_X) {
+					output_swz[PIPE_SWIZZLE_W] = i;
+					output_swz[i] = PIPE_SWIZZLE_W;
+					break;
+				}
+			}
+		} else {
+			memcpy(output_swz, neutral_swz, sizeof(output_swz));
+		}
+		switch(format) {
+		case PIPE_FORMAT_R8_SINT:
+		case PIPE_FORMAT_R8G8_SINT:
+			out->ui[output_swz[0]] = cayman_sint8(in->ui[0]);
+			out->ui[output_swz[1]] = cayman_sint8(in->ui[1]);
+			out->ui[output_swz[2]] = cayman_sint8(in->ui[2]);
+			out->ui[output_swz[3]] = cayman_sint8(in->ui[3]);
+			break;
+		case PIPE_FORMAT_R16_SINT:
+		case PIPE_FORMAT_R16G16_SINT:
+			out->ui[output_swz[0]] = cayman_sint16(in->ui[0]);
+			out->ui[output_swz[1]] = cayman_sint16(in->ui[1]);
+			out->ui[output_swz[2]] = cayman_sint16(in->ui[2]);
+			out->ui[output_swz[3]] = cayman_sint16(in->ui[3]);
+			break;
+		default:
+			out->f[output_swz[0]] = in->f[0];
+			out->f[output_swz[1]] = in->f[1];
+			out->f[output_swz[2]] = in->f[2];
+			out->f[output_swz[3]] = in->f[3];
+			break;
+		}
+	} else if ((!util_format_is_alpha(format) &&
+		    !util_format_is_luminance(format) &&
+		    !util_format_is_luminance_alpha(format) &&
+		    !util_format_is_intensity(format) &&
+		    //!util_format_is_depth_or_stencil(format) &&
+		    !(d->channel[0].size < 8) &&
+		    (d->nr_channels > 2)) ||
+		   (util_format_is_srgb(format) ||
+		    util_format_is_s3tc(format) ||
+		    format == PIPE_FORMAT_BPTC_RGBA_UNORM ||
+		    format == PIPE_FORMAT_BPTC_RGB_FLOAT ||
+		    format == PIPE_FORMAT_BPTC_RGB_UFLOAT)) {
+		const float values[PIPE_SWIZZLE_MAX] = {
+			in->f[0], in->f[1], in->f[2], in->f[3], 0.0f, 1.0f, 0.0f /* none */
+		};
+
+		STATIC_ASSERT(PIPE_SWIZZLE_0 == 4);
+                STATIC_ASSERT(PIPE_SWIZZLE_1 == 5);
+                STATIC_ASSERT(PIPE_SWIZZLE_NONE == 6);
+                STATIC_ASSERT(PIPE_SWIZZLE_MAX == 7);
+
+                out->f[0] = values[view->swizzle_r];
+                out->f[1] = values[view->swizzle_g];
+                out->f[2] = values[view->swizzle_b];
+                out->f[3] = values[view->swizzle_a];
+
+		switch(format) {
+		case PIPE_FORMAT_R8G8B8X8_SINT:
+			out->ui[0] = cayman_sint8(out->ui[0]);
+			out->ui[1] = cayman_sint8(out->ui[1]);
+			out->ui[2] = cayman_sint8(out->ui[2]);
+			out->ui[3] = cayman_sint8(out->ui[3]);
+			break;
+		case PIPE_FORMAT_R16G16B16X16_SINT:
+			out->ui[0] = cayman_sint16(out->ui[0]);
+			out->ui[1] = cayman_sint16(out->ui[1]);
+			out->ui[2] = cayman_sint16(out->ui[2]);
+			out->ui[3] = cayman_sint16(out->ui[3]);
+			break;
+		default:
+			break;
+		}
+	} else {
+		memcpy(out->f, in->f, 4 * sizeof(float));
+	}
+}
+
+void evergreen_convert_border_color(const union pipe_color_union *in,
+				    union pipe_color_union *out,
+				    const struct pipe_sampler_view *view)
+{
+	const enum pipe_format format = view->format;
+	const struct util_format_description *d = util_format_description(format);
+	unsigned swizzle[4] = { view->swizzle_r, view->swizzle_g,
+				view->swizzle_b, view->swizzle_a };
+	const unsigned *input_swz = swizzle;
+	const unsigned *output_swz = neutral_swz;
+	unsigned misc_swz[4];
+	const bool is_luminance_or_alpha =
+		util_format_is_alpha(format) ||
+		util_format_is_luminance(format) ||
+		util_format_is_luminance_alpha(format);
+	const bool is_lai =
+		is_luminance_or_alpha ||
+		util_format_is_intensity(format) ||
+		d->channel[0].size < 8;
+
+	if (is_lai)
+		memcpy(swizzle, neutral_swz, sizeof(swizzle));
+
+	if (!util_format_is_depth_or_stencil(format)) {
+		const bool is_pure_integer = util_format_is_pure_integer(format);
+
+		if (unlikely((d->nr_channels <= 2 && !util_format_is_compressed(format)) ||
+			     format == PIPE_FORMAT_RGTC1_UNORM ||
+			     format == PIPE_FORMAT_RGTC1_SNORM ||
+			     format == PIPE_FORMAT_RGTC2_UNORM ||
+			     format == PIPE_FORMAT_RGTC2_SNORM)) {
+			if ((d->nr_channels == 2 &&
+			     (swizzle[PIPE_SWIZZLE_X] > PIPE_SWIZZLE_Y ||
+			      swizzle[PIPE_SWIZZLE_Y] > PIPE_SWIZZLE_Y)) ||
+			    format == PIPE_FORMAT_RGTC2_UNORM ||
+			    format == PIPE_FORMAT_RGTC2_SNORM) {
+				border_swizzle_nr_channels_2(swizzle, misc_swz);
+				input_swz = neutral_swz;
+				output_swz = misc_swz;
+			} else if (d->nr_channels == 1 && swizzle[PIPE_SWIZZLE_X] != PIPE_SWIZZLE_X) {
+				for (unsigned i = PIPE_SWIZZLE_Y; i <= PIPE_SWIZZLE_W; ++i) {
+					if (swizzle[i] == PIPE_SWIZZLE_X) {
+						memcpy(misc_swz, neutral_swz, sizeof(misc_swz));
+						misc_swz[PIPE_SWIZZLE_W] = i;
+						misc_swz[i] = PIPE_SWIZZLE_W;
+						input_swz = neutral_swz;
+						output_swz = misc_swz;
+						break;
+					}
+				}
+			}
 		}
 
+		for (unsigned i = 0; i <= PIPE_SWIZZLE_W; ++i) {
+			unsigned swz = swizzle[i];
+
+			if (swz == PIPE_SWIZZLE_0) {
+				out->f[output_swz[i]] = 0.0f;
+				continue;
+			}
+
+			if (swz == PIPE_SWIZZLE_1) {
+				out->f[output_swz[i]] = 1.0f;
+				continue;
+			}
+
+			if (is_pure_integer) {
+				if (is_luminance_or_alpha)
+					swz = d->swizzle[i];
+				{
+					const unsigned cs = d->channel[swz].size;
+					const unsigned type = d->channel[swz].type;
+					if (type == UTIL_FORMAT_TYPE_SIGNED)
+						out->f[output_swz[i]] = ((double)(in->i[input_swz[i]])) / ((1ul << (cs - 1)) - 1 );
+					else if (type == UTIL_FORMAT_TYPE_UNSIGNED)
+						out->f[output_swz[i]] = ((double)(in->ui[input_swz[i]])) / ((1ul << cs) - 1 );
+					else
+						out->f[output_swz[i]] = 0;
+				}
+			} else {
+				out->f[output_swz[i]] = in->f[input_swz[i]];
+			}
+		}
 	} else {
 		switch (format) {
 		case PIPE_FORMAT_X24S8_UINT:
@@ -2456,11 +2821,16 @@ static void evergreen_emit_sampler_states(struct r600_context *rctx,
 
 		if (rstate->border_color_use) {
 			struct r600_pipe_sampler_view	*rview = texinfo->views.views[i];
-			if (rview) {
-				evergreen_convert_border_color(&rstate->border_color,
-				                               &border_color, rview->base.format);
-			} else {
-				border_color_ptr = &rstate->border_color;
+         if (rview) {
+            if (rctx->b.gfx_level < CAYMAN) {
+               evergreen_convert_border_color(&rstate->border_color,
+                                              &border_color, &rview->base);
+            } else {
+               cayman_convert_border_color(&rstate->border_color,
+                                           &border_color, &rview->base);
+            }
+         } else {
+            border_color_ptr = &rstate->border_color;
 			}
 		}
 
@@ -2602,13 +2972,13 @@ static void evergreen_emit_shader_stages(struct r600_context *rctx, struct r600_
 		bool tes_vertex_order_cw = info->properties[TGSI_PROPERTY_TES_VERTEX_ORDER_CW];
 		bool tes_point_mode = info->properties[TGSI_PROPERTY_TES_POINT_MODE];
 		switch (tes_prim_mode) {
-		case PIPE_PRIM_LINES:
+		case MESA_PRIM_LINES:
 			type = V_028B6C_TESS_ISOLINE;
 			break;
-		case PIPE_PRIM_TRIANGLES:
+		case MESA_PRIM_TRIANGLES:
 			type = V_028B6C_TESS_TRIANGLE;
 			break;
-		case PIPE_PRIM_QUADS:
+		case MESA_PRIM_QUADS:
 			type = V_028B6C_TESS_QUAD;
 			break;
 		default:
@@ -2633,7 +3003,7 @@ static void evergreen_emit_shader_stages(struct r600_context *rctx, struct r600_
 
 		if (tes_point_mode)
 			topology = V_028B6C_OUTPUT_POINT;
-		else if (tes_prim_mode == PIPE_PRIM_LINES)
+		else if (tes_prim_mode == MESA_PRIM_LINES)
 			topology = V_028B6C_OUTPUT_LINE;
 		else if (tes_vertex_order_cw)
 			/* XXX follow radeonsi and invert */
@@ -3318,7 +3688,7 @@ void evergreen_update_ps_state(struct pipe_context *ctx, struct r600_pipe_shader
 	unsigned i, exports_ps, num_cout, spi_ps_in_control_0, spi_input_z, spi_ps_in_control_1, db_shader_control = 0;
 	int pos_index = -1, face_index = -1, fixed_pt_position_index = -1;
 	int ninterp = 0;
-	boolean have_perspective = FALSE, have_linear = FALSE;
+	bool have_perspective = false, have_linear = false;
 	static const unsigned spi_baryc_enable_bit[6] = {
 		S_0286E0_PERSP_SAMPLE_ENA(1),
 		S_0286E0_PERSP_CENTER_ENA(1),
@@ -3346,19 +3716,21 @@ void evergreen_update_ps_state(struct pipe_context *ctx, struct r600_pipe_shader
 	}
 
 	for (i = 0; i < rshader->ninput; i++) {
+		const gl_varying_slot varying_slot = rshader->input[i].varying_slot;
+
 		/* evergreen NUM_INTERP only contains values interpolated into the LDS,
 		   POSITION goes via GPRs from the SC so isn't counted */
-		if (rshader->input[i].name == TGSI_SEMANTIC_POSITION)
+		if (varying_slot == VARYING_SLOT_POS)
 			pos_index = i;
-		else if (rshader->input[i].name == TGSI_SEMANTIC_FACE) {
+		else if (varying_slot == VARYING_SLOT_FACE) {
 			if (face_index == -1)
 				face_index = i;
 		}
-		else if (rshader->input[i].name == TGSI_SEMANTIC_SAMPLEMASK) {
+		else if (rshader->input[i].system_value == SYSTEM_VALUE_SAMPLE_MASK_IN) {
 			if (face_index == -1)
 				face_index = i; /* lives in same register, same enable bit */
 		}
-		else if (rshader->input[i].name == TGSI_SEMANTIC_SAMPLEID) {
+		else if (rshader->input[i].system_value == SYSTEM_VALUE_SAMPLE_ID) {
 			fixed_pt_position_index = i;
 		}
 		else {
@@ -3385,18 +3757,18 @@ void evergreen_update_ps_state(struct pipe_context *ctx, struct r600_pipe_shader
 			tmp = S_028644_SEMANTIC(sid);
 
 			/* D3D 9 behaviour. GL is undefined */
-			if (rshader->input[i].name == TGSI_SEMANTIC_COLOR && rshader->input[i].sid == 0)
+			if (varying_slot == VARYING_SLOT_COL0)
 				tmp |= S_028644_DEFAULT_VAL(3);
 
-			if (rshader->input[i].name == TGSI_SEMANTIC_POSITION ||
+			if (varying_slot == VARYING_SLOT_POS ||
 				rshader->input[i].interpolate == TGSI_INTERPOLATE_CONSTANT ||
 				(rshader->input[i].interpolate == TGSI_INTERPOLATE_COLOR && flatshade)) {
 				tmp |= S_028644_FLAT_SHADE(1);
 			}
 
-			if (rshader->input[i].name == TGSI_SEMANTIC_PCOORD ||
-			    (rshader->input[i].name == TGSI_SEMANTIC_TEXCOORD &&
-			     (sprite_coord_enable & (1 << rshader->input[i].sid)))) {
+			if (varying_slot == VARYING_SLOT_PNTC ||
+			    (varying_slot >= VARYING_SLOT_TEX0 && varying_slot <= VARYING_SLOT_TEX7 &&
+			     (sprite_coord_enable & (1 << ((int)varying_slot - (int)VARYING_SLOT_TEX0))))) {
 				tmp |= S_028644_PT_SPRITE_TEX(1);
 			}
 
@@ -3407,13 +3779,25 @@ void evergreen_update_ps_state(struct pipe_context *ctx, struct r600_pipe_shader
 	r600_store_context_reg_seq(cb, R_028644_SPI_PS_INPUT_CNTL_0, num);
 	r600_store_array(cb, num, spi_ps_input_cntl);
 
+	exports_ps = 0;
 	for (i = 0; i < rshader->noutput; i++) {
-		if (rshader->output[i].name == TGSI_SEMANTIC_POSITION)
+		switch (rshader->output[i].frag_result) {
+		case FRAG_RESULT_DEPTH:
 			z_export = 1;
-		if (rshader->output[i].name == TGSI_SEMANTIC_STENCIL)
+			exports_ps |= 1;
+			break;
+		case FRAG_RESULT_STENCIL:
 			stencil_export = 1;
-		if (rshader->output[i].name == TGSI_SEMANTIC_SAMPLEMASK && msaa)
-			mask_export = 1;
+			exports_ps |= 1;
+			break;
+		case FRAG_RESULT_SAMPLE_MASK:
+			if (msaa)
+				mask_export = 1;
+			exports_ps |= 1;
+			break;
+		default:
+			break;
+		}
 	}
 	if (rshader->uses_kill)
 		db_shader_control |= S_02880C_KILL_ENABLE(1);
@@ -3431,23 +3815,15 @@ void evergreen_update_ps_state(struct pipe_context *ctx, struct r600_pipe_shader
 
 	switch (rshader->ps_conservative_z) {
 	default: /* fall through */
-	case TGSI_FS_DEPTH_LAYOUT_ANY:
+	case FRAG_DEPTH_LAYOUT_ANY:
 		db_shader_control |= S_02880C_CONSERVATIVE_Z_EXPORT(V_02880C_EXPORT_ANY_Z);
 		break;
-	case TGSI_FS_DEPTH_LAYOUT_GREATER:
+	case FRAG_DEPTH_LAYOUT_GREATER:
 		db_shader_control |= S_02880C_CONSERVATIVE_Z_EXPORT(V_02880C_EXPORT_GREATER_THAN_Z);
 		break;
-	case TGSI_FS_DEPTH_LAYOUT_LESS:
+	case FRAG_DEPTH_LAYOUT_LESS:
 		db_shader_control |= S_02880C_CONSERVATIVE_Z_EXPORT(V_02880C_EXPORT_LESS_THAN_Z);
 		break;
-	}
-
-	exports_ps = 0;
-	for (i = 0; i < rshader->noutput; i++) {
-		if (rshader->output[i].name == TGSI_SEMANTIC_POSITION ||
-		    rshader->output[i].name == TGSI_SEMANTIC_STENCIL ||
-		    rshader->output[i].name == TGSI_SEMANTIC_SAMPLEMASK)
-			exports_ps |= 1;
 	}
 
 	num_cout = rshader->ps_export_highest + 1;
@@ -3461,13 +3837,13 @@ void evergreen_update_ps_state(struct pipe_context *ctx, struct r600_pipe_shader
 	shader->ps_color_export_mask = rshader->ps_color_export_mask;
 	if (ninterp == 0) {
 		ninterp = 1;
-		have_perspective = TRUE;
+		have_perspective = true;
 	}
 	if (!spi_baryc_cntl)
 		spi_baryc_cntl |= spi_baryc_enable_bit[0];
 
 	if (!have_perspective && !have_linear)
-		have_perspective = TRUE;
+		have_perspective = true;
 
 	spi_ps_in_control_0 = S_0286CC_NUM_INTERP(ninterp) |
 		              S_0286CC_PERSP_GRADIENT_ENA(have_perspective) |
@@ -3597,14 +3973,16 @@ void evergreen_update_vs_state(struct pipe_context *ctx, struct r600_pipe_shader
 	struct r600_command_buffer *cb = &shader->command_buffer;
 	struct r600_shader *rshader = &shader->shader;
 	unsigned spi_vs_out_id[10] = {};
-	unsigned i, tmp, nparams = 0;
+	unsigned i;
 
 	for (i = 0; i < rshader->noutput; i++) {
-		if (rshader->output[i].spi_sid) {
-			tmp = rshader->output[i].spi_sid << ((nparams & 3) * 8);
-			spi_vs_out_id[nparams / 4] |= tmp;
-			nparams++;
-		}
+		const int param = rshader->output[i].export_param;
+		if (param < 0)
+			continue;
+		unsigned *const param_spi_vs_out_id = &spi_vs_out_id[param / 4];
+		const unsigned param_shift = (param & 3) * 8;
+		assert(!(*param_spi_vs_out_id & (0xFFu << param_shift)));
+		*param_spi_vs_out_id |= (unsigned)rshader->output[i].spi_sid << param_shift;
 	}
 
 	r600_init_command_buffer(cb, 32);
@@ -3614,15 +3992,8 @@ void evergreen_update_vs_state(struct pipe_context *ctx, struct r600_pipe_shader
 		r600_store_value(cb, spi_vs_out_id[i]);
 	}
 
-	/* Certain attributes (position, psize, etc.) don't count as params.
-	 * VS is required to export at least one param and r600_shader_from_tgsi()
-	 * takes care of adding a dummy export.
-	 */
-	if (nparams < 1)
-		nparams = 1;
-
 	r600_store_context_reg(cb, R_0286C4_SPI_VS_OUT_CONFIG,
-			       S_0286C4_VS_EXPORT_COUNT(nparams - 1));
+			       S_0286C4_VS_EXPORT_COUNT(rshader->highest_export_param));
 	r600_store_context_reg(cb, R_028860_SQ_PGM_RESOURCES_VS,
 			       S_028860_NUM_GPRS(rshader->bc.ngpr) |
 			       S_028860_DX10_CLAMP(1) |
@@ -3804,7 +4175,7 @@ static void evergreen_dma_copy_tile(struct r600_context *rctx,
 		slice_tile_max = (rsrc->surface.u.legacy.level[src_level].nblk_x * rsrc->surface.u.legacy.level[src_level].nblk_y) / (8*8);
 		slice_tile_max = slice_tile_max ? slice_tile_max - 1 : 0;
 		/* linear height must be the same as the slice tile max height, it's ok even
-		 * if the linear destination/source have smaller heigh as the size of the
+		 * if the linear destination/source have smaller height as the size of the
 		 * dma packet will be using the copy_height which is always smaller or equal
 		 * to the linear height
 		 */
@@ -3829,7 +4200,7 @@ static void evergreen_dma_copy_tile(struct r600_context *rctx,
 		slice_tile_max = (rdst->surface.u.legacy.level[dst_level].nblk_x * rdst->surface.u.legacy.level[dst_level].nblk_y) / (8*8);
 		slice_tile_max = slice_tile_max ? slice_tile_max - 1 : 0;
 		/* linear height must be the same as the slice tile max height, it's ok even
-		 * if the linear destination/source have smaller heigh as the size of the
+		 * if the linear destination/source have smaller height as the size of the
 		 * dma packet will be using the copy_height which is always smaller or equal
 		 * to the linear height
 		 */
@@ -4070,8 +4441,8 @@ static void evergreen_set_shader_buffers(struct pipe_context *ctx,
 	unsigned i, idx;
 	unsigned old_mask;
 
-	if (shader != PIPE_SHADER_FRAGMENT &&
-	    shader != PIPE_SHADER_COMPUTE && count == 0)
+	if ((shader != PIPE_SHADER_FRAGMENT &&
+        shader != PIPE_SHADER_COMPUTE) || count == 0)
 		return;
 
 	if (shader == PIPE_SHADER_FRAGMENT)
@@ -4138,6 +4509,7 @@ static void evergreen_set_shader_buffers(struct pipe_context *ctx,
 						     rview->resource_words);
 
 		istate->enabled_mask |= (1 << i);
+		istate->incomplete_mask &= ~(1 << i);
 	}
 
 	istate->atom.num_dw = util_bitcount(istate->enabled_mask) * 46;
@@ -4194,6 +4566,22 @@ static void evergreen_set_shader_images(struct pipe_context *ctx,
 			istate->enabled_mask &= ~(1 << i);
 			istate->compressed_colortex_mask &= ~(1 << i);
 			istate->compressed_depthtex_mask &= ~(1 << i);
+
+			if (unlikely(images && images[idx].format == PIPE_FORMAT_NONE)) {
+				const unsigned old_incomplete = istate->incomplete_mask;
+
+				istate->incomplete_mask |= (1 << i);
+
+				if (rctx->cb_misc_state.image_rat_enabled_mask != istate->enabled_mask) {
+					rctx->cb_misc_state.image_rat_enabled_mask = istate->enabled_mask;
+					r600_mark_atom_dirty(rctx, &rctx->cb_misc_state.atom);
+				}
+
+				if (old_incomplete != istate->incomplete_mask)
+					r600_mark_atom_dirty(rctx, &istate->atom);
+			} else {
+				istate->incomplete_mask &= ~(1 << i);
+			}
 			continue;
 		}
 
@@ -4203,15 +4591,16 @@ static void evergreen_set_shader_images(struct pipe_context *ctx,
 
 		r600_context_add_resource_size(ctx, image);
 
+		struct pipe_resource *const pipe_saved = rview->base.resource;
 		rview->base = *iview;
-		rview->base.resource = NULL;
+		rview->base.resource = pipe_saved;
 		pipe_resource_reference((struct pipe_resource **)&rview->base.resource, image);
 
 		evergreen_setup_immed_buffer(rctx, rview, iview->format);
 
 		bool is_buffer = image->target == PIPE_BUFFER;
 		struct r600_texture *rtex = (struct r600_texture *)image;
-		if (!is_buffer & rtex->db_compatible)
+		if (!is_buffer && rtex->db_compatible)
 			istate->compressed_depthtex_mask |= 1 << i;
 		else
 			istate->compressed_depthtex_mask &= ~(1 << i);
@@ -4220,6 +4609,9 @@ static void evergreen_set_shader_images(struct pipe_context *ctx,
 			istate->compressed_colortex_mask |= 1 << i;
 		else
 			istate->compressed_colortex_mask &= ~(1 << i);
+
+		unsigned buffer_size = iview->u.buf.size;
+
 		if (!is_buffer) {
 
 			evergreen_set_color_surface_common(rctx, rtex,
@@ -4231,12 +4623,16 @@ static void evergreen_set_shader_images(struct pipe_context *ctx,
 			color.dim = S_028C78_WIDTH_MAX(u_minify(image->width0, iview->u.tex.level) - 1) |
 			  S_028C78_HEIGHT_MAX(u_minify(image->height0, iview->u.tex.level) - 1);
 		} else {
+			buffer_size = MIN2(util_format_get_blocksize(iview->format) *
+					   rctx->screen->b.b.caps.max_texel_buffer_elements,
+					   buffer_size);
+
 			color.offset = 0;
 			color.view = 0;
 			evergreen_set_color_surface_buffer(rctx, resource,
 							   iview->format,
 							   iview->u.buf.offset,
-							   iview->u.buf.size,
+							   buffer_size,
 							   &color);
 		}
 
@@ -4302,7 +4698,7 @@ static void evergreen_set_shader_images(struct pipe_context *ctx,
 		} else {
 			memset(&buf_params, 0, sizeof(buf_params));
 			buf_params.pipe_format = iview->format;
-			buf_params.size = iview->u.buf.size;
+			buf_params.size = buffer_size;
 			buf_params.offset = iview->u.buf.offset;
 			buf_params.swizzle[0] = PIPE_SWIZZLE_X;
 			buf_params.swizzle[1] = PIPE_SWIZZLE_Y;
@@ -4314,6 +4710,7 @@ static void evergreen_set_shader_images(struct pipe_context *ctx,
 							     rview->resource_words);
 		}
 		istate->enabled_mask |= (1 << i);
+		istate->incomplete_mask &= ~(1 << i);
 	}
 
 	for (i = start_slot + count, idx = 0;
@@ -4327,7 +4724,7 @@ static void evergreen_set_shader_images(struct pipe_context *ctx,
 	}
 
 	istate->atom.num_dw = util_bitcount(istate->enabled_mask) * 46;
-	istate->dirty_buffer_constants = TRUE;
+	istate->dirty_buffer_constants = true;
 	rctx->b.flags |= R600_CONTEXT_WAIT_3D_IDLE | R600_CONTEXT_FLUSH_AND_INV;
 	rctx->b.flags |= R600_CONTEXT_FLUSH_AND_INV_CB |
 		R600_CONTEXT_FLUSH_AND_INV_CB_META;
@@ -4477,6 +4874,7 @@ void evergreen_init_state_functions(struct r600_context *rctx)
 	r600_add_atom(rctx, &rctx->b.render_cond_atom, id++);
 	r600_add_atom(rctx, &rctx->b.streamout.begin_atom, id++);
 	r600_add_atom(rctx, &rctx->b.streamout.enable_atom, id++);
+	r600_add_atom(rctx, &rctx->b.window_rectangles.atom, id++);
 	for (i = 0; i < EG_NUM_HW_STAGES; i++)
 		r600_init_atom(rctx, &rctx->hw_shader_stages[i].atom, id++, r600_emit_shader, 0);
 	r600_init_atom(rctx, &rctx->shader_stages.atom, id++, evergreen_emit_shader_stages, 15);
@@ -4522,9 +4920,11 @@ void evergreen_init_state_functions(struct r600_context *rctx)
  * uint32_t perpatch_output_offset
  * and the same constbuf is bound to LS/HS/VS(ES).
  */
-void evergreen_setup_tess_constants(struct r600_context *rctx, const struct pipe_draw_info *info, unsigned *num_patches)
+void evergreen_setup_tess_constants(struct r600_context *rctx,
+				    const struct pipe_draw_info *info,
+				    unsigned *num_patches,
+				    const bool vertexid)
 {
-	struct pipe_constant_buffer constbuf = {0};
 	struct r600_pipe_shader_selector *tcs = rctx->tcs_shader ? rctx->tcs_shader : rctx->tes_shader;
 	struct r600_pipe_shader_selector *ls = rctx->vs_shader;
 	unsigned num_tcs_input_cp = rctx->patch_vertices;
@@ -4535,7 +4935,6 @@ void evergreen_setup_tess_constants(struct r600_context *rctx, const struct pipe
 	unsigned input_vertex_size, output_vertex_size;
 	unsigned input_patch_size, pervertex_output_patch_size, output_patch_size;
 	unsigned output_patch0_offset, perpatch_output_offset, lds_size;
-	uint32_t values[8];
 	unsigned num_waves;
 	unsigned num_pipes = rctx->screen->b.info.r600_max_quad_pipes;
 	unsigned wave_divisor = (16 * num_pipes);
@@ -4544,8 +4943,16 @@ void evergreen_setup_tess_constants(struct r600_context *rctx, const struct pipe
 
 	if (!rctx->tes_shader) {
 		rctx->lds_alloc = 0;
-		rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_VERTEX,
-					      R600_LDS_INFO_CONST_BUFFER, false, NULL);
+
+		if (unlikely(vertexid))
+			rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_VERTEX,
+						      R600_LDS_INFO_CONST_BUFFER, false,
+						      &rctx->lds_constbuf_pipe);
+		else
+			rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_VERTEX,
+						      R600_LDS_INFO_CONST_BUFFER, false,
+						      NULL);
+
 		rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_TESS_CTRL,
 					      R600_LDS_INFO_CONST_BUFFER, false, NULL);
 		rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_TESS_EVAL,
@@ -4585,15 +4992,15 @@ void evergreen_setup_tess_constants(struct r600_context *rctx, const struct pipe
 
 	lds_size = output_patch0_offset + output_patch_size * *num_patches;
 
-	values[0] = input_patch_size;
-	values[1] = input_vertex_size;
-	values[2] = num_tcs_input_cp;
-	values[3] = num_tcs_output_cp;
+	rctx->lds_constant_buffer.input_patch_size = input_patch_size;
+	rctx->lds_constant_buffer.input_vertex_size = input_vertex_size;
+	rctx->lds_constant_buffer.num_tcs_input_cp = num_tcs_input_cp;
+	rctx->lds_constant_buffer.num_tcs_output_cp = num_tcs_output_cp;
 
-	values[4] = output_patch_size;
-	values[5] = output_vertex_size;
-	values[6] = output_patch0_offset;
-	values[7] = perpatch_output_offset;
+	rctx->lds_constant_buffer.output_patch_size = output_patch_size;
+	rctx->lds_constant_buffer.output_vertex_size = output_vertex_size;
+	rctx->lds_constant_buffer.output_patch0_offset = output_patch0_offset;
+	rctx->lds_constant_buffer.perpatch_output_offset = perpatch_output_offset;
 
 	/* docs say HS_NUM_WAVES - CEIL((LS_HS_CONFIG.NUM_PATCHES *
 	   LS_HS_CONFIG.HS_NUM_OUTPUT_CP) / (NUM_GOOD_PIPES * 16)) */
@@ -4605,15 +5012,15 @@ void evergreen_setup_tess_constants(struct r600_context *rctx, const struct pipe
 	rctx->last_tcs = tcs;
 	rctx->last_num_tcs_input_cp = num_tcs_input_cp;
 
-	constbuf.user_buffer = values;
-	constbuf.buffer_size = 8 * 4;
-
 	rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_VERTEX,
-				      R600_LDS_INFO_CONST_BUFFER, false, &constbuf);
+				      R600_LDS_INFO_CONST_BUFFER, false,
+				      &rctx->lds_constbuf_pipe);
 	rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_TESS_CTRL,
-				      R600_LDS_INFO_CONST_BUFFER, false, &constbuf);
+				      R600_LDS_INFO_CONST_BUFFER, false,
+				      &rctx->lds_constbuf_pipe);
 	rctx->b.b.set_constant_buffer(&rctx->b.b, PIPE_SHADER_TESS_EVAL,
-				      R600_LDS_INFO_CONST_BUFFER, true, &constbuf);
+				      R600_LDS_INFO_CONST_BUFFER, true,
+				      &rctx->lds_constbuf_pipe);
 }
 
 uint32_t evergreen_get_ls_hs_config(struct r600_context *rctx,
@@ -4797,7 +5204,7 @@ void eg_trace_emit(struct r600_context *rctx)
 }
 
 static void evergreen_emit_set_append_cnt(struct r600_context *rctx,
-					  struct r600_shader_atomic *atomic,
+					  const struct r600_shader_atomic *atomic,
 					  struct r600_resource *resource,
 					  uint32_t pkt_flags)
 {
@@ -4811,6 +5218,8 @@ static void evergreen_emit_set_append_cnt(struct r600_context *rctx,
 
 	uint32_t reg_val = (base_reg_0 + atomic->hw_idx * 4 - EVERGREEN_CONTEXT_REG_OFFSET) >> 2;
 
+	assert(atomic->count == 1);
+
 	radeon_emit(cs, PKT3(PKT3_SET_APPEND_CNT, 2, 0) | pkt_flags);
 	radeon_emit(cs, (reg_val << 16) | 0x3);
 	radeon_emit(cs, dst_offset & 0xfffffffc);
@@ -4820,7 +5229,7 @@ static void evergreen_emit_set_append_cnt(struct r600_context *rctx,
 }
 
 static void evergreen_emit_event_write_eos(struct r600_context *rctx,
-					   struct r600_shader_atomic *atomic,
+					   const struct r600_shader_atomic *atomic,
 					   struct r600_resource *resource,
 					   uint32_t pkt_flags)
 {
@@ -4833,6 +5242,8 @@ static void evergreen_emit_event_write_eos(struct r600_context *rctx,
 						   RADEON_PRIO_SHADER_RW_BUFFER);
 	uint64_t dst_offset = resource->gpu_address + (atomic->start * 4);
 	uint32_t reg_val = (base_reg_0 + atomic->hw_idx * 4) >> 2;
+
+	assert(atomic->count == 1);
 
 	if (pkt_flags == RADEON_CP_PACKET3_COMPUTE_MODE)
 		event = EVENT_TYPE_CS_DONE;
@@ -4847,7 +5258,7 @@ static void evergreen_emit_event_write_eos(struct r600_context *rctx,
 }
 
 static void cayman_emit_event_write_eos(struct r600_context *rctx,
-					struct r600_shader_atomic *atomic,
+					const struct r600_shader_atomic *atomic,
 					struct r600_resource *resource,
 					uint32_t pkt_flags)
 {
@@ -4866,16 +5277,16 @@ static void cayman_emit_event_write_eos(struct r600_context *rctx,
 	radeon_emit(cs, EVENT_TYPE(event) | EVENT_INDEX(6));
 	radeon_emit(cs, (dst_offset) & 0xffffffff);
 	radeon_emit(cs, (1 << 29) | ((dst_offset >> 32) & 0xff));
-	radeon_emit(cs, (atomic->hw_idx) | (1 << 16));
+	radeon_emit(cs, (atomic->hw_idx) | (atomic->count << 16));
 	radeon_emit(cs, PKT3(PKT3_NOP, 0, 0));
 	radeon_emit(cs, reloc);
 }
 
 /* writes count from a buffer into GDS */
 static void cayman_write_count_to_gds(struct r600_context *rctx,
-				      struct r600_shader_atomic *atomic,
+				      const struct r600_shader_atomic *atomic,
 				      struct r600_resource *resource,
-				      uint32_t pkt_flags)
+				      const uint32_t pkt_flags)
 {
 	struct radeon_cmdbuf *cs = &rctx->b.gfx.cs;
 	unsigned reloc = radeon_add_to_buffer_list(&rctx->b, &rctx->b.gfx,
@@ -4889,22 +5300,24 @@ static void cayman_write_count_to_gds(struct r600_context *rctx,
 	radeon_emit(cs, PKT3_CP_DMA_CP_SYNC | PKT3_CP_DMA_DST_SEL(1) | ((dst_offset >> 32) & 0xff));// GDS
 	radeon_emit(cs, atomic->hw_idx * 4);
 	radeon_emit(cs, 0);
-	radeon_emit(cs, PKT3_CP_DMA_CMD_DAS | 4);
+	radeon_emit(cs, PKT3_CP_DMA_CMD_DAS | (atomic->count * 4));
 	radeon_emit(cs, PKT3(PKT3_NOP, 0, 0));
 	radeon_emit(cs, reloc);
 }
 
-void evergreen_emit_atomic_buffer_setup_count(struct r600_context *rctx,
-					      struct r600_pipe_shader *cs_shader,
-					      struct r600_shader_atomic *combined_atomics,
-					      uint8_t *atomic_used_mask_p)
+/* The evergreen_emit_atomic_buffer_setup_count() implementation is designed to map one atomic counter
+ * per R_02872C_GDS_APPEND_COUNT_x register which limits the total number of atomic counters to 12. */
+unsigned evergreen_emit_atomic_buffer_setup_count(struct r600_context *rctx,
+						  struct r600_pipe_shader *cs_shader,
+						  struct r600_shader_atomic *combined_atomics,
+						  unsigned global_atomic_count)
 {
-	uint8_t atomic_used_mask = 0;
+	const bool is_compute = !!cs_shader;
+	unsigned atomic_used_mask = 0;
 	int i, j, k;
-	bool is_compute = cs_shader ? true : false;
 
 	for (i = 0; i < (is_compute ? 1 : EG_NUM_HW_STAGES); i++) {
-		uint8_t num_atomic_stage;
+		unsigned num_atomic_ranges;
 		struct r600_pipe_shader *pshader;
 
 		if (is_compute)
@@ -4914,50 +5327,99 @@ void evergreen_emit_atomic_buffer_setup_count(struct r600_context *rctx,
 		if (!pshader)
 			continue;
 
-		num_atomic_stage = pshader->shader.nhwatomic_ranges;
-		if (!num_atomic_stage)
+		num_atomic_ranges = pshader->shader.nhwatomic_ranges;
+		if (!num_atomic_ranges)
 			continue;
 
-		for (j = 0; j < num_atomic_stage; j++) {
-			struct r600_shader_atomic *atomic = &pshader->shader.atomics[j];
-			int natomics = atomic->end - atomic->start + 1;
+		for (j = 0; j < num_atomic_ranges; j++) {
+			const struct r600_shader_atomic *atomic = &pshader->shader.atomics[j];
 
-			for (k = 0; k < natomics; k++) {
+			for (k = 0; k < atomic->count; k++) {
+				const unsigned hw_index = atomic->hw_idx + k;
+
 				/* seen this in a previous stage */
-				if (atomic_used_mask & (1u << (atomic->hw_idx + k)))
+				if (atomic_used_mask & (1u << hw_index))
 					continue;
 
-				combined_atomics[atomic->hw_idx + k].hw_idx = atomic->hw_idx + k;
-				combined_atomics[atomic->hw_idx + k].buffer_id = atomic->buffer_id;
-				combined_atomics[atomic->hw_idx + k].start = atomic->start + k;
-				combined_atomics[atomic->hw_idx + k].end = combined_atomics[atomic->hw_idx + k].start + 1;
-				atomic_used_mask |= (1u << (atomic->hw_idx + k));
+				combined_atomics[global_atomic_count].hw_idx = hw_index;
+				combined_atomics[global_atomic_count].resource_id = atomic->resource_id;
+				combined_atomics[global_atomic_count].start = atomic->start + k;
+				combined_atomics[global_atomic_count].count = 1;
+				atomic_used_mask |= (1u << hw_index);
+				global_atomic_count++;
 			}
 		}
 	}
-	*atomic_used_mask_p = atomic_used_mask;
+
+	return global_atomic_count;
+}
+
+unsigned cayman_emit_atomic_buffer_setup_count(struct r600_context *rctx,
+					       struct r600_pipe_shader *cs_shader,
+					       struct r600_shader_atomic *combined_atomics,
+					       unsigned global_atomic_count)
+{
+	const bool is_compute = !!cs_shader;
+	int i, j;
+
+	for (i = 0; i < (is_compute ? 1 : EG_NUM_HW_STAGES); i++) {
+		unsigned num_atomic_ranges;
+		struct r600_pipe_shader *pshader;
+
+		if (is_compute)
+			pshader = cs_shader;
+		else
+			pshader = rctx->hw_shader_stages[i].shader;
+		if (!pshader)
+			continue;
+
+		num_atomic_ranges = pshader->shader.nhwatomic_ranges;
+		if (!num_atomic_ranges)
+			continue;
+
+		for (j = 0; j < num_atomic_ranges; j++) {
+			const struct r600_shader_atomic *atomic = &pshader->shader.atomics[j];
+			const int k = global_atomic_count;
+			bool found = false;
+
+			for (int atomic_offset = 0; atomic_offset < k; atomic_offset++) {
+				if (combined_atomics[atomic_offset].resource_id == atomic->resource_id &&
+				    combined_atomics[atomic_offset].hw_idx == atomic->hw_idx &&
+				    combined_atomics[atomic_offset].start == atomic->start &&
+				    combined_atomics[atomic_offset].count == atomic->count) {
+					found = true;
+					break;
+				}
+			}
+
+			if (!found) {
+				assert(k < EG_MAX_ATOMIC_BUFFERS);
+				combined_atomics[k].hw_idx = atomic->hw_idx;
+				combined_atomics[k].resource_id = atomic->resource_id;
+				combined_atomics[k].start = atomic->start;
+				combined_atomics[k].count = atomic->count;
+				global_atomic_count = k + 1;
+			}
+		}
+	}
+
+	return global_atomic_count;
 }
 
 void evergreen_emit_atomic_buffer_setup(struct r600_context *rctx,
-					bool is_compute,
-					struct r600_shader_atomic *combined_atomics,
-					uint8_t atomic_used_mask)
+					const bool is_compute,
+					const struct r600_shader_atomic *combined_atomics,
+					const unsigned global_atomic_count)
 {
 	struct r600_atomic_buffer_state *astate = &rctx->atomic_buffer_state;
 	unsigned pkt_flags = 0;
-	uint32_t mask;
 
 	if (is_compute)
 		pkt_flags = RADEON_CP_PACKET3_COMPUTE_MODE;
 
-	mask = atomic_used_mask;
-	if (!mask)
-		return;
-
-	while (mask) {
-		unsigned atomic_index = u_bit_scan(&mask);
-		struct r600_shader_atomic *atomic = &combined_atomics[atomic_index];
-		struct r600_resource *resource = r600_resource(astate->buffer[atomic->buffer_id].buffer);
+	for (int i = 0; i < global_atomic_count; i++) {
+		const struct r600_shader_atomic *atomic = &combined_atomics[i];
+		struct r600_resource *resource = r600_resource(astate->buffer[atomic->resource_id].buffer);
 		assert(resource);
 
 		if (rctx->b.gfx_level == CAYMAN)
@@ -4968,29 +5430,26 @@ void evergreen_emit_atomic_buffer_setup(struct r600_context *rctx,
 }
 
 void evergreen_emit_atomic_buffer_save(struct r600_context *rctx,
-				       bool is_compute,
-				       struct r600_shader_atomic *combined_atomics,
-				       uint8_t *atomic_used_mask_p)
+				       const bool is_compute,
+				       const struct r600_shader_atomic *combined_atomics,
+				       const unsigned global_atomic_count)
 {
 	struct radeon_cmdbuf *cs = &rctx->b.gfx.cs;
 	struct r600_atomic_buffer_state *astate = &rctx->atomic_buffer_state;
 	uint32_t pkt_flags = 0;
 	uint32_t event = EVENT_TYPE_PS_DONE;
-	uint32_t mask;
 	uint64_t dst_offset;
 	unsigned reloc;
+
+	if (!global_atomic_count)
+		return;
 
 	if (is_compute)
 		pkt_flags = RADEON_CP_PACKET3_COMPUTE_MODE;
 
-	mask = *atomic_used_mask_p;
-	if (!mask)
-		return;
-
-	while (mask) {
-		unsigned atomic_index = u_bit_scan(&mask);
-		struct r600_shader_atomic *atomic = &combined_atomics[atomic_index];
-		struct r600_resource *resource = r600_resource(astate->buffer[atomic->buffer_id].buffer);
+	for (int i = 0; i < global_atomic_count; i++) {
+		const struct r600_shader_atomic *atomic = &combined_atomics[i];
+		struct r600_resource *resource = r600_resource(astate->buffer[atomic->resource_id].buffer);
 		assert(resource);
 
 		if (rctx->b.gfx_level == CAYMAN)

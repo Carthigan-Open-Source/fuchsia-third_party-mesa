@@ -106,12 +106,8 @@ struct iris_resource {
       /** Offset into 'bo' where the auxiliary surface starts. */
       uint32_t offset;
 
-      struct {
-         struct isl_surf surf;
-
-         /** Offset into 'bo' where the auxiliary surface starts. */
-         uint32_t offset;
-      } extra_aux;
+      /** Offset into 'bo' where the compression control surface starts. */
+      uint32_t comp_ctrl_surf_offset;
 
       /**
        * When importing resources with a clear color, we may not know the
@@ -171,6 +167,10 @@ struct iris_resource {
     * The screen the resource was originally created with, stored for refcounting.
     */
    struct pipe_screen *orig_screen;
+
+   /* width and height treated like x2 and y2 */
+   struct pipe_box damage;
+   bool use_damage;
 };
 
 /**
@@ -281,8 +281,6 @@ struct iris_transfer {
    struct blorp_context *blorp;
    struct iris_batch *batch;
 
-   bool dest_had_defined_contents;
-
    void (*unmap)(struct iris_transfer *);
 };
 
@@ -356,8 +354,7 @@ iris_hiz_exec(struct iris_context *ice,
               struct iris_batch *batch,
               struct iris_resource *res,
               unsigned int level, unsigned int start_layer,
-              unsigned int num_layers, enum isl_aux_op op,
-              bool update_clear_depth);
+              unsigned int num_layers, enum isl_aux_op op);
 
 /**
  * Prepare a miptree for access
@@ -493,9 +490,6 @@ bool iris_resource_level_has_hiz(const struct intel_device_info *devinfo,
 bool iris_sample_with_depth_aux(const struct intel_device_info *devinfo,
                                 const struct iris_resource *res);
 
-bool iris_can_sample_mcs_with_clear(const struct intel_device_info *devinfo,
-                                    const struct iris_resource *res);
-
 bool iris_has_color_unresolved(const struct iris_resource *res,
                                unsigned start_level, unsigned num_levels,
                                unsigned start_layer, unsigned num_layers);
@@ -504,13 +498,16 @@ bool iris_render_formats_color_compatible(enum isl_format a,
                                           enum isl_format b,
                                           union isl_color_value color,
                                           bool clear_color_unknown);
+void iris_resource_update_indirect_color(struct iris_batch *batch,
+                                         struct iris_resource *res);
 enum isl_aux_usage iris_resource_render_aux_usage(struct iris_context *ice,
                                                   struct iris_resource *res,
-                                                  uint32_t level,
                                                   enum isl_format render_fmt,
+                                                  uint32_t level,
                                                   bool draw_aux_disabled);
 void iris_resource_prepare_render(struct iris_context *ice,
-                                  struct iris_resource *res, uint32_t level,
+                                  struct iris_resource *res,
+                                  enum isl_format render_fmt, uint32_t level,
                                   uint32_t start_layer, uint32_t layer_count,
                                   enum isl_aux_usage aux_usage);
 void iris_resource_finish_render(struct iris_context *ice,

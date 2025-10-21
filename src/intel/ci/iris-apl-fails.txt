@@ -1,1 +1,2 @@
-dEQP-EGL.functional.sharing.gles2.multithread.random.images.copyteximage2d.12,Crash
+# New failures with GL CTS 4.6.6.0
+KHR-GL46.direct_state_access.vertex_arrays_vertex_buffers_errors,Fail

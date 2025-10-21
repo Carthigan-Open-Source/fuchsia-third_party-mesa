@@ -31,15 +31,6 @@
 #include "lp_bld_intr.h"
 #include "lp_bld_flow.h"
 
-#if LLVM_VERSION_MAJOR < 6
-/* not a wrapper, just lets it compile */
-static LLVMTypeRef LLVMTokenTypeInContext(LLVMContextRef C)
-{
-   assert(0);
-   return LLVMVoidTypeInContext(C);
-}
-#endif
-
 LLVMValueRef lp_build_coro_id(struct gallivm_state *gallivm)
 {
    LLVMValueRef coro_id_args[4];
@@ -161,12 +152,14 @@ coro_free(char *ptr)
 
 void lp_build_coro_add_malloc_hooks(struct gallivm_state *gallivm)
 {
+#if !GALLIVM_USE_ORCJIT
    assert(gallivm->engine);
+#endif
 
    assert(gallivm->coro_malloc_hook);
    assert(gallivm->coro_free_hook);
-   LLVMAddGlobalMapping(gallivm->engine, gallivm->coro_malloc_hook, coro_malloc);
-   LLVMAddGlobalMapping(gallivm->engine, gallivm->coro_free_hook, coro_free);
+   gallivm_add_global_mapping(gallivm, gallivm->coro_malloc_hook, coro_malloc);
+   gallivm_add_global_mapping(gallivm, gallivm->coro_free_hook, coro_free);
 }
 
 void lp_build_coro_declare_malloc_hooks(struct gallivm_state *gallivm)

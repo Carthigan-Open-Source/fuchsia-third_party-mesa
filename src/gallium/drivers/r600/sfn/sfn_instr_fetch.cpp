@@ -1,31 +1,12 @@
 /* -*- mesa-c++  -*-
- *
- * Copyright (c) 2022 Collabora LTD
- *
+ * Copyright 2022 Collabora LTD
  * Author: Gert Wollny <gert.wollny@collabora.com>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
 
 #include "sfn_instr_fetch.h"
 
+#include "sfn_alu_defines.h"
 #include "sfn_defines.h"
 #include "sfn_valuefactory.h"
 
@@ -47,7 +28,7 @@ FetchInstr::FetchInstr(EVFetchInstr opcode,
                        EVFetchEndianSwap endian_swap,
                        uint32_t resource_id,
                        PRegister resource_offset):
-    InstrWithVectorResult(dst, dest_swizzle, resource_id, resource_offset),
+    InstrWithVectorResult(dst, dest_swizzle, resource_id, resource_offset),   
     m_opcode(opcode),
     m_src(src),
     m_src_offset(src_offset),
@@ -77,7 +58,7 @@ FetchInstr::FetchInstr(EVFetchInstr opcode,
       m_opname = "READ_SCRATCH";
       break;
    default:
-      unreachable("Unknwon fetch instruction");
+      unreachable("Unknown fetch instruction");
    }
 
    if (m_src)
@@ -125,7 +106,7 @@ FetchInstr::is_equal_to(const FetchInstr& rhs) const
           m_num_format == rhs.m_num_format && m_endian_swap == rhs.m_endian_swap &&
           m_mega_fetch_count == rhs.m_mega_fetch_count &&
           m_array_base == rhs.m_array_base && m_array_size == rhs.m_array_size &&
-          m_elm_size == rhs.m_elm_size && resource_base() == rhs.resource_base();
+          m_elm_size == rhs.m_elm_size && resource_id() == rhs.resource_id();
 }
 
 bool
@@ -143,6 +124,8 @@ FetchInstr::replace_source(PRegister old_src, PVirtualValue new_src)
    bool success = false;
    auto new_reg = new_src->as_register();
    if (new_reg) {
+      if (!new_reg->has_flag(Register::ssa) && new_reg->addr())
+         return false;
       if (old_src->equal_to(*m_src)) {
          m_src->del_use(this);
          m_src = new_reg;
@@ -187,7 +170,7 @@ FetchInstr::do_print(std::ostream& os) const
    }
 
    if (m_opcode != vc_read_scratch)
-      os << " RID:" << resource_base();
+      os << " RID:" << resource_id();
 
    print_resource_offset(os);
 
@@ -203,7 +186,7 @@ FetchInstr::do_print(std::ostream& os) const
          os << " NO_IDX_OFFSET";
          break;
       default:
-         unreachable("Unknwon fetch instruction type");
+         unreachable("Unknown fetch instruction type");
       }
    }
 
@@ -213,7 +196,7 @@ FetchInstr::do_print(std::ostream& os) const
       if (fmt != s_data_format_map.end())
          os << fmt->second << ",";
       else
-         unreachable("unknwon data format");
+         unreachable("unknown data format");
 
       if (m_tex_flags.test(format_comp_signed))
          os << "S";
@@ -231,7 +214,7 @@ FetchInstr::do_print(std::ostream& os) const
          os << "SCALED";
          break;
       default:
-         unreachable("Unknwon number format");
+         unreachable("Unknown number format");
       }
 
       os << ")";
@@ -655,17 +638,18 @@ public:
    }
    void visit(LocalArray& value)
    {
-      assert(0);
+      unreachable("An array can't be a direct source for scratch reads");
       (void)value;
    }
    void visit(LocalArrayValue& value)
    {
-      assert(0);
+      unreachable("An array value can't be a direct source for scratch reads");
+      // TODO: an array element with constant offset could be used here
       (void)value;
    }
    void visit(UniformValue& value)
    {
-      assert(0);
+      unreachable("A uniform can't be a direct source for scratch reads");
       (void)value;
    }
    void visit(LiteralConstant& value)
@@ -675,8 +659,12 @@ public:
    }
    void visit(InlineConstant& value)
    {
-      assert(0);
-      (void)value;
+      if (value.sel() == ALU_SRC_1_INT)
+         m_lfs->set_array_base(1);
+      else if (value.sel() != ALU_SRC_0)
+         unreachable("Scratch array base is an impossible inline constant");
+
+      m_lfs->set_src(new Register(0, 7, pin_none));
    }
 
    LoadFromScratch *m_lfs;

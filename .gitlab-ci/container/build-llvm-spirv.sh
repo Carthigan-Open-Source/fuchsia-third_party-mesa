@@ -1,12 +1,21 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 set -ex
 
-wget https://github.com/KhronosGroup/SPIRV-LLVM-Translator/archive/refs/tags/v13.0.0.tar.gz
-tar -xvf v13.0.0.tar.gz && rm v13.0.0.tar.gz
+uncollapsed_section_start llvm-spirv "Building LLVM-SPIRV-Translator"
 
-mkdir SPIRV-LLVM-Translator-13.0.0/build
-pushd SPIRV-LLVM-Translator-13.0.0/build
+if [ "${LLVM_VERSION:?llvm version not set}" -ge 18 ]; then
+  VER="${LLVM_VERSION}.1.0"
+else
+  VER="${LLVM_VERSION}.0.0"
+fi
+
+curl -L --retry 4 -f --retry-all-errors --retry-delay 60 \
+    -O "https://github.com/KhronosGroup/SPIRV-LLVM-Translator/archive/refs/tags/v${VER}.tar.gz"
+tar -xvf "v${VER}.tar.gz" && rm "v${VER}.tar.gz"
+
+mkdir "SPIRV-LLVM-Translator-${VER}/build"
+pushd "SPIRV-LLVM-Translator-${VER}/build"
 cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 ninja
 ninja install
@@ -15,5 +24,7 @@ ninja llvm-spirv
 cp tools/llvm-spirv/llvm-spirv /usr/bin/
 popd
 
-du -sh SPIRV-LLVM-Translator-13.0.0
-rm -rf SPIRV-LLVM-Translator-13.0.0
+du -sh "SPIRV-LLVM-Translator-${VER}"
+rm -rf "SPIRV-LLVM-Translator-${VER}"
+
+section_end llvm-spirv

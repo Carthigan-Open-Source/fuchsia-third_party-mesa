@@ -1,27 +1,7 @@
 /* -*- mesa-c++  -*-
- *
- * Copyright (c) 2022 Collabora LTD
- *
+ * Copyright 2022 Collabora LTD
  * Author: Gert Wollny <gert.wollny@collabora.com>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
 
 #include "sfn_instrfactory.h"
@@ -52,7 +32,7 @@ InstrFactory::InstrFactory():
 }
 
 PInst
-InstrFactory::from_string(const std::string& s, int nesting_depth)
+InstrFactory::from_string(const std::string& s, int nesting_depth, bool is_cayman)
 {
    string type;
    std::istringstream is(s);
@@ -72,7 +52,7 @@ InstrFactory::from_string(const std::string& s, int nesting_depth)
       group = nullptr;
       return retval;
    } else if (type == "ALU") {
-      result = AluInstr::from_string(is, m_value_factory, group);
+      result = AluInstr::from_string(is, m_value_factory, group, is_cayman);
    } else if (type == "TEX") {
       result = TexInstr::from_string(is, m_value_factory);
    } else if (type == "EXPORT") {
@@ -88,7 +68,7 @@ InstrFactory::from_string(const std::string& s, int nesting_depth)
    } else if (type == "READ_SCRATCH") {
       result = LoadFromScratch::from_string(is, m_value_factory);
    } else if (type == "IF") {
-      result = IfInstr::from_string(is, m_value_factory);
+      result = IfInstr::from_string(is, m_value_factory, is_cayman);
    } else if (type == "WRITE_SCRATCH") {
       result = ScratchIOInstr::from_string(is, m_value_factory);
    } else if (type == "MEM_RING") {
@@ -127,8 +107,8 @@ InstrFactory::from_nir(nir_instr *instr, Shader& shader)
       return TexInstr::from_nir(nir_instr_as_tex(instr), shader);
    case nir_instr_type_jump:
       return process_jump(nir_instr_as_jump(instr), shader);
-   case nir_instr_type_ssa_undef:
-      return process_undef(nir_instr_as_ssa_undef(instr), shader);
+   case nir_instr_type_undef:
+      return process_undef(nir_instr_as_undef(instr), shader);
    default:
       fprintf(stderr, "Instruction type %d not supported\n", instr->type);
       return false;
@@ -211,7 +191,7 @@ InstrFactory::process_jump(nir_jump_instr *instr, Shader& shader)
 }
 
 bool
-InstrFactory::process_undef(nir_ssa_undef_instr *undef, Shader& shader)
+InstrFactory::process_undef(nir_undef_instr *undef, Shader& shader)
 {
    for (int i = 0; i < undef->def.num_components; ++i) {
       auto dest = shader.value_factory().undef(undef->def.index, i);

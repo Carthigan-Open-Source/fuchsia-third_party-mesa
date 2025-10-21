@@ -1,24 +1,6 @@
 /*
  * Copyright © 2020 Google, Inc.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
- * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
 
 /*
@@ -45,6 +27,10 @@ bool verbose;
 struct rnn *rnn_gmu;
 struct rnn *rnn_control;
 struct rnn *rnn_pipe;
+
+static uint64_t fault_iova;
+static bool has_fault_iova;
+static int lookback = 20;
 
 struct cffdec_options options = {
    .draw_filter = -1,
@@ -117,6 +103,7 @@ popline(void)
    /* Handle section name typo's from earlier kernels: */
    r = replacestr(r, "CP_MEMPOOOL", "CP_MEMPOOL");
    r = replacestr(r, "CP_SEQ_STAT", "CP_SQE_STAT");
+   r = replacestr(r, "CP_BV_SQE_STAT_ADDR", "CP_BV_SQE_STAT");
 
    lastline = r;
    return r;
@@ -171,8 +158,16 @@ startswith(const char *line, const char *start)
    return strstr(line, start) == line;
 }
 
+static bool
+startswith_nowhitespace(const char *line, const char *start)
+{
+   while (*line == ' ' || *line == '\t')
+      line++;
+   return startswith(line, start);
+}
+
 static void
-parseline(const char *line, const char *fmt, ...)
+vparseline(const char *line, const char *fmt, va_list ap)
 {
    int fmtlen = strlen(fmt);
    int n = 0;
@@ -191,12 +186,30 @@ parseline(const char *line, const char *fmt, ...)
       }
    }
 
-   va_list ap;
-   va_start(ap, fmt);
    if (vsscanf(line, fmt, ap) != n) {
       fprintf(stderr, "parse error scanning: '%s'\n", fmt);
       exit(1);
    }
+}
+
+static void
+parseline(const char *line, const char *fmt, ...)
+{
+   va_list ap;
+   va_start(ap, fmt);
+   vparseline(line, fmt, ap);
+   va_end(ap);
+}
+
+static void
+parseline_nowhitespace(const char *line, const char *fmt, ...)
+{
+   while (*line == ' ' || *line == '\t')
+      line++;
+
+   va_list ap;
+   va_start(ap, fmt);
+   vparseline(line, fmt, ap);
    va_end(ap);
 }
 
@@ -325,7 +338,7 @@ decode_gmu_hfi(void)
 static bool
 valid_header(uint32_t pkt)
 {
-   if (options.gpu_id >= 500) {
+   if (options.info->chip >= 5) {
       return pkt_is_type4(pkt) || pkt_is_type7(pkt);
    } else {
       /* TODO maybe we can check validish looking pkt3 opc or pkt0
@@ -345,9 +358,12 @@ dump_cmdstream(void)
    printf("got rb_base=%" PRIx64 "\n", rb_base);
 
    options.ibs[1].base = regval64("CP_IB1_BASE");
-   options.ibs[1].rem = regval("CP_IB1_REM_SIZE");
+   if (have_rem_info())
+      options.ibs[1].rem = regval("CP_IB1_REM_SIZE");
    options.ibs[2].base = regval64("CP_IB2_BASE");
-   options.ibs[2].rem = regval("CP_IB2_REM_SIZE");
+   if (have_rem_info())
+      options.ibs[2].rem = regval("CP_IB2_REM_SIZE");
+   uint32_t rb_rptr = regval("CP_RB_RPTR");
 
    /* Adjust remaining size to account for cmdstream slurped into ROQ
     * but not yet consumed by SQE
@@ -358,9 +374,13 @@ dump_cmdstream(void)
     * TODO it would be nice to be able to extract out register bitfields
     * by name rather than hard-coding this.
     */
-   if (is_a6xx()) {
-      options.ibs[1].rem += regval("CP_CSQ_IB1_STAT") >> 16;
-      options.ibs[2].rem += regval("CP_CSQ_IB2_STAT") >> 16;
+   uint32_t rb_rem = 0;
+   if (have_rem_info()) {
+      uint32_t ib1_rem = regval("CP_ROQ_AVAIL_IB1") >> 16;
+      uint32_t ib2_rem = regval("CP_ROQ_AVAIL_IB2") >> 16;
+      rb_rem = regval("CP_ROQ_AVAIL_RB") >> 16;
+      options.ibs[1].rem += ib1_rem ? ib1_rem - 1 : 0;
+      options.ibs[2].rem += ib2_rem ? ib2_rem - 1 : 0;
    }
 
    printf("IB1: %" PRIx64 ", %u\n", options.ibs[1].base, options.ibs[1].rem);
@@ -386,6 +406,7 @@ dump_cmdstream(void)
       unsigned ringszdw = ringbuffers[id].size >> 2; /* in dwords */
 
       if (verbose) {
+         handle_prefetch(ringbuffers[id].buf, ringszdw);
          dump_commands(ringbuffers[id].buf, ringszdw, 0);
          return;
       }
@@ -393,14 +414,20 @@ dump_cmdstream(void)
 /* helper macro to deal with modulo size math: */
 #define mod_add(b, v) ((ringszdw + (int)(b) + (int)(v)) % ringszdw)
 
+      /* On a7xx, the RPTR seems to be the point the SQE is reading, and on
+       * a6xx it is the point the ROQ is reading. We really care about where
+       * the SQE is reading, so back it up on a6xx.
+       */
+      if (is_a6xx())
+         rb_rptr = mod_add(rb_rptr, -rb_rem);
+
       /* The rptr will (most likely) have moved past the IB to
        * userspace cmdstream, so back up a bit, and then advance
        * until we find a valid start of a packet.. this is going
        * to be less reliable on a4xx and before (pkt0/pkt3),
        * compared to pkt4/pkt7 with parity bits
        */
-      const int lookback = 12;
-      unsigned rptr = mod_add(ringbuffers[id].rptr, -lookback);
+      unsigned rptr = mod_add(rb_rptr, -lookback);
 
       for (int idx = 0; idx < lookback; idx++) {
          if (valid_header(ringbuffers[id].buf[rptr]))
@@ -418,8 +445,34 @@ dump_cmdstream(void)
          buf[idx] = ringbuffers[id].buf[p];
       }
 
+      options.rb_host_base = buf;
+      options.ibs[0].rem = mod_add(ringbuffers[id].wptr, -rb_rptr);
+      options.ibs[0].size = cmdszdw;
+
+      handle_prefetch(buf, cmdszdw);
       dump_commands(buf, cmdszdw, 0);
       free(buf);
+   }
+}
+
+/*
+ * Decode optional 'fault-info' section.  We only get this section if
+ * the devcoredump was triggered by an iova fault:
+ */
+
+static void
+decode_fault_info(void)
+{
+   foreach_line_in_section (line) {
+      if (startswith(line, "  - far:")) {
+         parseline(line, "  - far: %" PRIx64, &fault_iova);
+         has_fault_iova = true;
+      } else if (startswith(line, "  - iova=")) {
+         parseline(line, "  - iova=%" PRIx64, &fault_iova);
+         has_fault_iova = true;
+      }
+
+      printf("%s", line);
    }
 }
 
@@ -436,8 +489,32 @@ decode_bos(void)
    foreach_line_in_section (line) {
       if (startswith(line, "  - iova:")) {
          parseline(line, "  - iova: %" PRIx64, &iova);
+         continue;
       } else if (startswith(line, "    size:")) {
          parseline(line, "    size: %u", &size);
+
+         /*
+          * This is a bit convoluted, vs just printing the lines as
+          * they come.  But we want to have both the iova and size
+          * so we can print the end address of the buffer
+          */
+
+         uint64_t end = iova + size;
+
+         printf("  - iova: 0x%016" PRIx64 "-0x%016" PRIx64, iova, end);
+
+         if (has_fault_iova) {
+            if ((iova <= fault_iova) && (fault_iova < end)) {
+               /* Fault address was within what should be a mapped buffer!! */
+               printf("\t==");
+            } else if ((iova <= fault_iova) && (fault_iova < (end + size))) {
+               /* Fault address was near this mapped buffer */
+               printf("\t>=");
+            }
+         }
+         printf("\n");
+         printf("    size: %u (0x%x)\n", size, size);
+         continue;
       } else if (startswith(line, "    data: !!ascii85 |")) {
          uint32_t *buf = popline_ascii85(size / 4);
 
@@ -458,41 +535,50 @@ decode_bos(void)
  */
 
 void
-dump_register(struct rnn *rnn, uint32_t offset, uint32_t value)
+dump_register(struct regacc *r)
 {
-   struct rnndecaddrinfo *info = rnn_reginfo(rnn, offset);
+   struct rnndecaddrinfo *info = rnn_reginfo(r->rnn, r->regbase);
    if (info && info->typeinfo) {
-      char *decoded = rnndec_decodeval(rnn->vc, info->typeinfo, value);
+      char *decoded = rnndec_decodeval(r->rnn->vc, info->typeinfo, r->value);
       printf("%s: %s\n", info->name, decoded);
    } else if (info) {
-      printf("%s: %08x\n", info->name, value);
+      printf("%s: %08"PRIx64"\n", info->name, r->value);
    } else {
-      printf("<%04x>: %08x\n", offset, value);
+      printf("<%04x>: %08"PRIx64"\n", r->regbase, r->value);
    }
+   rnn_reginfo_free(info);
 }
 
 static void
 decode_gmu_registers(void)
 {
+   struct regacc r = regacc(rnn_gmu);
+
    foreach_line_in_section (line) {
       uint32_t offset, value;
       parseline(line, "  - { offset: %x, value: %x }", &offset, &value);
 
-      printf("\t%08x\t", value);
-      dump_register(rnn_gmu, offset / 4, value);
+      if (regacc_push(&r, offset / 4, value)) {
+         printf("\t%08"PRIx64"\t", r.value);
+         dump_register(&r);
+      }
    }
 }
 
 static void
 decode_registers(void)
 {
+   struct regacc r = regacc(NULL);
+
    foreach_line_in_section (line) {
       uint32_t offset, value;
       parseline(line, "  - { offset: %x, value: %x }", &offset, &value);
 
       reg_set(offset / 4, value);
-      printf("\t%08x", value);
-      dump_register_val(offset / 4, value, 0);
+      if (regacc_push(&r, offset / 4, value)) {
+         printf("\t%08"PRIx64, r.value);
+         dump_register_val(&r, 0);
+      }
    }
 }
 
@@ -500,18 +586,23 @@ decode_registers(void)
 static void
 decode_clusters(void)
 {
+   struct regacc r = regacc(NULL);
+
    foreach_line_in_section (line) {
-      if (startswith(line, "  - cluster-name:") ||
-          startswith(line, "    - context:")) {
+      if (startswith_nowhitespace(line, "- cluster-name:") ||
+          startswith_nowhitespace(line, "- context:") ||
+          startswith_nowhitespace(line, "- pipe:")) {
          printf("%s", line);
          continue;
       }
 
       uint32_t offset, value;
-      parseline(line, "      - { offset: %x, value: %x }", &offset, &value);
+      parseline_nowhitespace(line, "- { offset: %x, value: %x }", &offset, &value);
 
-      printf("\t%08x", value);
-      dump_register_val(offset / 4, value, 0);
+      if (regacc_push(&r, offset / 4, value)) {
+         printf("\t%08"PRIx64, r.value);
+         dump_register_val(&r, 0);
+      }
    }
 }
 
@@ -526,7 +617,7 @@ dump_cp_sqe_stat(uint32_t *stat)
    printf("\t PC: %04x\n", stat[0]);
    stat++;
 
-   if (is_a6xx() && valid_header(stat[0])) {
+   if (!is_a5xx() && valid_header(stat[0])) {
       if (pkt_is_type7(stat[0])) {
          unsigned opc = cp_type7_opcode(stat[0]);
          const char *name = pktname(opc);
@@ -544,19 +635,43 @@ dump_cp_sqe_stat(uint32_t *stat)
 }
 
 static void
+dump_scratch_control_regs(uint32_t *regs)
+{
+   if (!rnn_control)
+      return;
+
+   struct regacc r = regacc(rnn_control);
+
+   /* Control regs 0x100-0x17f are a scratch space to be used by the firmware
+    * however it wants, unlike lower regs which involve some fixed-function
+    * units. Therefore only these registers get dumped directly. On a7xx this
+    * is doubled to 0x100-0x1ff, and on a7xx gen3 this is shuffled to
+    * 0x400-0x4ff to make space for expanded shared regs.
+    */
+   uint32_t scratch_size = is_a7xx() ? 0x100 : 0x80;
+   uint32_t scratch_base = has_a7xx_gen3_control_regs() ? 0x400 : 0x100;
+
+   for (uint32_t i = 0; i < scratch_size; i++) {
+      if (regacc_push(&r, i + scratch_base, regs[i])) {
+         printf("\t%08"PRIx64"\t", r.value);
+         dump_register(&r);
+      }
+   }
+}
+
+static void
 dump_control_regs(uint32_t *regs)
 {
    if (!rnn_control)
       return;
 
-   /* Control regs 0x100-0x17f are a scratch space to be used by the
-    * firmware however it wants, unlike lower regs which involve some
-    * fixed-function units. Therefore only these registers get dumped
-    * directly.
-    */
-   for (uint32_t i = 0; i < 0x80; i++) {
-      printf("\t%08x\t", regs[i]);
-      dump_register(rnn_control, i + 0x100, regs[i]);
+   struct regacc r = regacc(rnn_control);
+
+   for (uint32_t i = 0; i < 0x400; i++) {
+      if (regacc_push(&r, i, regs[i])) {
+         printf("\t%08"PRIx64"\t", r.value);
+         dump_register(&r);
+      }
    }
 }
 
@@ -569,7 +684,7 @@ dump_cp_ucode_dbg(uint32_t *dbg)
     * mirrors of the actual data.
     */
 
-   for (int section = 0; section < 6; section++, dbg += 0x1000) {
+   for (int section = 0; section < (has_a7xx_gen3_control_regs() ? 8 : 6); section++, dbg += 0x1000) {
       switch (section) {
       case 0:
          /* Contains scattered data from a630_sqe.fw: */
@@ -597,6 +712,11 @@ dump_cp_ucode_dbg(uint32_t *dbg)
          break;
       case 5:
          printf("\tSQE scratch control regs:\n");
+         dump_scratch_control_regs(dbg);
+         break;
+      /* TODO check if this exists prior to a750 */
+      case 7:
+         printf("\tSQE control regs:\n");
          dump_control_regs(dbg);
          break;
       }
@@ -622,13 +742,15 @@ decode_indexed_registers(void)
           * so far) not useful, so skip them if not in verbose mode:
           */
          bool dump = verbose || !strcmp(name, "CP_SQE_STAT") ||
+                     !strcmp(name, "CP_BV_SQE_STAT") ||
                      !strcmp(name, "CP_DRAW_STATE") ||
                      !strcmp(name, "CP_ROQ") || 0;
 
-         if (!strcmp(name, "CP_SQE_STAT"))
+         if (!strcmp(name, "CP_SQE_STAT") || !strcmp(name, "CP_BV_SQE_STAT"))
             dump_cp_sqe_stat(buf);
 
-         if (!strcmp(name, "CP_UCODE_DBG_DATA"))
+         if (!strcmp(name, "CP_UCODE_DBG_DATA") ||
+             !strcmp(name, "CP_BV_SQE_UCODE_DBG_ADDR"))
             dump_cp_ucode_dbg(buf);
 
          if (!strcmp(name, "CP_MEMPOOL"))
@@ -660,24 +782,28 @@ decode_shader_blocks(void)
       if (startswith(line, "  - type:")) {
          free(type);
          parseline(line, "  - type: %ms", &type);
-      } else if (startswith(line, "      size:")) {
-         parseline(line, "      size: %u", &sizedwords);
-      } else if (startswith(line, "    data: !!ascii85 |")) {
+      } else if (startswith_nowhitespace(line, "size:")) {
+         parseline_nowhitespace(line, "size: %u", &sizedwords);
+      } else if (startswith_nowhitespace(line, "data: !!ascii85 |")) {
          uint32_t *buf = popline_ascii85(sizedwords);
 
          /* some of the sections are pretty large, and are (at least
           * so far) not useful, so skip them if not in verbose mode:
           */
          bool dump = verbose || !strcmp(type, "A6XX_SP_INST_DATA") ||
-                     !strcmp(type, "A6XX_HLSQ_INST_RAM") || 0;
+                     !strcmp(type, "A6XX_HLSQ_INST_RAM") || 
+                     !strcmp(type, "A7XX_SP_INST_DATA") ||
+                     !strcmp(type, "A7XX_HLSQ_INST_RAM") || 0;
 
          if (!strcmp(type, "A6XX_SP_INST_DATA") ||
-             !strcmp(type, "A6XX_HLSQ_INST_RAM")) {
+             !strcmp(type, "A6XX_HLSQ_INST_RAM") ||
+             !strcmp(type, "A7XX_SP_INST_DATA") ||
+             !strcmp(type, "A7XX_HLSQ_INST_RAM")) {
             /* TODO this section actually contains multiple shaders
              * (or parts of shaders?), so perhaps we should search
              * for ends of shaders and decode each?
              */
-            try_disasm_a3xx(buf, sizedwords, 1, stdout, options.gpu_id);
+            try_disasm_a3xx(buf, sizedwords, 1, stdout, options.info->chip * 100);
          }
 
          if (dump)
@@ -744,18 +870,35 @@ decode(void)
       if (startswith(line, "revision:")) {
          unsigned core, major, minor, patchid;
 
-         parseline(line, "revision: %u (%u.%u.%u.%u)", &options.gpu_id,
+         parseline(line, "revision: %u (%u.%u.%u.%u)", &options.dev_id.gpu_id,
                    &core, &major, &minor, &patchid);
 
-         if (options.gpu_id == 0) {
-            options.gpu_id = (core * 100) + (major * 10) + minor;
+         options.dev_id.chip_id = (core << 24) | (major << 16) | (minor << 8) | patchid;
+         options.info = fd_dev_info_raw(&options.dev_id);
+         if (!options.info) {
+            printf("Unsupported device\n");
+            break;
          }
 
-         printf("Got gpu_id=%u\n", options.gpu_id);
+         printf("Got chip_id=0x%"PRIx64"\n", options.dev_id.chip_id);
 
          cffdec_init(&options);
 
-         if (is_a6xx()) {
+         if (is_a7xx()) {
+            rnn_gmu = rnn_new(!options.color);
+            rnn_load_file(rnn_gmu, "adreno/a6xx_gmu.xml", "A6XX");
+            rnn_control = rnn_new(!options.color);
+            if (has_a7xx_gen3_control_regs()) {
+               rnn_load_file(rnn_control, "adreno/adreno_control_regs.xml",
+                             "A7XX_GEN3_CONTROL_REG");
+            } else {
+               rnn_load_file(rnn_control, "adreno/adreno_control_regs.xml",
+                             "A7XX_CONTROL_REG");
+            }
+            rnn_pipe = rnn_new(!options.color);
+            rnn_load_file(rnn_pipe, "adreno/adreno_pipe_regs.xml",
+                          "A7XX_PIPE_REG");
+         } else if (is_a6xx()) {
             rnn_gmu = rnn_new(!options.color);
             rnn_load_file(rnn_gmu, "adreno/a6xx_gmu.xml", "A6XX");
             rnn_control = rnn_new(!options.color);
@@ -771,6 +914,8 @@ decode(void)
          } else {
             rnn_control = NULL;
          }
+      } else if (startswith(line, "fault-info:")) {
+         decode_fault_info();
       } else if (startswith(line, "bos:")) {
          decode_bos();
       } else if (startswith(line, "ringbuffer:")) {
@@ -863,7 +1008,7 @@ main(int argc, char **argv)
    /* default to read from stdin: */
    in = stdin;
 
-   while ((c = getopt_long(argc, argv, "acf:hmsv", opts, NULL)) != -1) {
+   while ((c = getopt_long(argc, argv, "acf:l:hmsv", opts, NULL)) != -1) {
       switch (c) {
       case 'a':
          options.allregs = true;
@@ -873,6 +1018,9 @@ main(int argc, char **argv)
          break;
       case 'f':
          in = fopen(optarg, "r");
+         break;
+      case 'l':
+         lookback = atoi(optarg);
          break;
       case 'm':
          options.decode_markers = true;

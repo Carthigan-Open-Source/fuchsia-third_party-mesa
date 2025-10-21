@@ -29,9 +29,10 @@
 extern "C" {
 #endif
 
-struct vk_ycbcr_conversion {
-   struct vk_object_base base;
-
+/* This struct needs to be hashable mem-comparable */
+PRAGMA_DIAGNOSTIC_PUSH
+PRAGMA_DIAGNOSTIC_ERROR(-Wpadded)
+struct vk_ycbcr_conversion_state {
    VkFormat format;
    VkSamplerYcbcrModelConversion ycbcr_model;
    VkSamplerYcbcrRange ycbcr_range;
@@ -39,6 +40,13 @@ struct vk_ycbcr_conversion {
    VkChromaLocation chroma_offsets[2];
    VkFilter chroma_filter;
    bool chroma_reconstruction;
+   uint8_t _pad[3];
+};
+PRAGMA_DIAGNOSTIC_POP
+
+struct vk_ycbcr_conversion {
+   struct vk_object_base base;
+   struct vk_ycbcr_conversion_state state;
 };
 
 VK_DEFINE_NONDISP_HANDLE_CASTS(vk_ycbcr_conversion, base,

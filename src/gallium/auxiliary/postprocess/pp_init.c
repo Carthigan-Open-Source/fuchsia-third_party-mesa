@@ -25,7 +25,7 @@
  *
  **************************************************************************/
 
-#include "pipe/p_compiler.h"
+#include "util/compiler.h"
 
 #include "postprocess/filters.h"
 #include "postprocess/pp_private.h"
@@ -37,10 +37,21 @@
 #include "util/u_memory.h"
 #include "cso_cache/cso_context.h"
 
+const struct pp_filter_t pp_filters[PP_FILTERS] = {
+/*    name			inner	shaders	verts	init			run                       free   */
+   { "pp_noblue",		0,	2,	1,	pp_noblue_init,		pp_nocolor,               pp_nocolor_free },
+   { "pp_nogreen",		0,	2,	1,	pp_nogreen_init,	pp_nocolor,               pp_nocolor_free },
+   { "pp_nored",		0,	2,	1,	pp_nored_init,		pp_nocolor,               pp_nocolor_free },
+   { "pp_celshade",		0,	2,	1,	pp_celshade_init,	pp_nocolor,               pp_celshade_free },
+   { "pp_jimenezmlaa",		2,	5,	2,	pp_jimenezmlaa_init,	pp_jimenezmlaa,           pp_jimenezmlaa_free },
+   { "pp_jimenezmlaa_color",	2,	5,	2,	pp_jimenezmlaa_init_color, pp_jimenezmlaa_color,  pp_jimenezmlaa_free },
+};
+
 /** Initialize the post-processing queue. */
 struct pp_queue_t *
 pp_init(struct pipe_context *pipe, const unsigned int *enabled,
-        struct cso_context *cso, struct st_context_iface *st)
+        struct cso_context *cso, struct st_context *st,
+        pp_st_invalidate_state_func st_invalidate_state)
 {
    unsigned int num_filters = 0;
    unsigned int curpos = 0, i, tmp_req = 0;
@@ -78,7 +89,7 @@ pp_init(struct pipe_context *pipe, const unsigned int *enabled,
       goto error;
    }
 
-   ppq->p = pp_init_prog(ppq, pipe, cso, st);
+   ppq->p = pp_init_prog(ppq, pipe, cso, st, st_invalidate_state);
    if (ppq->p == NULL) {
       pp_debug("pp_init_prog returned NULL.\n");
       goto error;
@@ -148,14 +159,11 @@ pp_free_fbos(struct pp_queue_t *ppq)
       return;
 
    for (i = 0; i < ppq->n_tmp; i++) {
-      pipe_surface_reference(&ppq->tmps[i], NULL);
       pipe_resource_reference(&ppq->tmp[i], NULL);
    }
    for (i = 0; i < ppq->n_inner_tmp; i++) {
-      pipe_surface_reference(&ppq->inner_tmps[i], NULL);
       pipe_resource_reference(&ppq->inner_tmp[i], NULL);
    }
-   pipe_surface_reference(&ppq->stencils, NULL);
    pipe_resource_reference(&ppq->stencil, NULL);
 
    ppq->fbos_init = false;
@@ -242,7 +250,7 @@ pp_debug(const char *fmt, ...)
 {
    va_list ap;
 
-   if (!debug_get_bool_option("PP_DEBUG", FALSE))
+   if (!debug_get_bool_option("PP_DEBUG", false))
       return;
 
    va_start(ap, fmt);
@@ -284,19 +292,18 @@ pp_init_fbos(struct pp_queue_t *ppq, unsigned int w,
 
    for (i = 0; i < ppq->n_tmp; i++) {
       ppq->tmp[i] = p->screen->resource_create(p->screen, &tmp_res);
-      ppq->tmps[i] = p->pipe->create_surface(p->pipe, ppq->tmp[i], &p->surf);
+      ppq->tmps[i] = p->surf;
+      ppq->tmps[i].texture = ppq->tmp[i];
 
-      if (!ppq->tmp[i] || !ppq->tmps[i])
+      if (!ppq->tmp[i])
          goto error;
    }
 
    for (i = 0; i < ppq->n_inner_tmp; i++) {
       ppq->inner_tmp[i] = p->screen->resource_create(p->screen, &tmp_res);
-      ppq->inner_tmps[i] = p->pipe->create_surface(p->pipe,
-                                                   ppq->inner_tmp[i],
-                                                   &p->surf);
-
-      if (!ppq->inner_tmp[i] || !ppq->inner_tmps[i])
+      ppq->inner_tmps[i] = p->surf;
+      ppq->inner_tmps[i].texture = ppq->inner_tmp[i];
+      if (!ppq->inner_tmp[i])
          goto error;
    }
 
@@ -315,8 +322,8 @@ pp_init_fbos(struct pp_queue_t *ppq, unsigned int w,
    }
 
    ppq->stencil = p->screen->resource_create(p->screen, &tmp_res);
-   ppq->stencils = p->pipe->create_surface(p->pipe, ppq->stencil, &p->surf);
-   if (!ppq->stencil || !ppq->stencils)
+   ppq->stencils = p->surf;
+   if (!ppq->stencil)
       goto error;
 
    p->framebuffer.width = w;

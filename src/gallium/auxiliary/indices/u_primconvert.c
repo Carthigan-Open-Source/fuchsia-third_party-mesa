@@ -130,15 +130,21 @@ primconvert_init_draw(struct primconvert_context *pc,
       return false;
 
    util_draw_init_info(new_info);
-   new_info->index_bounds_valid = info->index_bounds_valid;
-   new_info->min_index = info->min_index;
-   new_info->max_index = info->max_index;
+
+   /* Because we've changed the index buffer, the original min_index/max_index
+    * for the draw are no longer valid. That's ok, but we need to tell drivers
+    * so they don't optimize incorrectly.
+    */
+   new_info->index_bounds_valid = false;
+   new_info->min_index = 0;
+   new_info->max_index = ~0;
+
    new_info->start_instance = info->start_instance;
    new_info->instance_count = info->instance_count;
    new_info->primitive_restart = info->primitive_restart;
    new_info->restart_index = info->restart_index;
    if (info->index_size) {
-      enum pipe_prim_type mode = new_info->mode = u_index_prim_type_convert(pc->cfg.primtypes_mask, info->mode, true);
+      enum mesa_prim mode = new_info->mode = u_index_prim_type_convert(pc->cfg.primtypes_mask, info->mode, true);
       unsigned index_size = info->index_size;
       unsigned offset = draw.start * info->index_size;
 
@@ -202,7 +208,7 @@ primconvert_init_draw(struct primconvert_context *pc,
       assert(new_info->index_size == index_size);
    }
    else {
-      enum pipe_prim_type mode = 0;
+      enum mesa_prim mode = 0;
       unsigned index_size;
 
       u_index_generator(pc->cfg.primtypes_mask,
@@ -215,8 +221,13 @@ primconvert_init_draw(struct primconvert_context *pc,
    }
 
    /* (step 5: allocate gpu memory sized for the FINAL index count) */
-   u_upload_alloc(pc->pipe->stream_uploader, 0, new_info->index_size * new_draw->count, 4,
+   uint64_t new_size = (uint64_t)new_info->index_size * new_draw->count;
+   if (new_size > UINT_MAX)
+      return false;
+   u_upload_alloc(pc->pipe->stream_uploader, 0, new_size, 4,
                   &ib_offset, &new_info->index.resource, &dst);
+   if (!dst)
+      return false;
    new_draw->start = ib_offset / new_info->index_size;
    new_draw->index_bias = info->index_size ? draw.index_bias : 0;
 
@@ -257,7 +268,7 @@ primconvert_init_draw(struct primconvert_context *pc,
    else {
       gen_func(draw.start, new_draw->count, dst);
    }
-   new_info->was_line_loop = info->mode == PIPE_PRIM_LINE_LOOP;
+   new_info->was_line_loop = info->mode == MESA_PRIM_LINE_LOOP;
 
    if (src_transfer)
       pipe_buffer_unmap(pc->pipe, src_transfer);

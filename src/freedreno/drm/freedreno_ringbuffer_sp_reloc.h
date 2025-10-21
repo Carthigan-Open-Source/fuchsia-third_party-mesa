@@ -1,24 +1,6 @@
 /*
  * Copyright © 2021 Google, Inc.
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
- * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
 
 #ifdef X
@@ -98,14 +80,24 @@ static uint32_t X(fd_ringbuffer_sp_emit_reloc_ring)(
             APPEND(&fd_ring->u, reloc_bos, fd_bo_ref(target_bo));
       }
    } else {
-      // TODO it would be nice to know whether we have already
-      // seen this target before.  But hopefully we hit the
-      // append_bo() fast path enough for this to not matter:
       struct fd_submit_sp *fd_submit = to_fd_submit_sp(fd_ring->u.submit);
 
-      for (unsigned i = 0; i < fd_target->u.nr_reloc_bos; i++) {
-         fd_submit_append_bo(fd_submit, fd_target->u.reloc_bos[i]);
+      if (fd_submit->seqno != fd_target->u.last_submit_seqno) {
+         for (unsigned i = 0; i < fd_target->u.nr_reloc_bos; i++) {
+            fd_submit_append_bo(fd_submit, fd_target->u.reloc_bos[i]);
+         }
+         fd_target->u.last_submit_seqno = fd_submit->seqno;
       }
+
+#ifndef NDEBUG
+      /* Dealing with assert'd BOs is deferred until the submit is known,
+       * since the batch resource tracking attaches BOs directly to
+       * the submit instead of the long lived stateobj
+       */
+      for (unsigned i = 0; i < fd_target->u.nr_assert_bos; i++) {
+         fd_ringbuffer_sp_assert_attached_nonobj(ring, fd_target->u.assert_bos[i]);
+      }
+#endif
    }
 
    return size;

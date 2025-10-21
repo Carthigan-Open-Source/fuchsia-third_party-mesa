@@ -1,32 +1,14 @@
 /* -*- mesa-c++  -*-
- *
- * Copyright (c) 2022 Collabora LTD
- *
+ * Copyright 2022 Collabora LTD
  * Author: Gert Wollny <gert.wollny@collabora.com>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
 
 #ifndef SFN_SHADER_H
 #define SFN_SHADER_H
 
+#include "amd_family.h"
+#include "compiler/shader_enums.h"
 #include "gallium/drivers/r600/r600_shader.h"
 #include "sfn_instr.h"
 #include "sfn_instr_controlflow.h"
@@ -38,6 +20,8 @@
 #include <stack>
 #include <vector>
 
+#define R600_GS_VERTEX_INDIRECT_TOTAL 6
+
 struct nir_shader;
 struct nir_cf_node;
 struct nir_if;
@@ -48,58 +32,66 @@ namespace r600 {
 
 class ShaderIO {
 public:
-   void set_sid(int sid);
-   void override_spi_sid(int spi_sid);
    void print(std::ostream& os) const;
 
-   int spi_sid() const { return m_spi_sid; }
-   unsigned sid() const { return m_sid; }
-
    int location() const { return m_location; }
-   unsigned name() const { return m_name; }
+   void set_location(int location) { m_location = location; }
 
-   int pos() const { return m_pos; }
-   void set_pos(int pos) { m_pos = pos; }
+   gl_varying_slot varying_slot() const { return m_varying_slot; }
+   void set_varying_slot(gl_varying_slot varying_slot) { m_varying_slot = varying_slot; }
 
-   bool is_param() const { return m_is_param; }
-   void set_is_param(bool val) { m_is_param = val; }
+   bool no_varying() const { return m_no_varying; }
+   void set_no_varying(bool no_varying) { m_no_varying = no_varying; }
+
+   int spi_sid() const;
 
    void set_gpr(int gpr) { m_gpr = gpr; }
    int gpr() const { return m_gpr; }
 
 protected:
-   ShaderIO(const char *type, int loc, int name);
+   ShaderIO(const char *type, int loc, gl_varying_slot varying_slot = NUM_TOTAL_VARYING_SLOTS);
 
 private:
    virtual void do_print(std::ostream& os) const = 0;
 
    const char *m_type;
    int m_location{-1};
-   int m_name{-1};
-   int m_sid{0};
-   int m_spi_sid{0};
-   int m_pos{0};
-   int m_is_param{false};
+   gl_varying_slot m_varying_slot{NUM_TOTAL_VARYING_SLOTS};
+   bool m_no_varying{false};
    int m_gpr{0};
 };
 
 class ShaderOutput : public ShaderIO {
 public:
    ShaderOutput();
-   ShaderOutput(int location, int name, int writemask);
+   ShaderOutput(int location, int writemask,
+                gl_varying_slot varying_slot = NUM_TOTAL_VARYING_SLOTS);
+
+   gl_frag_result frag_result() const { return m_frag_result; }
+   void set_frag_result(gl_frag_result frag_result) { m_frag_result = frag_result; }
 
    int writemask() const { return m_writemask; }
+   void set_writemask(int writemask) { m_writemask = writemask; }
+
+   int export_param() const { return m_export_param; }
+   void set_export_param(int export_param) { m_export_param = export_param; }
 
 private:
    void do_print(std::ostream& os) const override;
 
+   gl_frag_result m_frag_result{static_cast<gl_frag_result>(FRAG_RESULT_MAX)};
    int m_writemask{0};
+   int m_export_param{-1};
 };
 
 class ShaderInput : public ShaderIO {
 public:
    ShaderInput();
-   ShaderInput(int location, int name);
+   ShaderInput(int location, gl_varying_slot varying_slot = NUM_TOTAL_VARYING_SLOTS);
+
+   gl_system_value system_value() const { return m_system_value; }
+   void set_system_value(gl_system_value system_value) { m_system_value = system_value; }
+
    void set_interpolator(int interp, int interp_loc, bool uses_interpolate_at_centroid);
    void set_uses_interpolate_at_centroid();
    void set_need_lds_pos() { m_need_lds_pos = true; }
@@ -118,6 +110,7 @@ public:
 private:
    void do_print(std::ostream& os) const override;
 
+   gl_system_value m_system_value{SYSTEM_VALUE_MAX};
    int m_interpolator{0};
    int m_interpolate_loc{0};
    int m_ij_index{0};
@@ -138,13 +131,18 @@ public:
 
    virtual ~Shader() {}
 
+   auto shader_id() const {return m_shader_id;}
+   // Needed for testing
+   void reset_shader_id() {m_shader_id = 0;}
+
    bool add_info_from_string(std::istream& is);
 
    static Shader *translate_from_nir(nir_shader *nir,
                                      const pipe_stream_output_info *so_info,
                                      r600_shader *gs_shader,
-                                     r600_shader_key& key,
-                                     r600_chip_class chip_class);
+                                     const r600_shader_key& key,
+                                     r600_chip_class chip_class,
+                                     radeon_family family);
 
    bool process(nir_shader *nir);
 
@@ -189,8 +187,11 @@ public:
    void set_info(nir_shader *nir);
    void get_shader_info(r600_shader *sh_info);
 
-   r600_chip_class chip_class() const { return m_chip_class; };
-   void set_chip_class(r600_chip_class cls) { m_chip_class = cls; };
+   r600_chip_class chip_class() const { return m_chip_class; }
+   void set_chip_class(r600_chip_class cls) { m_chip_class = cls; }
+
+   radeon_family chip_family() const { return m_chip_family; }
+   void set_chip_family(radeon_family family) { m_chip_family = family; }
 
    void start_new_block(int nesting_depth);
 
@@ -205,7 +206,7 @@ public:
    void chain_scratch_read(Instr *instr);
    void chain_ssbo_read(Instr *instr);
 
-   virtual uint32_t enabled_stream_buffers_mask() const { return 0; };
+   virtual uint32_t enabled_stream_buffers_mask() const { return 0; }
 
    size_t noutputs() const { return m_outputs.size(); }
    size_t ninputs() const { return m_inputs.size(); }
@@ -222,6 +223,7 @@ public:
       sh_indirect_atomic,
       sh_mem_barrier,
       sh_legacy_math_rules,
+      sh_disble_sb,
       sh_flags_count
    };
 
@@ -241,9 +243,11 @@ public:
       return m_rat_return_address;
    }
 
-   PRegister emit_load_to_register(PVirtualValue src);
+   PRegister emit_load_to_register(PVirtualValue src, int chan = -1);
 
    virtual unsigned image_size_const_offset() { return 0;}
+
+   auto required_registers() const { return m_required_registers;}
 
 protected:
    enum ESlots {
@@ -261,6 +265,9 @@ protected:
       es_tess_coord,
       es_primitive_id,
       es_helper_invocation,
+      es_base_instance,
+      es_base_vertex,
+      es_draw_id,
       es_last
    };
 
@@ -270,7 +277,7 @@ protected:
 
    const ShaderInput& input(int base) const;
 
-   bool emit_simple_mov(nir_dest& dest, int chan, PVirtualValue src, Pin pin = pin_free);
+   bool emit_simple_mov(nir_def& def, int chan, PVirtualValue src, Pin pin = pin_free);
 
    template <typename T>
    using IOMap = std::map<int, T, std::less<int>, Allocator<std::pair<const int, T>>>;
@@ -284,12 +291,11 @@ private:
    bool allocate_arrays_from_string(std::istream& is);
 
    bool read_chipclass(std::istream& is);
+   bool read_family(std::istream& is);
 
    bool scan_shader(const nir_function *impl);
    bool scan_uniforms(nir_variable *uniform);
    void allocate_reserved_registers();
-
-   void allocate_local_registers(const exec_list *registers);
 
    virtual int do_allocate_reserved_registers() = 0;
 
@@ -303,16 +309,23 @@ private:
    bool read_input(std::istream& is);
    virtual bool read_prop(std::istream& is) = 0;
 
-   bool emit_if_start(nir_if *if_stmt);
    bool emit_control_flow(ControlFlowInstr::CFType type);
    bool emit_store_scratch(nir_intrinsic_instr *intr);
    bool emit_load_scratch(nir_intrinsic_instr *intr);
+   bool emit_load_global(nir_intrinsic_instr *intr);
    bool emit_local_store(nir_intrinsic_instr *intr);
    bool emit_local_load(nir_intrinsic_instr *instr);
    bool emit_load_tcs_param_base(nir_intrinsic_instr *instr, int offset);
-   bool emit_barrier(nir_intrinsic_instr *intr);
+   bool emit_get_lds_info_uint(nir_intrinsic_instr *instr, int offset);
+   bool emit_group_barrier(nir_intrinsic_instr *intr);
    bool emit_shader_clock(nir_intrinsic_instr *instr);
    bool emit_wait_ack();
+   bool emit_barrier(nir_intrinsic_instr *instr);
+   bool emit_tex_fdd(const nir_intrinsic_instr* intr, int opcode, bool fine);
+   bool emit_load_reg(nir_intrinsic_instr *intr);
+   bool emit_load_reg_indirect(nir_intrinsic_instr *intr);
+   bool emit_store_reg(nir_intrinsic_instr *intr);
+   bool emit_store_reg_indirect(nir_intrinsic_instr *intr);
 
    bool equal_to(const Shader& other) const;
    void finalize();
@@ -329,6 +342,7 @@ private:
    IOMap<ShaderOutput> m_outputs;
    IOMap<ShaderInput> m_inputs;
    r600_chip_class m_chip_class;
+   radeon_family m_chip_family{CHIP_CEDAR};
 
    int m_scratch_size;
    int m_next_block;
@@ -339,22 +353,27 @@ private:
    uint32_t m_indirect_files{0};
    std::bitset<sh_flags_count> m_flags;
    uint32_t nhwatomic_ranges{0};
-   std::vector<r600_shader_atomic> m_atomics;
+   std::vector<r600_shader_atomic, Allocator<r600_shader_atomic>> m_atomics;
 
    uint32_t m_nhwatomic{0};
    uint32_t m_atomic_base{0};
    uint32_t m_next_hwatomic_loc{0};
-   std::unordered_map<int, int> m_atomic_base_map;
+   std::unordered_map<int, int,
+                      std::hash<int>,  std::equal_to<int>,
+                      Allocator<std::pair<const int, int>>> m_atomic_base_map;
    uint32_t m_atomic_file_count{0};
    PRegister m_atomic_update{nullptr};
    PRegister m_rat_return_address{nullptr};
 
    int32_t m_ssbo_image_offset{0};
    uint32_t m_nloops{0};
+   uint32_t m_required_registers{0};
+
+   int64_t m_shader_id;
+   static int64_t s_next_shader_id;
 
    class InstructionChain : public InstrVisitor {
    public:
-      void visit(AluInstr *instr) override { (void)instr; }
       void visit(AluGroup *instr) override { (void)instr; }
       void visit(TexInstr *instr) override { (void)instr; }
       void visit(ExportInstr *instr) override { (void)instr; }
@@ -369,6 +388,7 @@ private:
       void visit(LDSAtomicInstr *instr) override { (void)instr; }
       void visit(LDSReadInstr *instr) override { (void)instr; }
 
+      void visit(AluInstr *instr) override;
       void visit(ScratchIOInstr *instr) override;
       void visit(GDSInstr *instr) override;
       void visit(RatInstr *instr) override;
@@ -379,15 +399,23 @@ private:
       Instr *last_scratch_instr{nullptr};
       Instr *last_gds_instr{nullptr};
       Instr *last_ssbo_instr{nullptr};
+      Instr *last_kill_instr{nullptr};
+      Instr *last_lds_access{nullptr};
+      Instr *last_group_barrier{nullptr};
+      std::unordered_map<int,
+                         Instr *,
+                         std::hash<int>,
+                         std::equal_to<int>,
+                         Allocator<std::pair<const int, Instr *>>>
+         last_alu_with_indirect_reg;
       bool prepare_mem_barrier{false};
    };
 
    InstructionChain m_chain_instr;
    std::list<Instr *, Allocator<Instr *>> m_loops;
+   int m_control_flow_depth{0};
+   ValueFactory::nir_intrinsic_instr_alloc m_register_allocations;
 };
-
-std::pair<unsigned, unsigned>
-r600_get_varying_semantic(unsigned varying_location);
 
 } // namespace r600
 

@@ -30,7 +30,7 @@
 
 
 #include "pipe/p_screen.h"
-#include "os/os_thread.h"
+#include "util/u_thread.h"
 #include "util/u_threaded_context.h"
 
 #ifdef __cplusplus
@@ -64,9 +64,6 @@ struct trace_screen
 
 struct trace_screen *
 trace_screen(struct pipe_screen *screen);
-
-struct pipe_screen *
-trace_screen_unwrap(struct pipe_screen *_screen);
 
 #ifdef __cplusplus
 }

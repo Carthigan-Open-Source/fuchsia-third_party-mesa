@@ -26,19 +26,21 @@
 #include "util/macros.h" /* Needed for MAX3 and MAX2 for format_rgb9e5 */
 #include "util/format_rgb9e5.h"
 #include "util/format_srgb.h"
+#include "util/u_math.h"
 
 #include "blorp_priv.h"
-#include "compiler/brw_eu_defines.h"
 #include "dev/intel_debug.h"
+#include "dev/intel_device_info.h"
 
 #include "blorp_nir_builder.h"
 
 #define FILE_DEBUG_FLAG DEBUG_BLORP
 
 #pragma pack(push, 1)
-struct brw_blorp_const_color_prog_key
+struct blorp_const_color_prog_key
 {
-   struct brw_blorp_base_key base;
+   struct blorp_base_key base;
+   bool is_fast_clear;
    bool use_simd16_replicated_data;
    bool clear_rgb_as_red;
    uint8_t local_y;
@@ -48,14 +50,28 @@ struct brw_blorp_const_color_prog_key
 static bool
 blorp_params_get_clear_kernel_fs(struct blorp_batch *batch,
                                  struct blorp_params *params,
-                                 bool use_replicated_data,
+                                 bool is_fast_clear,
+                                 bool want_replicated_data,
                                  bool clear_rgb_as_red)
 {
+   /* From the BSpec: 47719 (TGL/DG2/MTL) Replicate Data:
+    *
+    * "Replicate Data Render Target Write message should not be used
+    *  on all projects TGL+."
+    *
+    * See 14017879046, 14017880152 for additional information.
+    *
+    * Replicated clears don't work before gfx6.
+    */
+   const bool use_replicated_data = want_replicated_data &&
+      batch->blorp->isl_dev->info->ver >= 6 &&
+      batch->blorp->isl_dev->info->ver < 12;
    struct blorp_context *blorp = batch->blorp;
 
-   const struct brw_blorp_const_color_prog_key blorp_key = {
-      .base = BRW_BLORP_BASE_KEY_INIT(BLORP_SHADER_TYPE_CLEAR),
+   const struct blorp_const_color_prog_key blorp_key = {
+      .base = BLORP_BASE_KEY_INIT(BLORP_SHADER_TYPE_CLEAR),
       .base.shader_pipeline = BLORP_SHADER_PIPELINE_RENDER,
+      .is_fast_clear = is_fast_clear,
       .use_simd16_replicated_data = use_replicated_data,
       .clear_rgb_as_red = clear_rgb_as_red,
       .local_y = 0,
@@ -71,17 +87,16 @@ blorp_params_get_clear_kernel_fs(struct blorp_batch *batch,
    void *mem_ctx = ralloc_context(NULL);
 
    nir_builder b;
-   blorp_nir_init_shader(&b, mem_ctx, MESA_SHADER_FRAGMENT,
+   blorp_nir_init_shader(&b, blorp, mem_ctx, MESA_SHADER_FRAGMENT,
                          blorp_shader_type_to_name(blorp_key.base.shader_type));
 
    nir_variable *v_color =
       BLORP_CREATE_NIR_INPUT(b.shader, clear_color, glsl_vec4_type());
-   nir_ssa_def *color = nir_load_var(&b, v_color);
+   nir_def *color = nir_load_var(&b, v_color);
 
    if (clear_rgb_as_red) {
-      nir_ssa_def *pos = nir_f2i32(&b, nir_load_frag_coord(&b));
-      nir_ssa_def *comp = nir_umod(&b, nir_channel(&b, pos, 0),
-                                       nir_imm_int(&b, 3));
+      nir_def *pos = nir_f2i32(&b, nir_load_frag_coord(&b));
+      nir_def *comp = nir_umod_imm(&b, nir_channel(&b, pos, 0), 3);
       color = nir_pad_vec4(&b, nir_vector_extract(&b, color, comp));
    }
 
@@ -91,19 +106,16 @@ blorp_params_get_clear_kernel_fs(struct blorp_batch *batch,
    frag_color->data.location = FRAG_RESULT_COLOR;
    nir_store_var(&b, frag_color, color, 0xf);
 
-   struct brw_wm_prog_key wm_key;
-   brw_blorp_init_wm_prog_key(&wm_key);
-
-   struct brw_wm_prog_data prog_data;
-   const unsigned *program =
-      blorp_compile_fs(blorp, mem_ctx, b.shader, &wm_key, use_replicated_data,
-                       &prog_data);
+   const bool multisample_fbo = false;
+   struct blorp_program p =
+      blorp_compile_fs(blorp, mem_ctx, b.shader, multisample_fbo,
+                       is_fast_clear, use_replicated_data);
 
    bool result =
       blorp->upload_shader(batch, MESA_SHADER_FRAGMENT,
                            &blorp_key, sizeof(blorp_key),
-                           program, prog_data.base.program_size,
-                           &prog_data.base, sizeof(prog_data),
+                           p.kernel, p.kernel_size,
+                           p.prog_data, p.prog_data_size,
                            &params->wm_prog_kernel, &params->wm_prog_data);
 
    ralloc_free(mem_ctx);
@@ -117,8 +129,8 @@ blorp_params_get_clear_kernel_cs(struct blorp_batch *batch,
 {
    struct blorp_context *blorp = batch->blorp;
 
-   const struct brw_blorp_const_color_prog_key blorp_key = {
-      .base = BRW_BLORP_BASE_KEY_INIT(BLORP_SHADER_TYPE_CLEAR),
+   const struct blorp_const_color_prog_key blorp_key = {
+      .base = BLORP_BASE_KEY_INIT(BLORP_SHADER_TYPE_CLEAR),
       .base.shader_pipeline = BLORP_SHADER_PIPELINE_COMPUTE,
       .use_simd16_replicated_data = false,
       .clear_rgb_as_red = clear_rgb_as_red,
@@ -135,23 +147,23 @@ blorp_params_get_clear_kernel_cs(struct blorp_batch *batch,
    void *mem_ctx = ralloc_context(NULL);
 
    nir_builder b;
-   blorp_nir_init_shader(&b, mem_ctx, MESA_SHADER_COMPUTE, "BLORP-gpgpu-clear");
+   blorp_nir_init_shader(&b, blorp, mem_ctx, MESA_SHADER_COMPUTE,
+                         "BLORP-gpgpu-clear");
    blorp_set_cs_dims(b.shader, blorp_key.local_y);
 
-   nir_ssa_def *dst_pos = nir_load_global_invocation_id(&b, 32);
+   nir_def *dst_pos = nir_load_global_invocation_id(&b, 32);
 
    nir_variable *v_color =
       BLORP_CREATE_NIR_INPUT(b.shader, clear_color, glsl_vec4_type());
-   nir_ssa_def *color = nir_load_var(&b, v_color);
+   nir_def *color = nir_load_var(&b, v_color);
 
    nir_variable *v_bounds_rect =
       BLORP_CREATE_NIR_INPUT(b.shader, bounds_rect, glsl_vec4_type());
-   nir_ssa_def *bounds_rect = nir_load_var(&b, v_bounds_rect);
-   nir_ssa_def *in_bounds = blorp_check_in_bounds(&b, bounds_rect, dst_pos);
+   nir_def *bounds_rect = nir_load_var(&b, v_bounds_rect);
+   nir_def *in_bounds = blorp_check_in_bounds(&b, bounds_rect, dst_pos);
 
    if (clear_rgb_as_red) {
-      nir_ssa_def *comp = nir_umod(&b, nir_channel(&b, dst_pos, 0),
-                                       nir_imm_int(&b, 3));
+      nir_def *comp = nir_umod_imm(&b, nir_channel(&b, dst_pos, 0), 3);
       color = nir_pad_vec4(&b, nir_vector_extract(&b, color, comp));
    }
 
@@ -168,18 +180,14 @@ blorp_params_get_clear_kernel_cs(struct blorp_batch *batch,
 
    nir_pop_if(&b, NULL);
 
-   struct brw_cs_prog_key cs_key;
-   brw_blorp_init_cs_prog_key(&cs_key);
-
-   struct brw_cs_prog_data prog_data;
-   const unsigned *program =
-      blorp_compile_cs(blorp, mem_ctx, b.shader, &cs_key, &prog_data);
+   const struct blorp_program p =
+      blorp_compile_cs(blorp, mem_ctx, b.shader);
 
    bool result =
       blorp->upload_shader(batch, MESA_SHADER_COMPUTE,
                            &blorp_key, sizeof(blorp_key),
-                           program, prog_data.base.program_size,
-                           &prog_data.base, sizeof(prog_data),
+                           p.kernel, p.kernel_size,
+                           p.prog_data, p.prog_data_size,
                            &params->cs_prog_kernel, &params->cs_prog_data);
 
    ralloc_free(mem_ctx);
@@ -189,6 +197,7 @@ blorp_params_get_clear_kernel_cs(struct blorp_batch *batch,
 static bool
 blorp_params_get_clear_kernel(struct blorp_batch *batch,
                               struct blorp_params *params,
+                              bool is_fast_clear,
                               bool use_replicated_data,
                               bool clear_rgb_as_red)
 {
@@ -196,104 +205,10 @@ blorp_params_get_clear_kernel(struct blorp_batch *batch,
       assert(!use_replicated_data);
       return blorp_params_get_clear_kernel_cs(batch, params, clear_rgb_as_red);
    } else {
-      return blorp_params_get_clear_kernel_fs(batch, params,
+      return blorp_params_get_clear_kernel_fs(batch, params, is_fast_clear,
                                               use_replicated_data,
                                               clear_rgb_as_red);
    }
-}
-
-#pragma pack(push, 1)
-struct layer_offset_vs_key {
-   struct brw_blorp_base_key base;
-   unsigned num_inputs;
-};
-#pragma pack(pop)
-
-/* In the case of doing attachment clears, we are using a surface state that
- * is handed to us so we can't set (and don't even know) the base array layer.
- * In order to do a layered clear in this scenario, we need some way of adding
- * the base array layer to the instance id.  Unfortunately, our hardware has
- * no real concept of "base instance", so we have to do it manually in a
- * vertex shader.
- */
-static bool
-blorp_params_get_layer_offset_vs(struct blorp_batch *batch,
-                                 struct blorp_params *params)
-{
-   struct blorp_context *blorp = batch->blorp;
-   struct layer_offset_vs_key blorp_key = {
-      .base = BRW_BLORP_BASE_KEY_INIT(BLORP_SHADER_TYPE_LAYER_OFFSET_VS),
-   };
-
-   if (params->wm_prog_data)
-      blorp_key.num_inputs = params->wm_prog_data->num_varying_inputs;
-
-   if (blorp->lookup_shader(batch, &blorp_key, sizeof(blorp_key),
-                            &params->vs_prog_kernel, &params->vs_prog_data))
-      return true;
-
-   void *mem_ctx = ralloc_context(NULL);
-
-   nir_builder b;
-   blorp_nir_init_shader(&b, mem_ctx, MESA_SHADER_VERTEX,
-                         blorp_shader_type_to_name(blorp_key.base.shader_type));
-
-   const struct glsl_type *uvec4_type = glsl_vector_type(GLSL_TYPE_UINT, 4);
-
-   /* First we deal with the header which has instance and base instance */
-   nir_variable *a_header = nir_variable_create(b.shader, nir_var_shader_in,
-                                                uvec4_type, "header");
-   a_header->data.location = VERT_ATTRIB_GENERIC0;
-
-   nir_variable *v_layer = nir_variable_create(b.shader, nir_var_shader_out,
-                                               glsl_int_type(), "layer_id");
-   v_layer->data.location = VARYING_SLOT_LAYER;
-
-   /* Compute the layer id */
-   nir_ssa_def *header = nir_load_var(&b, a_header);
-   nir_ssa_def *base_layer = nir_channel(&b, header, 0);
-   nir_ssa_def *instance = nir_channel(&b, header, 1);
-   nir_store_var(&b, v_layer, nir_iadd(&b, instance, base_layer), 0x1);
-
-   /* Then we copy the vertex from the next slot to VARYING_SLOT_POS */
-   nir_variable *a_vertex = nir_variable_create(b.shader, nir_var_shader_in,
-                                                glsl_vec4_type(), "a_vertex");
-   a_vertex->data.location = VERT_ATTRIB_GENERIC1;
-
-   nir_variable *v_pos = nir_variable_create(b.shader, nir_var_shader_out,
-                                             glsl_vec4_type(), "v_pos");
-   v_pos->data.location = VARYING_SLOT_POS;
-
-   nir_copy_var(&b, v_pos, a_vertex);
-
-   /* Then we copy everything else */
-   for (unsigned i = 0; i < blorp_key.num_inputs; i++) {
-      nir_variable *a_in = nir_variable_create(b.shader, nir_var_shader_in,
-                                               uvec4_type, "input");
-      a_in->data.location = VERT_ATTRIB_GENERIC2 + i;
-
-      nir_variable *v_out = nir_variable_create(b.shader, nir_var_shader_out,
-                                                uvec4_type, "output");
-      v_out->data.location = VARYING_SLOT_VAR0 + i;
-
-      nir_copy_var(&b, v_out, a_in);
-   }
-
-   struct brw_vs_prog_data vs_prog_data;
-   memset(&vs_prog_data, 0, sizeof(vs_prog_data));
-
-   const unsigned *program =
-      blorp_compile_vs(blorp, mem_ctx, b.shader, &vs_prog_data);
-
-   bool result =
-      blorp->upload_shader(batch, MESA_SHADER_VERTEX,
-                           &blorp_key, sizeof(blorp_key),
-                           program, vs_prog_data.base.base.program_size,
-                           &vs_prog_data.base.base, sizeof(vs_prog_data),
-                           &params->vs_prog_kernel, &params->vs_prog_data);
-
-   ralloc_free(mem_ctx);
-   return result;
 }
 
 /* The x0, y0, x1, and y1 parameters must already be populated with the render
@@ -311,8 +226,20 @@ get_fast_clear_rect(const struct isl_device *dev,
 
    /* Only single sampled surfaces need to (and actually can) be resolved. */
    if (surf->samples == 1) {
-      if (dev->info->verx10 >= 125) {
-         assert(surf->tiling == ISL_TILING_4);
+      const uint32_t bs = isl_format_get_layout(surf->format)->bpb / 8;
+      if (dev->info->ver >= 20) {
+         /* From Bspec 57340, "MCS/CCS Buffers, Fast Clear for Render Target(s)":
+          *
+          *    Table "Tile4/Tile64 2D/2D Array/Cube Surface"
+          *    Table "Tile64 3D/Volumetric"
+          *
+          * The below calculation is derived from these tables.
+          */
+         assert(surf->tiling == ISL_TILING_4 ||
+                surf->tiling == ISL_TILING_64_XE2);
+         x_align = x_scaledown = 64 / bs;
+         y_align = y_scaledown = 4;
+      } else if (dev->info->verx10 >= 125) {
          /* From Bspec 47709, "MCS/CCS Buffer for Render Target(s)":
           *
           *    SW must ensure that clearing rectangle dimensions cover the
@@ -323,11 +250,18 @@ get_fast_clear_rect(const struct isl_device *dev,
           * The X and Y scale down factors in the table that follows are used
           * for both alignment and scaling down.
           */
-         const uint32_t bs = isl_format_get_layout(surf->format)->bpb / 8;
-         x_align = x_scaledown = 1024 / bs;
-         y_align = y_scaledown = 16;
+         struct isl_tile_info tile_info;
+         isl_surf_get_tile_info(surf, &tile_info);
+
+         if (surf->tiling == ISL_TILING_4) {
+            x_align = x_scaledown = 16 * tile_info.logical_extent_el.w / 2;
+            y_align = y_scaledown = tile_info.logical_extent_el.h / 2;
+         } else {
+            assert(surf->tiling == ISL_TILING_64);
+            x_align = x_scaledown = tile_info.logical_extent_el.w / 2;
+            y_align = y_scaledown = tile_info.logical_extent_el.h / 2;
+         }
       } else {
-         assert(aux_surf->usage == ISL_SURF_USAGE_CCS_BIT);
          /* From the Ivy Bridge PRM, Vol2 Part1 11.7 "MCS Buffer for Render
           * Target(s)", beneath the "Fast Color Clear" bullet (p327):
           *
@@ -339,24 +273,28 @@ get_fast_clear_rect(const struct isl_device *dev,
           *     requirements, an MCS buffer can be created such that it
           *     follows the requirement and covers the RT.
           *
-          * The alignment size in the table that follows is related to the
-          * alignment size that is baked into the CCS surface format but with X
-          * alignment multiplied by 16 and Y alignment multiplied by 32.
+          * The alignment size in the table that follows is a multiple of the
+          * alignment size that is baked into the CCS surface format.
           */
-         x_align = isl_format_get_layout(aux_surf->format)->bw;
-         y_align = isl_format_get_layout(aux_surf->format)->bh;
+         enum isl_format ccs_format;
+         if (ISL_GFX_VERX10(dev) == 120) {
+            assert(surf->tiling == ISL_TILING_Y0);
+            switch (isl_format_get_layout(surf->format)->bpb) {
+            case   8: ccs_format = ISL_FORMAT_GFX12_CCS_8BPP_Y0;   break;
+            case  16: ccs_format = ISL_FORMAT_GFX12_CCS_16BPP_Y0;  break;
+            case  32: ccs_format = ISL_FORMAT_GFX12_CCS_32BPP_Y0;  break;
+            case  64: ccs_format = ISL_FORMAT_GFX12_CCS_64BPP_Y0;  break;
+            case 128: ccs_format = ISL_FORMAT_GFX12_CCS_128BPP_Y0; break;
+            default:  unreachable("Invalid surface bpb for fast clearing");
+            }
+         } else {
+            assert(aux_surf->usage == ISL_SURF_USAGE_CCS_BIT);
+            ccs_format = aux_surf->format;
+         }
 
-         x_align *= 16;
-
-         /* The line alignment requirement for Y-tiled is halved at SKL and again
-          * at TGL.
-          */
-         if (dev->info->ver >= 12)
-            y_align *= 8;
-         else if (dev->info->ver >= 9)
-            y_align *= 16;
-         else
-            y_align *= 32;
+         x_align = isl_format_get_layout(ccs_format)->bw * 16;
+         y_align = isl_format_get_layout(ccs_format)->bh * 32 /
+                   isl_format_get_layout(ccs_format)->bpb;
 
          /* From the Ivy Bridge PRM, Vol2 Part1 11.7 "MCS Buffer for Render
           * Target(s)", beneath the "Fast Color Clear" bullet (p327):
@@ -418,22 +356,31 @@ get_fast_clear_rect(const struct isl_device *dev,
        * horizontally and 2 vertically.  So the resulting alignment is 4
        * vertically and either 4 or 16 horizontally, and the scaledown
        * factor is 2 vertically and either 2 or 8 horizontally.
+       *
+       * On Xe2+:
+       * Bspec 57340 (r59562):
+       *
+       *    Fast Clear MCS Surface
+       *    (Table)
+       *
+       * The scaled down values in the Xe2 table are different from what's in
+       * the previous platforms.
        */
       switch (aux_surf->format) {
       case ISL_FORMAT_MCS_2X:
       case ISL_FORMAT_MCS_4X:
-         x_scaledown = 8;
+         x_scaledown = dev->info->ver >= 20 ? 64 : 8;
          break;
       case ISL_FORMAT_MCS_8X:
-         x_scaledown = 2;
+         x_scaledown = dev->info->ver >= 20 ? 16 : 2;
          break;
       case ISL_FORMAT_MCS_16X:
-         x_scaledown = 1;
+         x_scaledown = dev->info->ver >= 20 ? 8 : 1;
          break;
       default:
          unreachable("Unexpected MCS format for fast clear");
       }
-      y_scaledown = 2;
+      y_scaledown = dev->info->ver >= 20 ? 4 : 2;
       x_align = x_scaledown * 2;
       y_align = y_scaledown * 2;
    }
@@ -444,34 +391,105 @@ get_fast_clear_rect(const struct isl_device *dev,
    *y1 = ALIGN(*y1, y_align) / y_scaledown;
 }
 
-void
-blorp_fast_clear(struct blorp_batch *batch,
-                 const struct blorp_surf *surf,
-                 enum isl_format format, struct isl_swizzle swizzle,
-                 uint32_t level, uint32_t start_layer, uint32_t num_layers,
-                 uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
+static void
+convert_rt_from_3d_to_2d(const struct isl_device *isl_dev,
+                         struct blorp_surface_info *info)
+{
+   assert(info->surf.dim == ISL_SURF_DIM_3D);
+   assert(info->surf.dim_layout == ISL_DIM_LAYOUT_GFX4_2D);
+
+   /* Some tilings have different swizzling between 2D/3D images. So,
+    * conversion would not be possible.
+    */
+   assert(!isl_tiling_is_std_y(info->surf.tiling));
+   assert(!isl_tiling_is_64(info->surf.tiling));
+
+   /* Convert from 3D to 2D-array. */
+   uint32_t array_pitch_el_rows = info->surf.array_pitch_el_rows;
+   uint64_t size_B = info->surf.size_B;
+   bool ok = isl_surf_init(isl_dev, &info->surf,
+                           .dim = ISL_SURF_DIM_2D,
+                           .format = info->surf.format,
+                           .width = info->surf.logical_level0_px.w,
+                           .height = info->surf.logical_level0_px.h,
+                           .depth = 1,
+                           .levels = info->surf.levels,
+                           .array_len = info->surf.logical_level0_px.d,
+                           .samples = 1,
+                           .row_pitch_B = info->surf.row_pitch_B,
+                           .usage = info->surf.usage,
+                           .tiling_flags = (1 << info->surf.tiling));
+   assert(ok);
+
+   /* Fix up the array-pitch and size. */
+   info->surf.array_pitch_el_rows = array_pitch_el_rows;
+   info->surf.size_B = size_B;
+}
+
+static void
+fast_clear_surf(struct blorp_batch *batch,
+                const struct blorp_surf *surf,
+                enum isl_format format, struct isl_swizzle swizzle,
+                uint32_t level, uint32_t start_layer, uint32_t num_layers)
 {
    struct blorp_params params;
    blorp_params_init(&params);
    params.num_layers = num_layers;
    assert((batch->flags & BLORP_BATCH_USE_COMPUTE) == 0);
 
-   params.x0 = x0;
-   params.y0 = y0;
-   params.x1 = x1;
-   params.y1 = y1;
+   params.x0 = 0;
+   params.y0 = 0;
+   params.x1 = u_minify(surf->surf->logical_level0_px.w, level);
+   params.y1 = u_minify(surf->surf->logical_level0_px.h, level);
 
-   memset(&params.wm_inputs.clear_color, 0xff, 4*sizeof(float));
+   if (batch->blorp->isl_dev->info->ver >= 20) {
+      union isl_color_value clear_color =
+         isl_color_value_swizzle_inv(surf->clear_color, swizzle);
+      if (format == ISL_FORMAT_R9G9B9E5_SHAREDEXP) {
+         clear_color.u32[0] = float3_to_rgb9e5(clear_color.f32);
+         format = ISL_FORMAT_R32_UINT;
+      } else if (format == ISL_FORMAT_L8_UNORM_SRGB) {
+         clear_color.f32[0] = util_format_linear_to_srgb_float(clear_color.f32[0]);
+         format = ISL_FORMAT_R8_UNORM;
+      }
+
+      /* Bspec 57340 (r59562):
+       *
+       *   Overview of Fast Clear:
+       *      Pixel shader's color output is treated as Clear Value, value
+       *      should be a constant.
+       */
+      memcpy(&params.wm_inputs.clear_color, &clear_color, 4 * sizeof(float));
+   } else {
+      /* BSpec: 2423 (r153658):
+       *
+       *   The pixel shader kernel requires no attributes, and delivers a
+       *   value of 0xFFFFFFFF in all channels of the render target write
+       *   message The replicated color message should be used.
+       */
+      memset(&params.wm_inputs.clear_color, 0xff, 4 * sizeof(float));
+   }
+
    params.fast_clear_op = ISL_AUX_OP_FAST_CLEAR;
 
    get_fast_clear_rect(batch->blorp->isl_dev, surf->surf, surf->aux_surf,
                        &params.x0, &params.y0, &params.x1, &params.y1);
 
-   if (!blorp_params_get_clear_kernel(batch, &params, true, false))
+   if (!blorp_params_get_clear_kernel(batch, &params, true, true, false))
       return;
 
-   brw_blorp_surface_info_init(batch, &params.dst, surf, level,
+   blorp_surface_info_init(batch, &params.dst, surf, level,
                                start_layer, format, true);
+
+   /* BSpec: 46969 (r45602):
+    *
+    *   3D/Volumetric surfaces do not support Fast Clear operation.
+    */
+   if (ISL_GFX_VERX10(batch->blorp->isl_dev) == 120 &&
+       params.dst.surf.dim == ISL_SURF_DIM_3D) {
+      convert_rt_from_3d_to_2d(batch->blorp->isl_dev, &params.dst);
+   }
+
    params.num_samples = params.dst.surf.samples;
 
    assert(params.num_samples != 0);
@@ -480,13 +498,132 @@ blorp_fast_clear(struct blorp_batch *batch,
    else
       params.op = BLORP_OP_MCS_COLOR_CLEAR;
 
-   /* If a swizzle was provided, we need to swizzle the clear color so that
-    * the hardware color format conversion will work properly.
-    */
-   params.dst.clear_color =
-      isl_color_value_swizzle_inv(params.dst.clear_color, swizzle);
-
    batch->blorp->exec(batch, &params);
+}
+
+void
+blorp_fast_clear(struct blorp_batch *batch,
+                 const struct blorp_surf *surf,
+                 enum isl_format format, struct isl_swizzle swizzle,
+                 uint32_t level, uint32_t start_layer, uint32_t num_layers,
+                 uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
+{
+   assert(x0 == 0);
+   assert(y0 == 0);
+   assert(x1 == u_minify(surf->surf->logical_level0_px.w, level));
+   assert(y1 == u_minify(surf->surf->logical_level0_px.h, level));
+
+   /* We may want to perform a virtual address-based clear. Collect the memory
+    * range information to do that.
+    */
+   int64_t size_B = 0;
+   int unaligned_height = 0;
+   struct blorp_address addr = surf->addr;
+   if (surf->surf->samples == 1) {
+      uint64_t start_tile_B, end_tile_B;
+      if (isl_surf_image_has_unique_tiles(surf->surf, level,
+                                          start_layer, num_layers,
+                                          &start_tile_B, &end_tile_B)) {
+         size_B = end_tile_B - start_tile_B;
+         addr.offset += start_tile_B;
+      } else if (isl_tiling_is_64(surf->surf->tiling)) {
+         /* If not supported above, clear the range without redescription. If
+          * the image is 3D, redescription is not possible because multiple
+          * depth slices are non-trivially interleaved into one plane. If the
+          * image is part of a miptail, there should be no benefit from
+          * redescription.
+          */
+         assert(surf->surf->logical_level0_px.d > 1 ||
+                level <= surf->surf->miptail_start_level);
+      } else if (level == 0 && start_layer == 0 && num_layers == 1) {
+         assert(surf->surf->tiling == ISL_TILING_4 ||
+                surf->surf->tiling == ISL_TILING_Y0);
+         assert(surf->surf->levels > 1 ||
+                surf->surf->logical_level0_px.d > 1 ||
+                surf->surf->logical_level0_px.a > 1);
+         const int phys_height0 = ALIGN(surf->surf->logical_level0_px.h,
+                                        surf->surf->image_alignment_el.h);
+         unaligned_height = phys_height0 % 32;
+         size_B = (int64_t)surf->surf->row_pitch_B * (phys_height0 - unaligned_height);
+      }
+   }
+
+   if (ISL_GFX_VERX10(batch->blorp->isl_dev) == 125 && size_B > 0) {
+      /* According to HSD 1407682962 and its simulator implementation, CCS
+       * fast-clears will operate at a slower rate if any of the following are
+       * true:
+       *
+       *    1) The clear rectangle covers less than 16KB of main surface data
+       *       (i.e., less than 64B of CCS data).
+       *    2) The surface type is SURFTYPE_3D.
+       *    3) The surface tiling is Tile4 and either a) the base address is
+       *       not aligned to 64KB OR b) the pitch is not aligned to 16-tiles.
+       *
+       * This slow-down can also occur on subrectangles within a larger clear
+       * rectangle. Redescribe this memory range to reduce the chance of
+       * slow-downs.
+       */
+      const int _16k = 16 * 1024;
+      const int _64k = 64 * 1024;
+      struct isl_surf isl_surf;
+      struct blorp_surf mem_surf = {
+         .surf = &isl_surf,
+         .addr = addr,
+         .clear_color_addr = surf->clear_color_addr,
+         .aux_usage = surf->aux_usage,
+      };
+
+      do {
+         if (mem_surf.addr.offset % _64k == 0) {
+            if (size_B <= _16k * 16 * 32) {
+               /* The size fits within a single row of tiles. So, we can align
+                * the pitch as needed.
+                */
+               isl_surf_from_mem(batch->blorp->isl_dev, &isl_surf,
+                                 mem_surf.addr.offset, size_B, ISL_TILING_4);
+               assert(isl_surf.logical_level0_px.h == 32);
+               assert(isl_surf.logical_level0_px.a == 1);
+               isl_surf.row_pitch_B = ALIGN(isl_surf.row_pitch_B, 16 * 128);
+            } else {
+               isl_surf_from_mem(batch->blorp->isl_dev, &isl_surf,
+                                 mem_surf.addr.offset, size_B, ISL_TILING_64);
+            }
+         } else {
+            int size_to_64k_alignment =
+               align64(mem_surf.addr.offset, _64k) - mem_surf.addr.offset;
+            isl_surf_from_mem(batch->blorp->isl_dev, &isl_surf,
+                              mem_surf.addr.offset,
+                              size_B - size_to_64k_alignment < _16k ?
+                              size_B : size_to_64k_alignment, ISL_TILING_4);
+         }
+
+         assert(isl_surf.dim == ISL_SURF_DIM_2D);
+         fast_clear_surf(batch, &mem_surf, isl_surf.format, swizzle,
+                         0, 0, isl_surf.logical_level0_px.a);
+
+         size_B -= isl_surf.size_B;
+         mem_surf.addr.offset += isl_surf.size_B;
+      } while (size_B != 0);
+
+      /* Use coordinate-based clears to clear the area that is not aligned to
+       * a tile.
+       */
+      if (unaligned_height > 0) {
+         assert(level == 0 && start_layer == 0 && num_layers == 1);
+         assert(surf->surf->tiling == ISL_TILING_4);
+         isl_surf_from_mem(batch->blorp->isl_dev, &isl_surf,
+                           mem_surf.addr.offset, surf->surf->row_pitch_B * 32,
+                           ISL_TILING_4);
+         assert(isl_surf.logical_level0_px.h == 32);
+         isl_surf.logical_level0_px.h = unaligned_height;
+         isl_surf.phys_level0_sa.h = unaligned_height;
+         fast_clear_surf(batch, &mem_surf, isl_surf.format, swizzle,
+                         0, 0, isl_surf.logical_level0_px.a);
+      }
+   } else {
+      fast_clear_surf(batch, surf, format, swizzle,
+                      level, start_layer, num_layers);
+   }
 }
 
 bool
@@ -529,7 +666,7 @@ blorp_clear_supports_compute(struct blorp_context *blorp,
    if (color_write_disable != 0 || blend_enabled)
       return false;
    if (blorp->isl_dev->info->ver >= 12) {
-      return aux_usage == ISL_AUX_USAGE_GFX12_CCS_E ||
+      return aux_usage == ISL_AUX_USAGE_FCV_CCS_E ||
              aux_usage == ISL_AUX_USAGE_CCS_E ||
              aux_usage == ISL_AUX_USAGE_NONE;
    } else {
@@ -603,21 +740,6 @@ blorp_clear(struct blorp_batch *batch,
    if (surf->surf->tiling == ISL_TILING_LINEAR)
       use_simd16_replicated_data = false;
 
-   /* Replicated clears don't work yet before gfx6 */
-   if (batch->blorp->isl_dev->info->ver < 6)
-      use_simd16_replicated_data = false;
-
-   /* From the BSpec: 47719 Replicate Data:
-    *
-    * "Replicate Data Render Target Write message should not be used
-    *  on all projects TGL+."
-    *
-    *  See 14017879046, 14017880152 for additional information.
-    */
-   if (batch->blorp->isl_dev->info->ver >= 12 &&
-       format == ISL_FORMAT_R10G10B10_FLOAT_A2_UNORM)
-      use_simd16_replicated_data = false;
-
    if (compute)
       use_simd16_replicated_data = false;
 
@@ -628,7 +750,7 @@ blorp_clear(struct blorp_batch *batch,
    if (color_write_disable)
       use_simd16_replicated_data = false;
 
-   if (!blorp_params_get_clear_kernel(batch, &params,
+   if (!blorp_params_get_clear_kernel(batch, &params, false,
                                       use_simd16_replicated_data,
                                       clear_rgb_as_red))
       return;
@@ -636,8 +758,9 @@ blorp_clear(struct blorp_batch *batch,
    if (!compute && !blorp_ensure_sf_program(batch, &params))
       return;
 
+   assert(num_layers > 0);
    while (num_layers > 0) {
-      brw_blorp_surface_info_init(batch, &params.dst, surf, level,
+      blorp_surface_info_init(batch, &params.dst, surf, level,
                                   start_layer, format, true);
       params.dst.view.swizzle = swizzle;
 
@@ -717,7 +840,7 @@ blorp_clear(struct blorp_batch *batch,
          assert(params.dst.surf.levels == 1);
          assert(params.dst.surf.samples == 1);
          assert(params.dst.tile_x_sa == 0 || params.dst.tile_y_sa == 0);
-         assert(params.dst.aux_usage == ISL_AUX_USAGE_NONE);
+         assert(params.dst.aux_surf.size_B == 0);
 
          /* max_image_width rounded down to a multiple of 3 */
          const unsigned max_fake_rgb_width = (max_image_width / 3) * 3;
@@ -757,13 +880,13 @@ blorp_clear_stencil_as_rgba(struct blorp_batch *batch,
 {
    assert((batch->flags & BLORP_BATCH_USE_COMPUTE) == 0);
 
+   /* Stencil mask support would require piles of shader magic */
+   if (stencil_mask != 0xff)
+      return false;
+
    /* We only support separate W-tiled stencil for now */
    if (surf->surf->format != ISL_FORMAT_R8_UINT ||
        surf->surf->tiling != ISL_TILING_W)
-      return false;
-
-   /* Stencil mask support would require piles of shader magic */
-   if (stencil_mask != 0xff)
       return false;
 
    if (surf->surf->samples > 1) {
@@ -793,7 +916,7 @@ blorp_clear_stencil_as_rgba(struct blorp_batch *batch,
    blorp_params_init(&params);
    params.op = BLORP_OP_SLOW_DEPTH_CLEAR;
 
-   if (!blorp_params_get_clear_kernel(batch, &params, true, false))
+   if (!blorp_params_get_clear_kernel(batch, &params, false, true, false))
       return false;
 
    memset(&params.wm_inputs.clear_color, stencil_value,
@@ -822,7 +945,7 @@ blorp_clear_stencil_as_rgba(struct blorp_batch *batch,
    for (uint32_t a = 0; a < num_layers; a++) {
       uint32_t layer = start_layer + a;
 
-      brw_blorp_surface_info_init(batch, &params.dst, surf, level,
+      blorp_surface_info_init(batch, &params.dst, surf, level,
                                   layer, ISL_FORMAT_UNSUPPORTED, true);
 
       if (surf->surf->samples > 1)
@@ -862,6 +985,7 @@ blorp_clear_depth_stencil(struct blorp_batch *batch,
                           uint8_t stencil_mask, uint8_t stencil_value)
 {
    assert((batch->flags & BLORP_BATCH_USE_COMPUTE) == 0);
+   assert(num_layers > 0);
 
    if (!clear_depth && blorp_clear_stencil_as_rgba(batch, stencil, level,
                                                    start_layer, num_layers,
@@ -885,7 +1009,7 @@ blorp_clear_depth_stencil(struct blorp_batch *batch,
        * we disable statistics in 3DSTATE_WM.  Give it the usual clear shader
        * to work around the issue.
        */
-      if (!blorp_params_get_clear_kernel(batch, &params, false, false))
+      if (!blorp_params_get_clear_kernel(batch, &params, false, false, false))
          return;
    }
 
@@ -893,7 +1017,7 @@ blorp_clear_depth_stencil(struct blorp_batch *batch,
       params.num_layers = num_layers;
 
       if (stencil_mask) {
-         brw_blorp_surface_info_init(batch, &params.stencil, stencil,
+         blorp_surface_info_init(batch, &params.stencil, stencil,
                                      level, start_layer,
                                      ISL_FORMAT_UNSUPPORTED, true);
          params.stencil_mask = stencil_mask;
@@ -915,7 +1039,7 @@ blorp_clear_depth_stencil(struct blorp_batch *batch,
       }
 
       if (clear_depth) {
-         brw_blorp_surface_info_init(batch, &params.depth, depth,
+         blorp_surface_info_init(batch, &params.depth, depth,
                                      level, start_layer,
                                      ISL_FORMAT_UNSUPPORTED, true);
          params.z = depth_value;
@@ -942,86 +1066,6 @@ blorp_clear_depth_stencil(struct blorp_batch *batch,
       start_layer += params.num_layers;
       num_layers -= params.num_layers;
    }
-}
-
-bool
-blorp_can_hiz_clear_depth(const struct intel_device_info *devinfo,
-                          const struct isl_surf *surf,
-                          enum isl_aux_usage aux_usage,
-                          uint32_t level, uint32_t layer,
-                          uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)
-{
-   /* This function currently doesn't support any gen prior to gfx8 */
-   assert(devinfo->ver >= 8);
-
-   if (devinfo->ver == 8 && surf->format == ISL_FORMAT_R16_UNORM) {
-      /* From the BDW PRM, Vol 7, "Depth Buffer Clear":
-       *
-       *   The following restrictions apply only if the depth buffer surface
-       *   type is D16_UNORM and software does not use the “full surf clear”:
-       *
-       *   If Number of Multisamples is NUMSAMPLES_1, the rectangle must be
-       *   aligned to an 8x4 pixel block relative to the upper left corner of
-       *   the depth buffer, and contain an integer number of these pixel
-       *   blocks, and all 8x4 pixels must be lit.
-       *
-       * Alignment requirements for other sample counts are listed, but they
-       * can all be satisfied by the one mentioned above.
-       */
-      if (x0 % 8 || y0 % 4 || x1 % 8 || y1 % 4)
-         return false;
-   } else if (aux_usage == ISL_AUX_USAGE_HIZ_CCS_WT) {
-      /* We have to set the WM_HZ_OP::FullSurfaceDepthandStencilClear bit
-       * whenever we clear an uninitialized HIZ buffer (as some drivers
-       * currently do). However, this bit seems liable to clear 16x8 pixels in
-       * the ZCS on Gfx12 - greater than the slice alignments for depth
-       * buffers.
-       */
-      assert(surf->image_alignment_el.w % 16 != 0 ||
-             surf->image_alignment_el.h % 8 != 0);
-
-      /* This is the hypothesis behind some corruption that was seen with the
-       * amd_vertex_shader_layer-layered-depth-texture-render piglit test.
-       *
-       * From the Compressed Depth Buffers section of the Bspec, under the
-       * Gfx12 texture performant and ZCS columns:
-       *
-       *    Update with clear at either 16x8 or 8x4 granularity, based on
-       *    fs_clr or otherwise.
-       *
-       * There are a number of ways to avoid full surface CCS clears that
-       * overlap other slices, but for now we choose to disable fast-clears
-       * when an initializing clear could hit another miplevel.
-       *
-       * NOTE: Because the CCS compresses the depth buffer and not a version
-       * of it that has been rearranged with different alignments (like Gfx8+
-       * HIZ), we have to make sure that the x0 and y0 are at least 16x8
-       * aligned in the context of the entire surface.
-       */
-      uint32_t slice_x0, slice_y0, slice_z0, slice_a0;
-      isl_surf_get_image_offset_el(surf, level,
-                                   surf->dim == ISL_SURF_DIM_3D ? 0 : layer,
-                                   surf->dim == ISL_SURF_DIM_3D ? layer: 0,
-                                   &slice_x0, &slice_y0, &slice_z0, &slice_a0);
-      assert(slice_z0 == 0 && slice_a0 == 0);
-      const bool max_x1_y1 =
-         x1 == u_minify(surf->logical_level0_px.width, level) &&
-         y1 == u_minify(surf->logical_level0_px.height, level);
-      const uint32_t haligned_x1 = ALIGN(x1, surf->image_alignment_el.w);
-      const uint32_t valigned_y1 = ALIGN(y1, surf->image_alignment_el.h);
-      const bool unaligned = (slice_x0 + x0) % 16 || (slice_y0 + y0) % 8 ||
-                             (max_x1_y1 ? haligned_x1 % 16 || valigned_y1 % 8 :
-                              x1 % 16 || y1 % 8);
-      const bool partial_clear = x0 > 0 || y0 > 0 || !max_x1_y1;
-      const bool multislice_surf = surf->levels > 1 ||
-                                   surf->logical_level0_px.depth > 1 ||
-                                   surf->logical_level0_px.array_len > 1;
-
-      if (unaligned && (partial_clear || multislice_surf))
-         return false;
-   }
-
-   return isl_aux_usage_has_hiz(aux_usage);
 }
 
 static bool
@@ -1084,7 +1128,7 @@ blorp_hiz_clear_depth_stencil(struct blorp_batch *batch,
    for (uint32_t l = 0; l < num_layers; l++) {
       const uint32_t layer = start_layer + l;
       if (clear_stencil) {
-         brw_blorp_surface_info_init(batch, &params.stencil, stencil,
+         blorp_surface_info_init(batch, &params.stencil, stencil,
                                      level, layer,
                                      ISL_FORMAT_UNSUPPORTED, true);
          params.stencil_mask = 0xff;
@@ -1096,7 +1140,7 @@ blorp_hiz_clear_depth_stencil(struct blorp_batch *batch,
          /* If we're clearing depth, we must have HiZ */
          assert(depth && isl_aux_usage_has_hiz(depth->aux_usage));
 
-         brw_blorp_surface_info_init(batch, &params.depth, depth,
+         blorp_surface_info_init(batch, &params.depth, depth,
                                      level, layer,
                                      ISL_FORMAT_UNSUPPORTED, true);
          params.depth.clear_color.f32[0] = depth_value;
@@ -1189,7 +1233,7 @@ blorp_clear_attachments(struct blorp_batch *batch,
        * is tiled or not, we have to assume it may be linear.  This means no
        * SIMD16_REPDATA for us. :-(
        */
-      if (!blorp_params_get_clear_kernel(batch, &params, false, false))
+      if (!blorp_params_get_clear_kernel(batch, &params, false, false, false))
          return;
    }
 
@@ -1241,8 +1285,25 @@ blorp_ccs_resolve(struct blorp_batch *batch,
    default:
       assert(false);
    }
-   brw_blorp_surface_info_init(batch, &params.dst, surf,
+   blorp_surface_info_init(batch, &params.dst, surf,
                                level, start_layer, format, true);
+
+   /* From the TGL PRM, Volume 2d: 3DSTATE_PS_BODY,
+    *
+    *    3D/Volumetric surfaces do not support Fast Clear operation.
+    *
+    *    [...]
+    *
+    *    3D/Volumetric surfaces do not support in-place resolve pass
+    *    operation.
+    *
+    * HSD 1406738321 suggests a more limited scope of restrictions, but
+    * there should be no harm in complying with the Bspec restrictions.
+    */
+   if (ISL_GFX_VERX10(batch->blorp->isl_dev) == 120 &&
+       params.dst.surf.dim == ISL_SURF_DIM_3D) {
+      convert_rt_from_3d_to_2d(batch->blorp->isl_dev, &params.dst);
+   }
 
    params.x0 = params.y0 = 0;
    params.x1 = u_minify(params.dst.surf.logical_level0_px.width, level);
@@ -1304,23 +1365,35 @@ blorp_ccs_resolve(struct blorp_batch *batch,
     * color" message.
     */
 
-   if (!blorp_params_get_clear_kernel(batch, &params, true, false))
+   if (!blorp_params_get_clear_kernel(batch, &params, false, true, false))
       return;
 
    batch->blorp->exec(batch, &params);
+
+   if (batch->blorp->isl_dev->info->ver <= 8) {
+      assert(surf->aux_usage == ISL_AUX_USAGE_CCS_D);
+      assert(resolve_op == ISL_AUX_OP_FULL_RESOLVE);
+      /* ISL's state-machine of CCS_D describes full resolves as leaving the
+       * aux buffer in the pass-through state. Hardware doesn't behave this
+       * way on Broadwell however. On that platform, full resolves transition
+       * the aux buffer to the resolved state. We assume that gfx7 behaves the
+       * same. Use an ambiguate to match driver expectations.
+       */
+      for (int l = 0; l < num_layers; l++)
+         blorp_ccs_ambiguate(batch, surf, level, start_layer + l);
+   }
 }
 
-static nir_ssa_def *
-blorp_nir_bit(nir_builder *b, nir_ssa_def *src, unsigned bit)
+static nir_def *
+blorp_nir_bit(nir_builder *b, nir_def *src, unsigned bit)
 {
-   return nir_iand(b, nir_ushr(b, src, nir_imm_int(b, bit)),
-                      nir_imm_int(b, 1));
+   return nir_iand_imm(b, nir_ushr_imm(b, src, bit), 1);
 }
 
 #pragma pack(push, 1)
 struct blorp_mcs_partial_resolve_key
 {
-   struct brw_blorp_base_key base;
+   struct blorp_base_key base;
    bool indirect_clear_color;
    bool int_format;
    uint32_t num_samples;
@@ -1333,7 +1406,7 @@ blorp_params_get_mcs_partial_resolve_kernel(struct blorp_batch *batch,
 {
    struct blorp_context *blorp = batch->blorp;
    const struct blorp_mcs_partial_resolve_key blorp_key = {
-      .base = BRW_BLORP_BASE_KEY_INIT(BLORP_SHADER_TYPE_MCS_PARTIAL_RESOLVE),
+      .base = BLORP_BASE_KEY_INIT(BLORP_SHADER_TYPE_MCS_PARTIAL_RESOLVE),
       .indirect_clear_color = params->dst.clear_color_addr.buffer != NULL,
       .int_format = isl_format_has_int_channel(params->dst.view.format),
       .num_samples = params->num_samples,
@@ -1346,7 +1419,7 @@ blorp_params_get_mcs_partial_resolve_kernel(struct blorp_batch *batch,
    void *mem_ctx = ralloc_context(NULL);
 
    nir_builder b;
-   blorp_nir_init_shader(&b, mem_ctx, MESA_SHADER_FRAGMENT,
+   blorp_nir_init_shader(&b, blorp, mem_ctx, MESA_SHADER_FRAGMENT,
                          blorp_shader_type_to_name(blorp_key.base.shader_type));
 
    nir_variable *v_color =
@@ -1358,16 +1431,16 @@ blorp_params_get_mcs_partial_resolve_kernel(struct blorp_batch *batch,
    frag_color->data.location = FRAG_RESULT_COLOR;
 
    /* Do an MCS fetch and check if it is equal to the magic clear value */
-   nir_ssa_def *mcs =
+   nir_def *mcs =
       blorp_nir_txf_ms_mcs(&b, nir_f2i32(&b, nir_load_frag_coord(&b)),
                                nir_load_layer_id(&b));
-   nir_ssa_def *is_clear =
+   nir_def *is_clear =
       blorp_nir_mcs_is_clear_color(&b, mcs, blorp_key.num_samples);
 
    /* If we aren't the clear value, discard. */
    nir_discard_if(&b, nir_inot(&b, is_clear));
 
-   nir_ssa_def *clear_color = nir_load_var(&b, v_color);
+   nir_def *clear_color = nir_load_var(&b, v_color);
    if (blorp_key.indirect_clear_color && blorp->isl_dev->info->ver <= 8) {
       /* Gfx7-8 clear colors are stored as single 0/1 bits */
       clear_color = nir_vec4(&b, blorp_nir_bit(&b, clear_color, 31),
@@ -1380,22 +1453,15 @@ blorp_params_get_mcs_partial_resolve_kernel(struct blorp_batch *batch,
    }
    nir_store_var(&b, frag_color, clear_color, 0xf);
 
-   struct brw_wm_prog_key wm_key;
-   brw_blorp_init_wm_prog_key(&wm_key);
-   wm_key.base.tex.compressed_multisample_layout_mask = 1;
-   wm_key.base.tex.msaa_16 = blorp_key.num_samples == 16;
-   wm_key.multisample_fbo = true;
-
-   struct brw_wm_prog_data prog_data;
-   const unsigned *program =
-      blorp_compile_fs(blorp, mem_ctx, b.shader, &wm_key, false,
-                       &prog_data);
+   const bool multisample_fbo = true;
+   const struct blorp_program p =
+      blorp_compile_fs(blorp, mem_ctx, b.shader, multisample_fbo, false, false);
 
    bool result =
       blorp->upload_shader(batch, MESA_SHADER_FRAGMENT,
                            &blorp_key, sizeof(blorp_key),
-                           program, prog_data.base.program_size,
-                           &prog_data.base, sizeof(prog_data),
+                           p.kernel, p.kernel_size,
+                           p.prog_data, p.prog_data_size,
                            &params->wm_prog_kernel, &params->wm_prog_data);
 
    ralloc_free(mem_ctx);
@@ -1419,9 +1485,9 @@ blorp_mcs_partial_resolve(struct blorp_batch *batch,
    params.x1 = surf->surf->logical_level0_px.width;
    params.y1 = surf->surf->logical_level0_px.height;
 
-   brw_blorp_surface_info_init(batch, &params.src, surf, 0,
+   blorp_surface_info_init(batch, &params.src, surf, 0,
                                start_layer, format, false);
-   brw_blorp_surface_info_init(batch, &params.dst, surf, 0,
+   blorp_surface_info_init(batch, &params.dst, surf, 0,
                                start_layer, format, true);
 
    params.num_samples = params.dst.surf.samples;
@@ -1432,6 +1498,111 @@ blorp_mcs_partial_resolve(struct blorp_batch *batch,
           surf->clear_color.f32, sizeof(float) * 4);
 
    if (!blorp_params_get_mcs_partial_resolve_kernel(batch, &params))
+      return;
+
+   batch->blorp->exec(batch, &params);
+}
+
+static uint64_t
+get_mcs_ambiguate_pixel(int sample_count)
+{
+   /* See the Broadwell PRM, Volume 5 "Memory Views", Section "Compressed
+    * Multisample Surfaces".
+    */
+   assert(sample_count >= 2);
+   assert(sample_count <= 16);
+
+   /* Each MCS element contains an array of sample slice (SS) elements. The
+    * size of this array matches the sample count.
+    */
+   const int num_ss_entries = sample_count;
+
+   /* The width of each SS entry is just large enough to index every slice. */
+   const int ss_entry_size_b = util_logbase2(num_ss_entries);
+
+   /* The encoding for "ambiguated" has each sample slice value storing its
+    * index (e.g., SS[0] = 0, SS[1] = 1, etc.). The values are stored in
+    * little endian order. The unused bits are defined as either Reserved or
+    * Reserved (MBZ). We choose to interpret both as MBZ.
+    */
+   uint64_t ambiguate_pixel = 0;
+   for (uint64_t entry = 0; entry < num_ss_entries; entry++)
+      ambiguate_pixel |= entry << (entry * ss_entry_size_b);
+
+   return ambiguate_pixel;
+}
+
+/** Clear an MCS to the "uncompressed" state
+ *
+ * This pass is the MCS equivalent of a "HiZ resolve".  It sets the MCS values
+ * for a given layer of a surface to a sample-count dependent value which is
+ * the "uncompressed" state which tells the sampler to go look at the main
+ * surface.
+ */
+void
+blorp_mcs_ambiguate(struct blorp_batch *batch,
+                    struct blorp_surf *surf,
+                    uint32_t start_layer, uint32_t num_layers)
+{
+   assert((batch->flags & BLORP_BATCH_USE_COMPUTE) == 0);
+
+   struct blorp_params params;
+   blorp_params_init(&params);
+   params.op = BLORP_OP_MCS_AMBIGUATE;
+
+   assert(ISL_GFX_VER(batch->blorp->isl_dev) >= 7);
+
+   enum isl_format renderable_format;
+   switch (isl_format_get_layout(surf->aux_surf->format)->bpb) {
+   case 8:  renderable_format = ISL_FORMAT_R8_UINT;     break;
+   case 32: renderable_format = ISL_FORMAT_R32_UINT;    break;
+   case 64: renderable_format = ISL_FORMAT_R32G32_UINT; break;
+   default: unreachable("Unexpected MCS format size for ambiguate");
+   }
+
+   /* From Bspec 57340 (r59562):
+    *
+    *   To the calculated MCS size we add 4kb page to be used as clear value
+    *   storage.
+    *
+    * and
+    *
+    *   When allocating memory, MCS buffer size is extended by 4KB over its
+    *   original calculated size. First 4KB page of the MCS is reserved for
+    *   internal HW usage.
+    *
+    * We shift aux buffer's start address by 4KB, accordingly.
+    */
+   struct blorp_address aux_addr = surf->aux_addr;
+   if (ISL_GFX_VER(batch->blorp->isl_dev) >= 20)
+      aux_addr.offset += 4096;
+
+   params.dst = (struct blorp_surface_info) {
+      .enabled = true,
+      .surf = *surf->aux_surf,
+      .addr = aux_addr,
+      .view = {
+         .usage = ISL_SURF_USAGE_RENDER_TARGET_BIT,
+         .format = renderable_format,
+         .base_level = 0,
+         .base_array_layer = start_layer,
+         .levels = 1,
+         .array_len = num_layers,
+         .swizzle = ISL_SWIZZLE_IDENTITY,
+      },
+   };
+
+   params.x0 = 0;
+   params.y0 = 0;
+   params.x1 = params.dst.surf.logical_level0_px.width;
+   params.y1 = params.dst.surf.logical_level0_px.height;
+   params.num_layers = params.dst.view.array_len;
+
+   const uint64_t pixel = get_mcs_ambiguate_pixel(surf->surf->samples);
+   params.wm_inputs.clear_color[0] = pixel & 0xFFFFFFFF;
+   params.wm_inputs.clear_color[1] = pixel >> 32;
+
+   if (!blorp_params_get_clear_kernel(batch, &params, false, true, false))
       return;
 
    batch->blorp->exec(batch, &params);
@@ -1466,7 +1637,7 @@ blorp_ccs_ambiguate(struct blorp_batch *batch,
       isl_format_get_layout(surf->aux_surf->format);
    assert(aux_fmtl->txc == ISL_TXC_CCS);
 
-   params.dst = (struct brw_blorp_surface_info) {
+   params.dst = (struct blorp_surface_info) {
       .enabled = true,
       .addr = surf->aux_addr,
       .view = {
@@ -1590,7 +1761,7 @@ blorp_ccs_ambiguate(struct blorp_batch *batch,
    memset(&params.wm_inputs.clear_color, 0,
           sizeof(params.wm_inputs.clear_color));
 
-   if (!blorp_params_get_clear_kernel(batch, &params, true, false))
+   if (!blorp_params_get_clear_kernel(batch, &params, false, true, false))
       return;
 
    batch->blorp->exec(batch, &params);

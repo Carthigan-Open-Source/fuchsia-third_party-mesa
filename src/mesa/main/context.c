@@ -76,7 +76,7 @@
  */
 
 
-#include "glheader.h"
+#include "util/glheader.h"
 
 #include "accum.h"
 #include "arrayobj.h"
@@ -87,7 +87,6 @@
 #include "bufferobj.h"
 #include "conservativeraster.h"
 #include "context.h"
-#include "cpuinfo.h"
 #include "debug.h"
 #include "debug_output.h"
 #include "depth.h"
@@ -118,7 +117,6 @@
 #include "queryobj.h"
 #include "syncobj.h"
 #include "rastpos.h"
-#include "remap.h"
 #include "scissor.h"
 #include "shared.h"
 #include "shaderobj.h"
@@ -140,7 +138,7 @@
 #include "texturebindless.h"
 #include "program/program.h"
 #include "math/m_matrix.h"
-#include "main/dispatch.h" /* for _gloffset_COUNT */
+#include "dispatch.h" /* for _gloffset_COUNT */
 #include "macros.h"
 #include "git_sha1.h"
 
@@ -185,7 +183,6 @@ static void
 one_time_fini(void)
 {
    glsl_type_singleton_decref();
-   _mesa_locale_fini();
 }
 
 /**
@@ -204,8 +201,6 @@ one_time_init(const char *extensions_override)
    STATIC_ASSERT(sizeof(GLint) == 4);
    STATIC_ASSERT(sizeof(GLuint) == 4);
 
-   _mesa_locale_init();
-
    const char *env_const = os_get_option("MESA_EXTENSION_OVERRIDE");
    if (env_const) {
       if (extensions_override &&
@@ -217,7 +212,6 @@ one_time_init(const char *extensions_override)
 
    _mesa_one_time_init_extension_overrides(extensions_override);
 
-   _mesa_get_cpu_features();
 
    for (i = 0; i < 256; i++) {
       _mesa_ubyte_to_float_color_tab[i] = (float) i / 255.0F;
@@ -225,7 +219,7 @@ one_time_init(const char *extensions_override)
 
    atexit(one_time_fini);
 
-#if defined(DEBUG)
+#if MESA_DEBUG
    if (MESA_VERBOSE != 0) {
       _mesa_debug(NULL, "Mesa " PACKAGE_VERSION " DEBUG build" MESA_GIT_SHA1 "\n");
    }
@@ -235,8 +229,6 @@ one_time_init(const char *extensions_override)
     * unecessary creation/destruction of glsl types.
     */
    glsl_type_singleton_init_or_ref();
-
-   _mesa_init_remap_table();
 }
 
 /**
@@ -293,6 +285,7 @@ init_program_limits(struct gl_constants *consts, gl_shader_stage stage,
    prog->MaxEnvParams = MAX_PROGRAM_ENV_PARAMS;
    prog->MaxLocalParams = MAX_PROGRAM_LOCAL_PARAMS;
    prog->MaxAddressOffset = MAX_PROGRAM_LOCAL_PARAMS;
+   prog->MaxAddressRegs = 0; /* only meaningful for vertex/fragment shaders */
 
    switch (stage) {
    case MESA_SHADER_VERTEX:
@@ -316,7 +309,6 @@ init_program_limits(struct gl_constants *consts, gl_shader_stage stage,
    case MESA_SHADER_GEOMETRY:
       prog->MaxParameters = MAX_VERTEX_PROGRAM_PARAMS;
       prog->MaxAttribs = MAX_VERTEX_GENERIC_ATTRIBS;
-      prog->MaxAddressRegs = MAX_VERTEX_PROGRAM_ADDRESS_REGS;
       prog->MaxUniformComponents = 4 * MAX_UNIFORMS;
       prog->MaxInputComponents = 16 * 4; /* old limit not to break tnl and swrast */
       prog->MaxOutputComponents = 16 * 4; /* old limit not to break tnl and swrast */
@@ -324,7 +316,6 @@ init_program_limits(struct gl_constants *consts, gl_shader_stage stage,
    case MESA_SHADER_COMPUTE:
       prog->MaxParameters = 0; /* not meaningful for compute shaders */
       prog->MaxAttribs = 0; /* not meaningful for compute shaders */
-      prog->MaxAddressRegs = 0; /* not meaningful for compute shaders */
       prog->MaxUniformComponents = 4 * MAX_UNIFORMS;
       prog->MaxInputComponents = 0; /* not meaningful for compute shaders */
       prog->MaxOutputComponents = 0; /* not meaningful for compute shaders */
@@ -332,18 +323,6 @@ init_program_limits(struct gl_constants *consts, gl_shader_stage stage,
    default:
       assert(0 && "Bad shader stage in init_program_limits()");
    }
-
-   /* Set the native limits to zero.  This implies that there is no native
-    * support for shaders.  Let the drivers fill in the actual values.
-    */
-   prog->MaxNativeInstructions = 0;
-   prog->MaxNativeAluInstructions = 0;
-   prog->MaxNativeTexInstructions = 0;
-   prog->MaxNativeTexIndirections = 0;
-   prog->MaxNativeAttribs = 0;
-   prog->MaxNativeTemps = 0;
-   prog->MaxNativeAddressRegs = 0;
-   prog->MaxNativeParameters = 0;
 
    /* Set GLSL datatype range/precision info assuming IEEE float values.
     * Drivers should override these defaults as needed.
@@ -477,7 +456,7 @@ _mesa_init_constants(struct gl_constants *consts, gl_api api)
    consts->MaxGeometryTotalOutputComponents = MAX_GEOMETRY_TOTAL_OUTPUT_COMPONENTS;
    consts->MaxGeometryShaderInvocations = MAX_GEOMETRY_SHADER_INVOCATIONS;
 
-#ifdef DEBUG
+#if MESA_DEBUG
    consts->GenerateTemporaryNames = true;
 #else
    consts->GenerateTemporaryNames = false;
@@ -690,6 +669,7 @@ init_attrib_groups(struct gl_context *ctx)
    _mesa_init_pixelstore( ctx );
    _mesa_init_point( ctx );
    _mesa_init_polygon( ctx );
+   _mesa_init_varray( ctx ); /* should be before _mesa_init_program */
    _mesa_init_program( ctx );
    _mesa_init_queryobj( ctx );
    _mesa_init_sync( ctx );
@@ -699,7 +679,6 @@ init_attrib_groups(struct gl_context *ctx)
    _mesa_init_stencil( ctx );
    _mesa_init_transform( ctx );
    _mesa_init_transform_feedback( ctx );
-   _mesa_init_varray( ctx );
    _mesa_init_viewport( ctx );
    _mesa_init_resident_handles( ctx );
 
@@ -710,10 +689,9 @@ init_attrib_groups(struct gl_context *ctx)
    ctx->TileRasterOrderIncreasingX = GL_TRUE;
    ctx->TileRasterOrderIncreasingY = GL_TRUE;
    ctx->NewState = _NEW_ALL;
-   ctx->NewDriverState = ~0;
+   ctx->NewDriverState = ST_ALL_STATES_MASK;
    ctx->ErrorValue = GL_NO_ERROR;
    ctx->ShareGroupReset = false;
-   ctx->VertexProgram._VaryingInputs = VERT_BIT_ALL;
    ctx->IntelBlackholeRender = debug_get_bool_option("INTEL_BLACKHOLE_DEFAULT", false);
 
    return GL_TRUE;
@@ -742,19 +720,6 @@ update_default_objects(struct gl_context *ctx)
 }
 
 
-/* XXX this is temporary and should be removed at some point in the
- * future when there's a reasonable expectation that the libGL library
- * contains the _glapi_new_nop_table() and _glapi_set_nop_handler()
- * functions which were added in Mesa 10.6.
- */
-#if !defined(_WIN32)
-/* Avoid libGL / driver ABI break */
-#define USE_GLAPI_NOP_FEATURES 0
-#else
-#define USE_GLAPI_NOP_FEATURES 1
-#endif
-
-
 /**
  * This function is called by the glapi no-op functions.  For each OpenGL
  * function/entrypoint there's a simple no-op function.  These "no-op"
@@ -770,9 +735,8 @@ update_default_objects(struct gl_context *ctx)
  *
  * \param name  the name of the OpenGL function
  */
-#if USE_GLAPI_NOP_FEATURES
-static void
-nop_handler(const char *name)
+void
+_mesa_noop_entrypoint(const char *name)
 {
    GET_CURRENT_CONTEXT(ctx);
    if (ctx) {
@@ -787,7 +751,6 @@ nop_handler(const char *name)
    }
 #endif
 }
-#endif
 
 
 /**
@@ -798,19 +761,6 @@ static void GLAPIENTRY
 nop_glFlush(void)
 {
    /* don't record an error like we do in nop_handler() */
-}
-#endif
-
-
-#if !USE_GLAPI_NOP_FEATURES
-static int
-generic_nop(void)
-{
-   GET_CURRENT_CONTEXT(ctx);
-   _mesa_error(ctx, GL_INVALID_OPERATION,
-               "unsupported function called "
-               "(unsupported extension or deprecated function?)");
-   return 0;
 }
 #endif
 
@@ -833,26 +783,13 @@ glthread_nop(void)
  * call stack.  That's impossible with one generic no-op function.
  */
 struct _glapi_table *
-_mesa_new_nop_table(unsigned numEntries, bool glthread)
+_mesa_new_nop_table(bool glthread)
 {
-   struct _glapi_table *table;
-
-#if !USE_GLAPI_NOP_FEATURES
-   table = malloc(numEntries * sizeof(_glapi_proc));
-   if (table) {
-      _glapi_proc *entry = (_glapi_proc *) table;
-      unsigned i;
-      for (i = 0; i < numEntries; i++) {
-         entry[i] = (_glapi_proc) generic_nop;
-      }
-   }
-#else
-   table = _glapi_new_nop_table(numEntries);
-#endif
+   struct _glapi_table *table = _glapi_new_nop_table();
 
    if (glthread) {
       _glapi_proc *entry = (_glapi_proc *) table;
-      for (unsigned i = 0; i < numEntries; i++)
+      for (unsigned i = 0; i < _gloffset_COUNT; i++)
          entry[i] = (_glapi_proc)glthread_nop;
    }
 
@@ -868,14 +805,7 @@ _mesa_new_nop_table(unsigned numEntries, bool glthread)
 struct _glapi_table *
 _mesa_alloc_dispatch_table(bool glthread)
 {
-   /* Find the larger of Mesa's dispatch table and libGL's dispatch table.
-    * In practice, this'll be the same for stand-alone Mesa.  But for DRI
-    * Mesa we do this to accommodate different versions of libGL and various
-    * DRI drivers.
-    */
-   int numEntries = MAX2(_glapi_get_dispatch_table_size(), _gloffset_COUNT);
-
-   struct _glapi_table *table = _mesa_new_nop_table(numEntries, glthread);
+   struct _glapi_table *table = _mesa_new_nop_table(glthread);
 
 #if defined(_WIN32)
    if (table) {
@@ -899,25 +829,63 @@ _mesa_alloc_dispatch_table(bool glthread)
    }
 #endif
 
-#if USE_GLAPI_NOP_FEATURES
-   _glapi_set_nop_handler(nop_handler);
-#endif
-
    return table;
 }
 
-void
+/**
+ * Allocate dispatch tables and set all functions to nop.
+ * It also makes the OutsideBeginEnd dispatch table current within gl_dispatch.
+ *
+ * \param glthread Whether to set nop dispatch for glthread or regular dispatch
+ */
+bool
+_mesa_alloc_dispatch_tables(gl_api api, struct gl_dispatch *d, bool glthread)
+{
+   d->OutsideBeginEnd = _mesa_alloc_dispatch_table(glthread);
+   if (!d->OutsideBeginEnd)
+      return false;
+
+   if (api == API_OPENGL_COMPAT) {
+      d->BeginEnd = _mesa_alloc_dispatch_table(glthread);
+      d->Save = _mesa_alloc_dispatch_table(glthread);
+      if (!d->BeginEnd || !d->Save)
+         return false;
+   }
+
+   d->Current = d->Exec = d->OutsideBeginEnd;
+   return true;
+}
+
+static void
+_mesa_free_dispatch_tables(struct gl_dispatch *d)
+{
+   free(d->OutsideBeginEnd);
+   free(d->BeginEnd);
+   free(d->HWSelectModeBeginEnd);
+   free(d->Save);
+   free(d->ContextLost);
+}
+
+bool
 _mesa_initialize_dispatch_tables(struct gl_context *ctx)
 {
-   /* Do the code-generated setup of the exec table in api_exec_init.c. */
+   if (!_mesa_alloc_dispatch_tables(ctx->API, &ctx->Dispatch, false))
+      return false;
+
+   /* Do the code-generated initialization of dispatch tables. */
    _mesa_init_dispatch(ctx);
-
-   if (ctx->Save)
-      _mesa_init_dispatch_save(ctx);
-
    vbo_init_dispatch_begin_end(ctx);
-   if (ctx->API == API_OPENGL_COMPAT)
+
+   if (_mesa_is_desktop_gl_compat(ctx)) {
+      _mesa_init_dispatch_save(ctx);
       _mesa_init_dispatch_save_begin_end(ctx);
+   }
+
+   /* This binds the dispatch table to the context, but MakeCurrent will
+    * bind it for the user. If glthread is enabled, it will override it.
+    */
+   ctx->GLApi = ctx->Dispatch.Current;
+   return true;
 }
 
 /**
@@ -953,10 +921,29 @@ _mesa_initialize_context(struct gl_context *ctx,
                          bool no_error,
                          const struct gl_config *visual,
                          struct gl_context *share_list,
-                         const struct dd_function_table *driverFunctions)
+                         const struct dd_function_table *driverFunctions,
+                         const struct st_config_options *options)
 {
    struct gl_shared_state *shared;
    int i;
+
+   switch (api) {
+   case API_OPENGL_COMPAT:
+   case API_OPENGL_CORE:
+      if (!HAVE_OPENGL)
+         return GL_FALSE;
+      break;
+   case API_OPENGLES2:
+      if (!HAVE_OPENGL_ES_2)
+         return GL_FALSE;
+      break;
+   case API_OPENGLES:
+      if (!HAVE_OPENGL_ES_1)
+         return GL_FALSE;
+      break;
+   default:
+      return GL_FALSE;
+   }
 
    ctx->API = api;
    ctx->DrawBuffer = NULL;
@@ -991,7 +978,7 @@ _mesa_initialize_context(struct gl_context *ctx,
    }
    else {
       /* allocate new, unshared state */
-      shared = _mesa_alloc_shared_state(ctx);
+      shared = _mesa_alloc_shared_state(ctx, options);
       if (!shared)
          return GL_FALSE;
    }
@@ -1007,13 +994,6 @@ _mesa_initialize_context(struct gl_context *ctx,
    if (no_error)
       ctx->Const.ContextFlags |= GL_CONTEXT_FLAG_NO_ERROR_BIT_KHR;
 
-   /* setup the API dispatch tables with all nop functions */
-   ctx->OutsideBeginEnd = _mesa_alloc_dispatch_table(false);
-   if (!ctx->OutsideBeginEnd)
-      goto fail;
-   ctx->Exec = ctx->OutsideBeginEnd;
-   ctx->CurrentClientDispatch = ctx->CurrentServerDispatch = ctx->OutsideBeginEnd;
-
    _mesa_reset_vertex_processing_mode(ctx);
 
    /* Mesa core handles all the formats that mesa core knows about.
@@ -1025,12 +1005,6 @@ _mesa_initialize_context(struct gl_context *ctx,
 
    switch (ctx->API) {
    case API_OPENGL_COMPAT:
-      ctx->BeginEnd = _mesa_alloc_dispatch_table(false);
-      ctx->Save = _mesa_alloc_dispatch_table(false);
-      if (!ctx->BeginEnd || !ctx->Save)
-         goto fail;
-
-      FALLTHROUGH;
    case API_OPENGL_CORE:
    case API_OPENGLES2:
       break;
@@ -1052,7 +1026,7 @@ _mesa_initialize_context(struct gl_context *ctx,
       }
       break;
    }
-   ctx->VertexProgram.PointSizeEnabled = ctx->API == API_OPENGLES2;
+   ctx->VertexProgram.PointSizeEnabled = _mesa_is_gles2(ctx);
    ctx->PointSizeIsSet = GL_TRUE;
 
    ctx->FirstTimeCurrent = GL_TRUE;
@@ -1061,9 +1035,6 @@ _mesa_initialize_context(struct gl_context *ctx,
 
 fail:
    _mesa_reference_shared_state(ctx, &ctx->Shared, NULL);
-   free(ctx->BeginEnd);
-   free(ctx->OutsideBeginEnd);
-   free(ctx->Save);
    return GL_FALSE;
 }
 
@@ -1107,7 +1078,6 @@ _mesa_free_context_data(struct gl_context *ctx, bool destroy_debug_output)
 
    _mesa_reference_vao(ctx, &ctx->Array.VAO, NULL);
    _mesa_reference_vao(ctx, &ctx->Array.DefaultVAO, NULL);
-   _mesa_reference_vao(ctx, &ctx->Array._EmptyVAO, NULL);
    _mesa_reference_vao(ctx, &ctx->Array._DrawVAO, NULL);
 
    _mesa_free_attrib_data(ctx);
@@ -1139,12 +1109,8 @@ _mesa_free_context_data(struct gl_context *ctx, bool destroy_debug_output)
    _mesa_free_buffer_objects(ctx);
 
    /* free dispatch tables */
-   free(ctx->BeginEnd);
-   free(ctx->OutsideBeginEnd);
-   free(ctx->Save);
-   free(ctx->ContextLost);
+   _mesa_free_dispatch_tables(&ctx->Dispatch);
    free(ctx->MarshalExec);
-   free(ctx->HWSelectModeBeginEnd);
 
    /* Shared context state (display lists, textures, etc) */
    _mesa_reference_shared_state(ctx, &ctx->Shared, NULL);
@@ -1281,7 +1247,7 @@ _mesa_copy_context( const struct gl_context *src, struct gl_context *dst,
    /* XXX FIXME:  Call callbacks?
     */
    dst->NewState = _NEW_ALL;
-   dst->NewDriverState = ~0;
+   dst->NewDriverState = ST_ALL_STATES_MASK;
 }
 
 
@@ -1405,8 +1371,8 @@ handle_first_current(struct gl_context *ctx)
        * that will erroneously allow this usage in a 3.0 forward-compatible
        * context too.
        */
-      ctx->_AttribZeroAliasesVertex = (ctx->API == API_OPENGLES
-                                       || (ctx->API == API_OPENGL_COMPAT
+      ctx->_AttribZeroAliasesVertex = (_mesa_is_gles1(ctx)
+                                       || (_mesa_is_desktop_gl_compat(ctx)
                                            && !is_forward_compatible_context));
    }
 
@@ -1467,11 +1433,13 @@ _mesa_make_current( struct gl_context *newCtx,
        curCtx->Const.ContextReleaseBehavior ==
        GL_CONTEXT_RELEASE_BEHAVIOR_FLUSH) {
       FLUSH_VERTICES(curCtx, 0, 0);
-      st_glFlush(curCtx, 0);
+      if (curCtx->st){
+         st_glFlush(curCtx, 0);
+      }
    }
 
    if (!newCtx) {
-      _glapi_set_dispatch(NULL);  /* none current */
+      _mesa_glapi_set_dispatch(NULL);  /* none current */
       /* We need old ctx to correctly release Draw/ReadBuffer
        * and avoid a surface leak in st_renderbuffer_delete.
        * Therefore, first drop buffers then set new ctx to NULL.
@@ -1480,13 +1448,13 @@ _mesa_make_current( struct gl_context *newCtx,
          _mesa_reference_framebuffer(&curCtx->WinSysDrawBuffer, NULL);
          _mesa_reference_framebuffer(&curCtx->WinSysReadBuffer, NULL);
       }
-      _glapi_set_context(NULL);
+      _mesa_glapi_set_context(NULL);
       assert(_mesa_get_current_context() == NULL);
    }
    else {
-      _glapi_set_context((void *) newCtx);
+      _mesa_glapi_set_context((void *) newCtx);
       assert(_mesa_get_current_context() == newCtx);
-      _glapi_set_dispatch(newCtx->CurrentClientDispatch);
+      _mesa_glapi_set_dispatch(newCtx->GLApi);
 
       if (drawBuffer && readBuffer) {
          assert(_mesa_is_winsys_fbo(drawBuffer));
@@ -1574,15 +1542,12 @@ _mesa_share_state(struct gl_context *ctx, struct gl_context *ctxToShare)
 
 /**
  * \return pointer to the current GL context for this thread.
- *
- * Calls _glapi_get_context(). This isn't the fastest way to get the current
- * context.  If you need speed, see the #GET_CURRENT_CONTEXT macro in
- * context.h.
  */
 struct gl_context *
 _mesa_get_current_context( void )
 {
-   return (struct gl_context *) _glapi_get_context();
+   GET_CURRENT_CONTEXT(ctx);
+   return ctx;
 }
 
 /*@}*/

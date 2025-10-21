@@ -41,6 +41,9 @@
 #include "xm_api.h"
 #include "main/errors.h"
 #include "main/config.h"
+#include "dispatch.h"
+#include "mapi/glapi/glapi.h"
+#include "util/compiler.h"
 #include "util/u_math.h"
 #include "util/u_memory.h"
 
@@ -422,7 +425,7 @@ get_visual( Display *dpy, int scr, unsigned int depth, int xclass )
          return vis;
       }
       else {
-         free((void *) vis);
+         XFree((void *) vis);
          return NULL;
       }
    }
@@ -1175,7 +1178,7 @@ glXMakeContextCurrent( Display *dpy, GLXDrawable draw,
 {
    GLXContext glxCtx = ctx;
    GLXContext current = GetCurrentContext();
-   static boolean firsttime = 1, no_rast = 0;
+   static bool firsttime = 1, no_rast = 0;
 
    if (firsttime) {
       no_rast = getenv("SP_NO_RAST") != NULL;
@@ -1367,7 +1370,7 @@ glXCopyContext( Display *dpy, GLXContext src, GLXContext dst,
    XMesaContext xm_dst = dst->xmesaContext;
    (void) dpy;
    if (GetCurrentContext() == src) {
-      glFlush();
+      CALL_Flush(GET_DISPATCH(), ());
    }
    XMesaCopyContext(xm_src, xm_dst, mask);
 }
@@ -1391,8 +1394,14 @@ glXQueryExtension( Display *dpy, int *errorBase, int *eventBase )
 PUBLIC void
 glXDestroyContext( Display *dpy, GLXContext ctx )
 {
-   if (ctx) {
-      GLXContext glxCtx = ctx;
+   GLXContext glxCtx = ctx;
+
+   if (glxCtx == NULL || glxCtx->xid == None)
+      return;
+
+   if (ctx->currentDpy) {
+      ctx->xid = None;
+   } else {
       (void) dpy;
       XMesaDestroyContext( glxCtx->xmesaContext );
       XMesaGarbageCollect();
@@ -1413,7 +1422,7 @@ PUBLIC void
 glXSwapBuffers( Display *dpy, GLXDrawable drawable )
 {
    XMesaBuffer buffer = XMesaFindBuffer( dpy, drawable );
-   static boolean firsttime = 1, no_rast = 0;
+   static bool firsttime = 1, no_rast = 0;
 
    if (firsttime) {
       no_rast = getenv("SP_NO_RAST") != NULL;

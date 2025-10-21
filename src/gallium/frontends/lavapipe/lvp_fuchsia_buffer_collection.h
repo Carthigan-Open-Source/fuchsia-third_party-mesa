@@ -83,19 +83,13 @@ VK_DEFINE_NONDISP_HANDLE_CASTS(lvp_buffer_collection, base, VkBufferCollectionFU
 struct lvp_device;
 struct lvp_device_memory;
 
-/* Called by lvp_AllocateMemory().  Obtains a VMO from the buffer_collection and passes it to
-   `lvp_fuchsia_import_mem()`.  Constraints must have been set on the buffer collection before
-   calling this, otherwise it will hang in `WaitForBuffersAllocated()`.
-
-   NOTE: the `type_index` field is left untouched; the caller is responsible for setting it.
-*/
+/* Called by lvp_AllocateMemory().  Obtains a VMO from the buffer_collection.*/
 VkResult
-fuchsia_allocate_memory_from_buffer_collection(
-    const struct lvp_device* device,
+lvp_fuchsia_get_vmo_from_buffer_collection(
     const struct lvp_buffer_collection* buffer_collection,
     uint32_t index,
-    uint64_t alloc_size,
-    struct lvp_device_memory* memory_out);
+    zx_handle_t* vmo_out,
+    uint32_t* coherency_domain_out);
 
 #ifdef __cplusplus
 }

@@ -1,25 +1,7 @@
 /*
  * Copyright 2010 Jerome Glisse <glisse@freedesktop.org>
  * Copyright 2014 Marek Olšák <marek.olsak@amd.com>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * on the rights to use, copy, modify, merge, publish, distribute, sub
- * license, and/or sell copies of the Software, and to permit persons to whom
- * the Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice (including the next
- * paragraph) shall be included in all copies or substantial portions of the
- * Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHOR(S) AND/OR THEIR SUPPLIERS BE LIABLE FOR ANY CLAIM,
- * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
- * USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * SPDX-License-Identifier: MIT
  */
 
 #include "r600_query.h"
@@ -410,7 +392,7 @@ static bool r600_query_sw_get_result(struct r600_common_context *rctx,
 		struct pipe_context *ctx = rquery->b.flushed ? NULL : &rctx->b;
 
 		result->b = screen->fence_finish(screen, ctx, query->fence,
-						 wait ? PIPE_TIMEOUT_INFINITE : 0);
+						 wait ? OS_TIMEOUT_INFINITE : 0);
 		return result->b;
 	}
 
@@ -746,9 +728,12 @@ static void r600_query_hw_do_emit_start(struct r600_common_context *ctx,
 		emit_sample_streamout(cs, va, query->stream);
 		break;
 	case PIPE_QUERY_SO_OVERFLOW_ANY_PREDICATE:
-		for (unsigned stream = 0; stream < R600_MAX_STREAMS; ++stream)
+		for (unsigned stream = 0; stream < R600_MAX_STREAMS; ++stream) {
 			emit_sample_streamout(cs, va + 32 * stream, stream);
-		break;
+			r600_emit_reloc(ctx, &ctx->gfx, query->buffer.buf, RADEON_USAGE_WRITE |
+					RADEON_PRIO_QUERY);
+		}
+		return;
 	case PIPE_QUERY_TIME_ELAPSED:
 		/* Write the timestamp after the last draw is done.
 		 * (bottom-of-pipe)
@@ -832,9 +817,12 @@ static void r600_query_hw_do_emit_stop(struct r600_common_context *ctx,
 		break;
 	case PIPE_QUERY_SO_OVERFLOW_ANY_PREDICATE:
 		va += 16;
-		for (unsigned stream = 0; stream < R600_MAX_STREAMS; ++stream)
+		for (unsigned stream = 0; stream < R600_MAX_STREAMS; ++stream) {
 			emit_sample_streamout(cs, va + 32 * stream, stream);
-		break;
+			r600_emit_reloc(ctx, &ctx->gfx, query->buffer.buf, RADEON_USAGE_WRITE |
+					RADEON_PRIO_QUERY);
+		}
+		return;
 	case PIPE_QUERY_TIME_ELAPSED:
 		va += 8;
 		FALLTHROUGH;
@@ -1130,7 +1118,7 @@ static void r600_get_hw_query_params(struct r600_common_context *rctx,
 		params->start_offset = 0;
 		params->end_offset = 16;
 
-		/* We can re-use the high dword of the last 64-bit value as a
+		/* We can reuse the high dword of the last 64-bit value as a
 		 * fence: it is initialized as 0, and the high bit is set by
 		 * the write of the streamout stats event.
 		 */

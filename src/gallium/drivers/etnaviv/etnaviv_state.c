@@ -27,8 +27,6 @@
 
 #include "etnaviv_state.h"
 
-#include "hw/common.xml.h"
-
 #include "etnaviv_blend.h"
 #include "etnaviv_clear_blit.h"
 #include "etnaviv_context.h"
@@ -36,7 +34,6 @@
 #include "etnaviv_rasterizer.h"
 #include "etnaviv_screen.h"
 #include "etnaviv_shader.h"
-#include "etnaviv_surface.h"
 #include "etnaviv_translate.h"
 #include "etnaviv_util.h"
 #include "etnaviv_zsa.h"
@@ -103,6 +100,7 @@ etna_set_constant_buffer(struct pipe_context *pctx,
    if (!cb->buffer) {
       struct pipe_constant_buffer *cb = &so->cb[index];
       u_upload_data(pctx->const_uploader, 0, cb->buffer_size, 16, cb->user_buffer, &cb->buffer_offset, &cb->buffer);
+      ctx->dirty |= ETNA_DIRTY_SHADER_CACHES;
    }
 
    so->enabled_mask |= 1 << index;
@@ -110,25 +108,29 @@ etna_set_constant_buffer(struct pipe_context *pctx,
 }
 
 static void
-etna_update_render_resource(struct pipe_context *pctx, struct etna_resource *base)
+etna_update_render_surface(struct pipe_context *pctx,
+                           const struct pipe_surface *surf)
 {
+   struct etna_resource *base = etna_resource(surf->texture);
    struct etna_resource *to = base, *from = base;
+   unsigned level = surf->level;
 
-   if (base->texture && etna_resource_newer(etna_resource(base->texture), base))
+   if (base->texture &&
+       etna_resource_level_newer(&etna_resource(base->texture)->levels[level],
+                                 &base->levels[level]))
       from = etna_resource(base->texture);
 
    if (base->render)
       to = etna_resource(base->render);
 
-   if ((to != from) && etna_resource_older(to, from)) {
-      etna_copy_resource(pctx, &to->base, &from->base, 0, base->base.last_level);
-      to->seqno = from->seqno;
-   }
+   if ((to != from) &&
+       etna_resource_level_older(&to->levels[level], &from->levels[level]))
+      etna_copy_resource(pctx, &to->base, &from->base, level, level);
 }
 
 static void
 etna_set_framebuffer_state(struct pipe_context *pctx,
-      const struct pipe_framebuffer_state *fb)
+                           const struct pipe_framebuffer_state *fb)
 {
    struct etna_context *ctx = etna_context(pctx);
    struct etna_screen *screen = ctx->screen;
@@ -138,132 +140,200 @@ etna_set_framebuffer_state(struct pipe_context *pctx,
    bool target_16bpp = false;
    bool target_linear = false;
 
+   memset(cs, 0, sizeof(struct compiled_framebuffer_state));
+
    /* Set up TS as well. Warning: this state is used by both the RS and PE */
    uint32_t ts_mem_config = 0;
    uint32_t pe_mem_config = 0;
    uint32_t pe_logic_op = 0;
 
-   if (fb->nr_cbufs > 0) { /* at least one color buffer? */
-      struct etna_surface *cbuf = etna_surface(fb->cbufs[0]);
-      struct etna_resource *res = etna_resource(cbuf->base.texture);
+   const bool use_ts = etna_use_ts_for_mrt(screen, fb);
+   unsigned rt = 0;
+
+   for (unsigned i = 0; i < fb->nr_cbufs; i++) {
+      if (!fb->cbufs[i].texture)
+         continue;
+
+      const struct pipe_surface *surf = &fb->cbufs[i];
+      struct etna_resource *res = etna_resource_get_render_compatible(pctx, surf->texture);
+      struct etna_resource_level *level = &res->levels[surf->level];
+
       bool color_supertiled = (res->layout & ETNA_LAYOUT_BIT_SUPER) != 0;
-      uint32_t fmt = translate_pe_format(cbuf->base.format);
+      uint32_t fmt = translate_pe_format(surf->format);
+
+      /* Resolve TS if needed */
+      if (!use_ts) {
+         etna_copy_resource(pctx, &res->base, &res->base, surf->level, surf->level);
+         etna_resource_level_ts_mark_invalid(level);
+      }
 
       assert((res->layout & ETNA_LAYOUT_BIT_TILE) ||
-             VIV_FEATURE(screen, chipMinorFeatures2, LINEAR_PE));
-      etna_update_render_resource(pctx, etna_resource(cbuf->prsc));
+             VIV_FEATURE(screen, ETNA_FEATURE_LINEAR_PE));
+      assert(!screen->specs.pe_multitiled ||
+             (res->layout & ETNA_LAYOUT_BIT_MULTI));
+      etna_update_render_surface(pctx, surf);
 
       if (res->layout == ETNA_LAYOUT_LINEAR)
          target_linear = true;
 
-      if (fmt >= PE_FORMAT_R16F)
-          cs->PE_COLOR_FORMAT = VIVS_PE_COLOR_FORMAT_FORMAT_EXT(fmt) |
-                                VIVS_PE_COLOR_FORMAT_FORMAT_MASK;
-      else
-          cs->PE_COLOR_FORMAT = VIVS_PE_COLOR_FORMAT_FORMAT(fmt);
-
-      if (util_format_get_blocksize(cbuf->base.format) <= 2)
+      if (util_format_get_blocksize(surf->format) <= 2)
          target_16bpp = true;
 
-      cs->PE_COLOR_FORMAT |=
-         VIVS_PE_COLOR_FORMAT_COMPONENTS__MASK |
-         COND(color_supertiled, VIVS_PE_COLOR_FORMAT_SUPER_TILED);
-
-      nr_samples_color = cbuf->base.texture->nr_samples;
-      if (nr_samples_color <= 1)
-         cs->PE_COLOR_FORMAT |= VIVS_PE_COLOR_FORMAT_OVERWRITE;
-
-      if (VIV_FEATURE(screen, chipMinorFeatures6, CACHE128B256BPERLINE))
-         cs->PE_COLOR_FORMAT |= COND(color_supertiled, VIVS_PE_COLOR_FORMAT_SUPER_TILED_NEW);
-      /* VIVS_PE_COLOR_FORMAT_COMPONENTS() and
-       * VIVS_PE_COLOR_FORMAT_OVERWRITE comes from blend_state
-       * but only if we set the bits above. */
-      /* merged with depth_stencil_alpha */
-      if ((cbuf->surf.offset & 63) ||
-          (((cbuf->surf.stride * 4) & 63) && cbuf->surf.height > 4)) {
-         /* XXX Must make temporary surface here.
-          * Need the same mechanism on gc2000 when we want to do mipmap
-          * generation by
-          * rendering to levels > 1 due to multitiled / tiled conversion. */
-         BUG("Alignment error, trying to render to offset %08x with tile "
-             "stride %i",
-             cbuf->surf.offset, cbuf->surf.stride * 4);
+      for (int i = 0; i < screen->specs.pixel_pipes; i++) {
+         cs->PE_RT_PIPE_COLOR_ADDR[rt][i].bo = res->bo;
+         cs->PE_RT_PIPE_COLOR_ADDR[rt][i].offset = level->offset + surf->first_layer * level->layer_stride;
+         if (!screen->specs.single_buffer)
+            cs->PE_RT_PIPE_COLOR_ADDR[rt][i].offset += level->layer_stride / screen->specs.pixel_pipes * i;
+         cs->PE_RT_PIPE_COLOR_ADDR[rt][i].flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
       }
 
-      if (screen->specs.halti >= 0 && screen->model != 0x880) {
-         /* Rendertargets on GPUs with more than a single pixel pipe must always
-          * be multi-tiled, or single-buffer mode must be supported */
-         assert(screen->specs.pixel_pipes == 1 ||
-                (res->layout & ETNA_LAYOUT_BIT_MULTI) || screen->specs.single_buffer);
-         for (int i = 0; i < screen->specs.pixel_pipes; i++) {
-            cs->PE_PIPE_COLOR_ADDR[i] = cbuf->reloc[i];
-            cs->PE_PIPE_COLOR_ADDR[i].flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
+      if (rt == 0) {
+         if (fmt >= PE_FORMAT_R16F)
+            cs->PE_COLOR_FORMAT = VIVS_PE_COLOR_FORMAT_FORMAT_EXT(fmt) |
+                                  VIVS_PE_COLOR_FORMAT_FORMAT_MASK;
+         else
+            cs->PE_COLOR_FORMAT = VIVS_PE_COLOR_FORMAT_FORMAT(fmt);
+
+         cs->PE_COLOR_FORMAT |=
+            VIVS_PE_COLOR_FORMAT_COMPONENTS__MASK |
+            COND(color_supertiled, VIVS_PE_COLOR_FORMAT_SUPER_TILED);
+
+         nr_samples_color = res->base.nr_samples;
+         if (nr_samples_color <= 1)
+            cs->PE_COLOR_FORMAT |= VIVS_PE_COLOR_FORMAT_OVERWRITE;
+
+         if (VIV_FEATURE(screen, ETNA_FEATURE_CACHE128B256BPERLINE))
+            cs->PE_COLOR_FORMAT |= COND(color_supertiled, VIVS_PE_COLOR_FORMAT_SUPER_TILED_NEW);
+         /* VIVS_PE_COLOR_FORMAT_COMPONENTS() and
+         * VIVS_PE_COLOR_FORMAT_OVERWRITE comes from blend_state
+         * but only if we set the bits above. */
+         /* merged with depth_stencil_alpha */
+
+         cs->PE_COLOR_STRIDE = level->stride;
+
+         if (level->ts_size) {
+            cs->TS_COLOR_CLEAR_VALUE = level->clear_value;
+            cs->TS_COLOR_CLEAR_VALUE_EXT = level->clear_value >> 32;
+
+            cs->TS_COLOR_STATUS_BASE.bo = res->ts_bo;
+            cs->TS_COLOR_STATUS_BASE.offset = level->ts_offset;
+            cs->TS_COLOR_STATUS_BASE.flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
+
+            pe_mem_config |= VIVS_PE_MEM_CONFIG_COLOR_TS_MODE(level->ts_mode);
+
+            if (level->ts_compress_fmt >= 0) {
+               /* overwrite bit breaks v1/v2 compression */
+               if (!screen->specs.v4_compression)
+                  cs->PE_COLOR_FORMAT &= ~VIVS_PE_COLOR_FORMAT_OVERWRITE;
+
+               ts_mem_config |=
+                  VIVS_TS_MEM_CONFIG_COLOR_COMPRESSION |
+                  VIVS_TS_MEM_CONFIG_COLOR_COMPRESSION_FORMAT(level->ts_compress_fmt);
+            }
          }
+
+         if (util_format_is_srgb(surf->format))
+            pe_logic_op |= VIVS_PE_LOGIC_OP_SRGB;
       } else {
-         cs->PE_COLOR_ADDR = cbuf->reloc[0];
-         cs->PE_COLOR_ADDR.flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
-      }
+         cs->PE_RT_CONFIG[rt - 1] =
+            RT_CONFIG_STRIDE(level->stride) |
+            RT_CONFIG_FORMAT(fmt) |
+            COND(color_supertiled, RT_CONFIG_SUPER_TILED);
 
-      cs->PE_COLOR_STRIDE = cbuf->surf.stride;
+         if (VIV_FEATURE(screen, ETNA_FEATURE_CACHE128B256BPERLINE))
+            cs->PE_RT_CONFIG[rt - 1] |= COND(color_supertiled, RT_CONFIG_SUPER_TILED_NEW);
 
-      if (cbuf->surf.ts_size) {
-         cs->TS_COLOR_CLEAR_VALUE = cbuf->level->clear_value;
-         cs->TS_COLOR_CLEAR_VALUE_EXT = cbuf->level->clear_value >> 32;
+         if (level->ts_size) {
+            cs->RT_TS_MEM_CONFIG[rt - 1] =
+               COND(level->ts_compress_fmt >= 0, VIVS_TS_RT_CONFIG_COMPRESSION) |
+               COND(level->ts_compress_fmt >= 0, VIVS_TS_RT_CONFIG_COMPRESSION_FORMAT(level->ts_compress_fmt));
 
-         cs->TS_COLOR_STATUS_BASE = cbuf->ts_reloc;
-         cs->TS_COLOR_STATUS_BASE.flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
+            cs->RT_TS_COLOR_CLEAR_VALUE[rt - 1] = level->clear_value;
+            cs->RT_TS_COLOR_CLEAR_VALUE_EXT[rt - 1] = level->clear_value >> 32;
 
-         cs->TS_COLOR_SURFACE_BASE = cbuf->reloc[0];
-         cs->TS_COLOR_SURFACE_BASE.flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
-
-         pe_mem_config |= VIVS_PE_MEM_CONFIG_COLOR_TS_MODE(cbuf->level->ts_mode);
-
-         if (cbuf->level->ts_compress_fmt >= 0) {
-            /* overwrite bit breaks v1/v2 compression */
-            if (!screen->specs.v4_compression)
-               cs->PE_COLOR_FORMAT &= ~VIVS_PE_COLOR_FORMAT_OVERWRITE;
-
-            ts_mem_config |=
-               VIVS_TS_MEM_CONFIG_COLOR_COMPRESSION |
-               VIVS_TS_MEM_CONFIG_COLOR_COMPRESSION_FORMAT(cbuf->level->ts_compress_fmt);
+            cs->RT_TS_COLOR_STATUS_BASE[rt - 1].bo = res->ts_bo;
+            cs->RT_TS_COLOR_STATUS_BASE[rt - 1].offset = level->ts_offset;
+            cs->RT_TS_COLOR_STATUS_BASE[rt - 1].flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
+         } else {
+            if (VIV_FEATURE(screen, ETNA_FEATURE_CACHE128B256BPERLINE))
+               cs->PE_RT_CONFIG[rt - 1] |= RT_CONFIG_UNK27;
          }
       }
 
-      if (util_format_is_srgb(cbuf->base.format))
-         pe_logic_op |= VIVS_PE_LOGIC_OP_SRGB;
+      static_assert((VIVS_PS_CONTROL_SATURATE_RT0 << 0) == VIVS_PS_CONTROL_SATURATE_RT0, "VIVS_PS_CONTROL_SATURATE_RT0");
+      static_assert((VIVS_PS_CONTROL_SATURATE_RT0 << 1) == VIVS_PS_CONTROL_SATURATE_RT1, "VIVS_PS_CONTROL_SATURATE_RT1");
+      static_assert((VIVS_PS_CONTROL_SATURATE_RT0 << 2) == VIVS_PS_CONTROL_SATURATE_RT2, "VIVS_PS_CONTROL_SATURATE_RT2");
+      static_assert((VIVS_PS_CONTROL_SATURATE_RT0 << 3) == VIVS_PS_CONTROL_SATURATE_RT3, "VIVS_PS_CONTROL_SATURATE_RT3");
 
-      cs->PS_CONTROL = COND(util_format_is_unorm(cbuf->base.format), VIVS_PS_CONTROL_SATURATE_RT0);
-      cs->PS_CONTROL_EXT =
-         VIVS_PS_CONTROL_EXT_OUTPUT_MODE0(translate_output_mode(cbuf->base.format, screen->specs.halti >= 5));
-   } else {
+      static_assert((VIVS_PS_OUTPUT_REG2_SATURATE_RT4 << 0) == VIVS_PS_OUTPUT_REG2_SATURATE_RT4, "VIVS_PS_OUTPUT_REG2_SATURATE_RT4");
+      static_assert((VIVS_PS_OUTPUT_REG2_SATURATE_RT4 << 8) == VIVS_PS_OUTPUT_REG2_SATURATE_RT5, "VIVS_PS_OUTPUT_REG2_SATURATE_RT5");
+      static_assert((VIVS_PS_OUTPUT_REG2_SATURATE_RT4 << 16) == VIVS_PS_OUTPUT_REG2_SATURATE_RT6, "VIVS_PS_OUTPUT_REG2_SATURATE_RT6");
+      static_assert(((uint32_t)VIVS_PS_OUTPUT_REG2_SATURATE_RT4 << 24) == VIVS_PS_OUTPUT_REG2_SATURATE_RT7, "VIVS_PS_OUTPUT_REG2_SATURATE_RT7");
+
+      if (rt < 4)
+         cs->PS_CONTROL |= COND(util_format_is_unorm(surf->format), VIVS_PS_CONTROL_SATURATE_RT0 << rt);
+      else
+         cs->PS_OUTPUT_REG2 |= COND(util_format_is_unorm(surf->format), VIVS_PS_OUTPUT_REG2_SATURATE_RT4 << (8 * (rt - 4)));
+
+      static_assert((VIVS_PS_CONTROL_EXT_OUTPUT_MODE0__MASK << 4) == VIVS_PS_CONTROL_EXT_OUTPUT_MODE1__MASK, "VIVS_PS_CONTROL_EXT_OUTPUT_MODE1__MASK");
+      static_assert((VIVS_PS_CONTROL_EXT_OUTPUT_MODE0__MASK << 8) == VIVS_PS_CONTROL_EXT_OUTPUT_MODE2__MASK, "VIVS_PS_CONTROL_EXT_OUTPUT_MODE2__MASK");
+      static_assert((VIVS_PS_CONTROL_EXT_OUTPUT_MODE0__MASK << 12) == VIVS_PS_CONTROL_EXT_OUTPUT_MODE3__MASK, "VIVS_PS_CONTROL_EXT_OUTPUT_MODE3__MASK");
+      static_assert((VIVS_PS_CONTROL_EXT_OUTPUT_MODE0__MASK << 16) == VIVS_PS_CONTROL_EXT_OUTPUT_MODE4__MASK, "VIVS_PS_CONTROL_EXT_OUTPUT_MODE4__MASK");
+      static_assert((VIVS_PS_CONTROL_EXT_OUTPUT_MODE0__MASK << 20) == VIVS_PS_CONTROL_EXT_OUTPUT_MODE5__MASK, "VIVS_PS_CONTROL_EXT_OUTPUT_MODE5__MASK");
+      static_assert((VIVS_PS_CONTROL_EXT_OUTPUT_MODE0__MASK << 24) == VIVS_PS_CONTROL_EXT_OUTPUT_MODE6__MASK, "VIVS_PS_CONTROL_EXT_OUTPUT_MODE6__MASK");
+      static_assert((VIVS_PS_CONTROL_EXT_OUTPUT_MODE0__MASK << 28) == VIVS_PS_CONTROL_EXT_OUTPUT_MODE7__MASK, "VIVS_PS_CONTROL_EXT_OUTPUT_MODE7__MASK");
+
+      cs->PS_CONTROL_EXT |=
+         translate_output_mode(surf->format, screen->info->halti >= 5) << (4 * rt);
+
+      /* When there are null render targets we need to modify the fragment
+       * shader output mapping.
+       */
+      assert(rt < ARRAY_SIZE(cs->ps_output_remap));
+      cs->ps_output_remap[rt] = i;
+
+      rt++;
+   }
+
+   cs->num_rt = rt;
+
+   if (rt)
+      cs->PS_CONTROL |= VIVS_PS_CONTROL_RT_COUNT(rt - 1);
+
+   /*
+    * Disable the main render target if needed. The extra render targets are implicitly
+    * disabled by using VIVS_PS_CONTROL_RT_COUNT(0).
+    */
+   if (fb->nr_cbufs == 0) {
       /* Clearing VIVS_PE_COLOR_FORMAT_COMPONENTS__MASK and
        * VIVS_PE_COLOR_FORMAT_OVERWRITE prevents us from overwriting the
        * color target */
       cs->PE_COLOR_FORMAT = VIVS_PE_COLOR_FORMAT_OVERWRITE;
       cs->PE_COLOR_STRIDE = 0;
       cs->TS_COLOR_STATUS_BASE.bo = NULL;
-      cs->TS_COLOR_SURFACE_BASE.bo = NULL;
 
-      cs->PE_COLOR_ADDR = screen->dummy_rt_reloc;
       for (int i = 0; i < screen->specs.pixel_pipes; i++)
-         cs->PE_PIPE_COLOR_ADDR[i] = screen->dummy_rt_reloc;
+         cs->PE_RT_PIPE_COLOR_ADDR[0][i] = screen->dummy_rt_reloc;
    }
 
-   if (fb->zsbuf != NULL) {
-      struct etna_surface *zsbuf = etna_surface(fb->zsbuf);
-      struct etna_resource *res = etna_resource(zsbuf->base.texture);
+   if (fb->zsbuf.texture != NULL) {
+      const struct pipe_surface *surf = &fb->zsbuf;
+      struct etna_resource *res = etna_resource_get_render_compatible(pctx, surf->texture);
+      struct etna_resource_level *level = &res->levels[surf->level];
 
-      etna_update_render_resource(pctx, etna_resource(zsbuf->prsc));
+      etna_update_render_surface(pctx, surf);
 
       assert(res->layout &ETNA_LAYOUT_BIT_TILE); /* Cannot render to linear surfaces */
 
-      uint32_t depth_format = translate_depth_format(zsbuf->base.format);
+      uint32_t depth_format = translate_depth_format(surf->format);
       unsigned depth_bits =
          depth_format == VIVS_PE_DEPTH_CONFIG_DEPTH_FORMAT_D16 ? 16 : 24;
       bool depth_supertiled = (res->layout & ETNA_LAYOUT_BIT_SUPER) != 0;
 
       if (depth_bits == 16)
          target_16bpp = true;
+
+      cs->depth_mrd = util_get_depth_format_mrd(util_format_description(surf->format));
 
       cs->PE_DEPTH_CONFIG =
          depth_format |
@@ -273,48 +343,43 @@ etna_set_framebuffer_state(struct pipe_context *pctx,
       /* VIVS_PE_DEPTH_CONFIG_ONLY_DEPTH */
       /* merged with depth_stencil_alpha */
 
-      if (screen->specs.halti >= 0 && screen->model != 0x880) {
-         for (int i = 0; i < screen->specs.pixel_pipes; i++) {
-            cs->PE_PIPE_DEPTH_ADDR[i] = zsbuf->reloc[i];
-            cs->PE_PIPE_DEPTH_ADDR[i].flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
-         }
-      } else {
-         cs->PE_DEPTH_ADDR = zsbuf->reloc[0];
-         cs->PE_DEPTH_ADDR.flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
+      for (int i = 0; i < screen->specs.pixel_pipes; i++) {
+         cs->PE_PIPE_DEPTH_ADDR[i].bo = res->bo;
+         cs->PE_PIPE_DEPTH_ADDR[i].offset = level->offset + surf->first_layer * level->layer_stride;
+         if (!screen->specs.single_buffer)
+            cs->PE_PIPE_DEPTH_ADDR[i].offset += level->layer_stride / screen->specs.pixel_pipes * i;
+         cs->PE_PIPE_DEPTH_ADDR[i].flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
       }
 
-      cs->PE_DEPTH_STRIDE = zsbuf->surf.stride;
+      cs->PE_DEPTH_STRIDE = level->stride;
       cs->PE_HDEPTH_CONTROL = VIVS_PE_HDEPTH_CONTROL_FORMAT_DISABLED;
       cs->PE_DEPTH_NORMALIZE = fui(exp2f(depth_bits) - 1.0f);
 
-      if (zsbuf->surf.ts_size) {
-         cs->TS_DEPTH_CLEAR_VALUE = zsbuf->level->clear_value;
+      if (level->ts_size) {
+         cs->TS_DEPTH_CLEAR_VALUE = level->clear_value;
 
-         cs->TS_DEPTH_STATUS_BASE = zsbuf->ts_reloc;
+         cs->TS_DEPTH_STATUS_BASE.bo = res->ts_bo;
+         cs->TS_DEPTH_STATUS_BASE.offset = level->ts_offset;
          cs->TS_DEPTH_STATUS_BASE.flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
 
-         cs->TS_DEPTH_SURFACE_BASE = zsbuf->reloc[0];
-         cs->TS_DEPTH_SURFACE_BASE.flags = ETNA_RELOC_READ | ETNA_RELOC_WRITE;
+         pe_mem_config |= VIVS_PE_MEM_CONFIG_DEPTH_TS_MODE(level->ts_mode);
 
-         pe_mem_config |= VIVS_PE_MEM_CONFIG_DEPTH_TS_MODE(zsbuf->level->ts_mode);
-
-         if (zsbuf->level->ts_compress_fmt >= 0) {
+         if (level->ts_compress_fmt >= 0) {
             ts_mem_config |=
                VIVS_TS_MEM_CONFIG_DEPTH_COMPRESSION |
-               COND(zsbuf->level->ts_compress_fmt == COMPRESSION_FORMAT_D24S8,
+               COND(level->ts_compress_fmt == COMPRESSION_FORMAT_D24S8,
                     VIVS_TS_MEM_CONFIG_STENCIL_ENABLE);
          }
       }
 
       ts_mem_config |= COND(depth_bits == 16, VIVS_TS_MEM_CONFIG_DEPTH_16BPP);
 
-      nr_samples_depth = zsbuf->base.texture->nr_samples;
+      nr_samples_depth = res->base.nr_samples;
    } else {
+      cs->depth_mrd = 0.0f;
       cs->PE_DEPTH_CONFIG = VIVS_PE_DEPTH_CONFIG_DEPTH_MODE_NONE;
-      cs->PE_DEPTH_ADDR.bo = NULL;
       cs->PE_DEPTH_STRIDE = 0;
       cs->TS_DEPTH_STATUS_BASE.bo = NULL;
-      cs->TS_DEPTH_SURFACE_BASE.bo = NULL;
 
       for (int i = 0; i < ETNA_MAX_PIXELPIPES; i++)
          cs->PE_PIPE_DEPTH_ADDR[i].bo = NULL;
@@ -363,7 +428,7 @@ etna_set_framebuffer_state(struct pipe_context *pctx,
       cs->RA_CENTROID_TABLE[9] = 0x886688a2;
       cs->RA_CENTROID_TABLE[10] = 0x888866aa;
       cs->RA_CENTROID_TABLE[11] = 0x668888a6;
-      if (VIV_FEATURE(screen, chipMinorFeatures4, SMALL_MSAA))
+      if (VIV_FEATURE(screen, ETNA_FEATURE_SMALL_MSAA))
          pe_logic_op |= VIVS_PE_LOGIC_OP_UNK24(0x5);
       break;
    }
@@ -447,19 +512,24 @@ etna_set_viewport_states(struct pipe_context *pctx, unsigned start_slot,
 }
 
 static void
-etna_set_vertex_buffers(struct pipe_context *pctx, unsigned start_slot,
-      unsigned num_buffers, unsigned unbind_num_trailing_slots, bool take_ownership,
-      const struct pipe_vertex_buffer *vb)
+etna_set_vertex_buffers(struct pipe_context *pctx, unsigned num_buffers,
+                        const struct pipe_vertex_buffer *vb)
 {
    struct etna_context *ctx = etna_context(pctx);
    struct etna_vertexbuf_state *so = &ctx->vertex_buffer;
 
-   util_set_vertex_buffers_mask(so->vb, &so->enabled_mask, vb, start_slot,
-                                num_buffers, unbind_num_trailing_slots,
-                                take_ownership);
+   util_set_vertex_buffers_mask(so->vb, &so->enabled_mask, vb, num_buffers,
+                                true);
    so->count = util_last_bit(so->enabled_mask);
 
-   for (unsigned idx = start_slot; idx < start_slot + num_buffers; ++idx) {
+   if (!num_buffers) {
+      so->count = 1;
+      so->cvb[0].FE_VERTEX_STREAM_BASE_ADDR.bo = ctx->screen->dummy_bo;
+      so->cvb[0].FE_VERTEX_STREAM_BASE_ADDR.offset = 0;
+      so->cvb[0].FE_VERTEX_STREAM_BASE_ADDR.flags = ETNA_RELOC_READ;
+   }
+
+   for (unsigned idx = 0; idx < num_buffers; ++idx) {
       struct compiled_set_vertex_buffer *cs = &so->cvb[idx];
       struct pipe_vertex_buffer *vbi = &so->vb[idx];
 
@@ -467,14 +537,11 @@ etna_set_vertex_buffers(struct pipe_context *pctx, unsigned start_slot,
                                        etna_usermem_map */
 
       if (vbi->buffer.resource) { /* GPU buffer */
-         cs->FE_VERTEX_STREAM_BASE_ADDR.bo = etna_resource(vbi->buffer.resource)->bo;
+         cs->FE_VERTEX_STREAM_BASE_ADDR.bo = etna_buffer_resource(vbi->buffer.resource)->bo;
          cs->FE_VERTEX_STREAM_BASE_ADDR.offset = vbi->buffer_offset;
          cs->FE_VERTEX_STREAM_BASE_ADDR.flags = ETNA_RELOC_READ;
-         cs->FE_VERTEX_STREAM_CONTROL =
-            FE_VERTEX_STREAM_CONTROL_VERTEX_STRIDE(vbi->stride);
       } else {
          cs->FE_VERTEX_STREAM_BASE_ADDR.bo = NULL;
-         cs->FE_VERTEX_STREAM_CONTROL = 0;
       }
    }
 
@@ -550,6 +617,18 @@ etna_vertex_elements_state_create(struct pipe_context *pctx,
    /* XXX could minimize number of consecutive stretches here by sorting, and
     * permuting the inputs in shader or does Mesa do this already? */
 
+   if (!num_elements) {
+      /* There's no way to disable all elements on the hardware, so we need to
+       * plug in a dummy element and vertex buffer (stride = 0, so only fetches
+       * first location). */
+      static const struct pipe_vertex_element dummy_element = {
+         .src_format = PIPE_FORMAT_R8G8B8A8_UNORM,
+      };
+
+      elements = &dummy_element;
+      num_elements = 1;
+   }
+
    cs->num_elements = num_elements;
 
    unsigned start_offset = 0; /* start of current consecutive stretch */
@@ -565,8 +644,8 @@ etna_vertex_elements_state_create(struct pipe_context *pctx,
       if (nonconsecutive)
          start_offset = elements[idx].src_offset;
 
-      /* guaranteed by PIPE_CAP_MAX_VERTEX_BUFFERS */
-      assert(buffer_idx < screen->specs.stream_count);
+      /* guaranteed by pipe_caps.max_vertex_buffers */
+      assert(buffer_idx < screen->info->gpu.stream_count);
 
       /* maximum vertex size is 256 bytes */
       assert(element_size != 0 && (end_offset - start_offset) < 256);
@@ -582,7 +661,7 @@ etna_vertex_elements_state_create(struct pipe_context *pctx,
       assert(format_type != ETNA_NO_MATCH);
       assert(normalize != ETNA_NO_MATCH);
 
-      if (screen->specs.halti < 5) {
+      if (screen->info->halti < 5) {
          cs->FE_VERTEX_ELEMENT_CONFIG[idx] =
             COND(nonconsecutive, VIVS_FE_VERTEX_ELEMENT_CONFIG_NONCONSECUTIVE) |
             format_type |
@@ -602,6 +681,8 @@ etna_vertex_elements_state_create(struct pipe_context *pctx,
             COND(nonconsecutive, VIVS_NFE_GENERIC_ATTRIB_CONFIG1_NONCONSECUTIVE) |
             VIVS_NFE_GENERIC_ATTRIB_CONFIG1_END(end_offset - start_offset);
       }
+      cs->FE_VERTEX_STREAM_CONTROL[buffer_idx] =
+            FE_VERTEX_STREAM_CONTROL_VERTEX_STRIDE(elements[idx].src_stride);
 
       if (util_format_is_pure_integer(elements[idx].src_format))
          cs->NFE_GENERIC_ATTRIB_SCALE[idx] = 1;
@@ -639,7 +720,8 @@ etna_vertex_elements_state_bind(struct pipe_context *pctx, void *ve)
 static void
 etna_set_stream_output_targets(struct pipe_context *pctx,
       unsigned num_targets, struct pipe_stream_output_target **targets,
-      const unsigned *offsets)
+      const unsigned *offsets,
+      enum mesa_prim output_prim)
 {
    /* stub */
 }
@@ -647,33 +729,75 @@ etna_set_stream_output_targets(struct pipe_context *pctx,
 static bool
 etna_update_ts_config(struct etna_context *ctx)
 {
-   uint32_t new_ts_config = ctx->framebuffer.TS_MEM_CONFIG;
+   const struct pipe_framebuffer_state *fb = &ctx->framebuffer_s;
+   bool dirty = ctx->dirty & ETNA_DIRTY_FRAMEBUFFER;
+   unsigned rt = 0;
 
-   if (ctx->framebuffer_s.nr_cbufs > 0) {
-      struct etna_surface *c_surf = etna_surface(ctx->framebuffer_s.cbufs[0]);
+   for (unsigned i = 0; i < fb->nr_cbufs; i++) {
+      struct etna_resource_level *level;
+      struct etna_resource *res;
+      uint32_t ts_config;
 
-      if(c_surf->level->ts_size && c_surf->level->ts_valid) {
-         new_ts_config |= VIVS_TS_MEM_CONFIG_COLOR_FAST_CLEAR;
+      if (!fb->cbufs[i].texture)
+         continue;
+
+      res = etna_resource_get_render_compatible(&ctx->base, fb->cbufs[i].texture);
+      level = &res->levels[fb->cbufs[i].level];
+
+      /* Read the current ts config value for the render target. */
+      if (rt == 0)
+         ts_config = ctx->framebuffer.TS_MEM_CONFIG;
+      else
+         ts_config = ctx->framebuffer.RT_TS_MEM_CONFIG[rt - 1];
+
+      /* Update the ts config for color fast clear. */
+      if (etna_resource_level_ts_valid(level)) {
+         if (rt == 0)
+            ts_config |= VIVS_TS_MEM_CONFIG_COLOR_FAST_CLEAR;
+         else
+            ts_config |= VIVS_TS_RT_CONFIG_ENABLE;
       } else {
-         new_ts_config &= ~VIVS_TS_MEM_CONFIG_COLOR_FAST_CLEAR;
+         if (rt == 0)
+            ts_config &= ~VIVS_TS_MEM_CONFIG_COLOR_FAST_CLEAR;
+         else
+            ts_config &= ~VIVS_TS_RT_CONFIG_ENABLE;
       }
+
+      /* Update dirty state and if needed store the new ts config value. */
+      if (rt == 0)
+         dirty |= ctx->framebuffer.TS_MEM_CONFIG != ts_config;
+      else
+         dirty |= ctx->framebuffer.RT_TS_MEM_CONFIG[rt] != ts_config;
+
+      if (dirty) {
+         if (rt == 0)
+            ctx->framebuffer.TS_MEM_CONFIG = ts_config;
+         else
+            ctx->framebuffer.RT_TS_MEM_CONFIG[rt - 1] = ts_config;
+      }
+
+      rt++;
    }
 
-   if (ctx->framebuffer_s.zsbuf) {
-      struct etna_surface *zs_surf = etna_surface(ctx->framebuffer_s.zsbuf);
+   /* Update the ts config for depth fast clear. */
+   if (ctx->framebuffer_s.zsbuf.texture) {
+      struct etna_resource *res = etna_resource_get_render_compatible(&ctx->base, fb->zsbuf.texture);
+      struct etna_resource_level *level = &res->levels[fb->zsbuf.level];
+      uint32_t ts_config = ctx->framebuffer.TS_MEM_CONFIG;
 
-      if(zs_surf->level->ts_size && zs_surf->level->ts_valid) {
-         new_ts_config |= VIVS_TS_MEM_CONFIG_DEPTH_FAST_CLEAR;
-      } else {
-         new_ts_config &= ~VIVS_TS_MEM_CONFIG_DEPTH_FAST_CLEAR;
-      }
+      if (etna_resource_level_ts_valid(level))
+         ts_config |= VIVS_TS_MEM_CONFIG_DEPTH_FAST_CLEAR;
+      else
+         ts_config &= ~VIVS_TS_MEM_CONFIG_DEPTH_FAST_CLEAR;
+
+      dirty |= ctx->framebuffer.TS_MEM_CONFIG != ts_config;
+
+      if (dirty)
+         ctx->framebuffer.TS_MEM_CONFIG = ts_config;
    }
 
-   if (new_ts_config != ctx->framebuffer.TS_MEM_CONFIG ||
-       (ctx->dirty & ETNA_DIRTY_FRAMEBUFFER)) {
-      ctx->framebuffer.TS_MEM_CONFIG = new_ts_config;
+   if (dirty)
       ctx->dirty |= ETNA_DIRTY_TS;
-   }
 
    ctx->dirty &= ~ETNA_DIRTY_DERIVE_TS;
 
@@ -713,13 +837,14 @@ etna_update_clipping(struct etna_context *ctx)
 static bool
 etna_update_zsa(struct etna_context *ctx)
 {
+   struct pipe_framebuffer_state *fb = &ctx->framebuffer_s;
    struct compiled_shader_state *shader_state = &ctx->shader_state;
    struct pipe_depth_stencil_alpha_state *zsa_state = ctx->zsa;
    struct etna_zsa_state *zsa = etna_zsa_state(zsa_state);
    struct etna_screen *screen = ctx->screen;
    uint32_t new_pe_depth, new_ra_depth;
-   bool early_z_allowed = !VIV_FEATURE(screen, chipFeatures, NO_EARLY_Z);
-   bool late_z_write = false, early_z_write = false,
+   bool early_z_allowed = !VIV_FEATURE(screen, ETNA_FEATURE_NO_EARLY_Z);
+   bool late_zs = false, early_zs = false,
         late_z_test = false, early_z_test = false;
 
    /* Linear PE breaks the combination of early test with late write, as it
@@ -727,29 +852,35 @@ etna_update_zsa(struct etna_context *ctx)
     * to late Z always even though early Z write might be possible, as we don't
     * know if any other draws to the same surface require late Z write.
     */
-   if (ctx->framebuffer_s.nr_cbufs > 0) {
-      struct etna_surface *cbuf = etna_surface(ctx->framebuffer_s.cbufs[0]);
-      struct etna_resource *res = etna_resource(cbuf->base.texture);
+   for (unsigned i = 0; i < fb->nr_cbufs; i++) {
+      struct etna_resource *res;
+
+      if (!fb->cbufs[i].texture)
+         continue;
+
+      res = etna_resource_get_render_compatible(&ctx->base, fb->cbufs[i].texture);
 
       if (res->layout == ETNA_LAYOUT_LINEAR)
          early_z_allowed = false;
+
+      /* Stop after the first render target. */
+      break;
    }
 
-   if (zsa->z_write_enabled) {
-      if (VIV_FEATURE(screen, chipMinorFeatures5, RA_WRITE_DEPTH) &&
+   if (zsa->z_write_enabled || zsa->stencil_enabled) {
+      if (VIV_FEATURE(screen, ETNA_FEATURE_RA_WRITE_DEPTH) &&
           early_z_allowed &&
-          !zsa->stencil_enabled &&
           !zsa_state->alpha_enabled &&
           !shader_state->writes_z &&
           !shader_state->uses_discard)
-         early_z_write = true;
+         early_zs = true;
       else
-         late_z_write = true;
+         late_zs = true;
    }
 
    if (zsa->z_test_enabled) {
       if (early_z_allowed &&
-          !zsa->stencil_modified &&
+          (!zsa->stencil_modified || early_zs) &&
           !shader_state->writes_z)
          early_z_test = true;
       else
@@ -761,7 +892,7 @@ etna_update_zsa(struct etna_context *ctx)
                      zsa_state->depth_func : PIPE_FUNC_ALWAYS) |
                   COND(zsa->z_write_enabled, VIVS_PE_DEPTH_CONFIG_WRITE_ENABLE) |
                   COND(early_z_test, VIVS_PE_DEPTH_CONFIG_EARLY_Z) |
-                  COND(!late_z_write && !late_z_test && !zsa->stencil_enabled,
+                  COND(!late_zs && !late_z_test,
                        VIVS_PE_DEPTH_CONFIG_DISABLE_ZS);
 
    /* blob sets this to 0x40000031 on GC7000, seems to make no difference,
@@ -769,20 +900,24 @@ etna_update_zsa(struct etna_context *ctx)
    new_ra_depth = 0x0000030 |
                   COND(early_z_test, VIVS_RA_EARLY_DEPTH_TEST_ENABLE);
 
-   if (VIV_FEATURE(screen, chipMinorFeatures5, RA_WRITE_DEPTH)) {
-      if (!early_z_write)
+   if (VIV_FEATURE(screen, ETNA_FEATURE_RA_WRITE_DEPTH)) {
+      new_ra_depth |= VIVS_RA_EARLY_DEPTH_FORWARD_W |
+                      VIVS_RA_EARLY_DEPTH_FORWARD_Z;
+
+      if (!early_zs)
          new_ra_depth |= VIVS_RA_EARLY_DEPTH_WRITE_DISABLE;
-      /* The new early hierarchical test seems to only work properly if depth
-       * is also written from the early stage.
-       */
-      if (late_z_test || (early_z_test && late_z_write))
-         new_ra_depth |= VIVS_RA_EARLY_DEPTH_HDEPTH_DISABLE;
 
-      if (ctx->framebuffer_s.nr_cbufs > 0) {
-         struct pipe_resource *res = ctx->framebuffer_s.cbufs[0]->texture;
+      for (unsigned i = 0; i < fb->nr_cbufs; i++) {
+         if (!fb->cbufs[i].texture)
+            continue;
 
-         if ((late_z_test || late_z_write) && res->nr_samples > 1)
+         struct pipe_resource *res = fb->cbufs[i].texture;
+
+         if ((late_z_test || late_zs) && res->nr_samples > 1)
             new_ra_depth |= VIVS_RA_EARLY_DEPTH_LATE_DEPTH_MSAA;
+
+         /* Stop after the first render target. */
+         break;
       }
    }
 
@@ -801,17 +936,14 @@ etna_record_flush_resources(struct etna_context *ctx)
 {
    struct pipe_framebuffer_state *fb = &ctx->framebuffer_s;
 
-   if (fb->nr_cbufs > 0) {
-      struct etna_surface *surf = etna_surface(fb->cbufs[0]);
+   for (unsigned i = 0; i < fb->nr_cbufs; i++) {
+      if (!fb->cbufs[i].texture)
+         continue;
 
-      if (!etna_resource(surf->prsc)->explicit_flush) {
-         bool found;
+      struct etna_resource *rsc = etna_resource(fb->cbufs[i].texture);
 
-         _mesa_set_search_or_add(ctx->flush_resources, surf->prsc, &found);
-
-         if (!found)
-            pipe_reference(NULL, &surf->prsc->reference);
-      }
+      if (rsc->shared && !rsc->explicit_flush)
+         etna_context_add_flush_resource(ctx, &rsc->base);
    }
 
    return true;
@@ -827,7 +959,7 @@ static const struct etna_state_updater etna_state_updates[] = {
       etna_shader_update_vertex, ETNA_DIRTY_SHADER | ETNA_DIRTY_VERTEX_ELEMENTS,
    },
    {
-      etna_shader_link, ETNA_DIRTY_SHADER,
+      etna_shader_link, ETNA_DIRTY_SHADER | ETNA_DIRTY_FRAMEBUFFER,
    },
    {
       etna_update_blend, ETNA_DIRTY_BLEND | ETNA_DIRTY_FRAMEBUFFER

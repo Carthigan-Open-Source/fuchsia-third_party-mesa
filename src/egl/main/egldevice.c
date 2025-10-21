@@ -33,10 +33,10 @@
 
 #include "eglcurrent.h"
 #include "egldevice.h"
-#include "egllog.h"
 #include "eglglobals.h"
+#include "egllog.h"
 #include "egltypedefs.h"
-
+#include "egldriver.h"
 
 struct _egl_device {
    _EGLDevice *Next;
@@ -46,10 +46,15 @@ struct _egl_device {
    EGLBoolean MESA_device_software;
    EGLBoolean EXT_device_drm;
    EGLBoolean EXT_device_drm_render_node;
+   EGLBoolean EXT_device_query_name;
+   EGLBoolean EXT_device_persistent_id;
 
 #ifdef HAVE_LIBDRM
    drmDevicePtr device;
 #endif
+
+   /* Cache for EGL_EXT_device_query_name and EXT_device_persistent_id. */
+   struct egl_device_info device_info;
 };
 
 void
@@ -75,6 +80,9 @@ _eglFiniDevice(void)
       assert(_eglDeviceSupports(dev, _EGL_DEVICE_DRM));
       drmFreeDevice(&dev->device);
 #endif
+      free(dev->device_info.vendor_name);
+      free(dev->device_info.renderer_name);
+      free(dev->device_info.driver_name);
       free(dev);
    }
 
@@ -89,7 +97,7 @@ _eglCheckDeviceHandle(EGLDeviceEXT device)
    simple_mtx_lock(_eglGlobal.Mutex);
    cur = _eglGlobal.DeviceList;
    while (cur) {
-      if (cur == (_EGLDevice *) device)
+      if (cur == (_EGLDevice *)device)
          break;
       cur = cur->Next;
    }
@@ -105,17 +113,25 @@ _EGLDevice _eglSoftwareDevice = {
 };
 
 #ifdef HAVE_LIBDRM
+extern const _EGLDriver _eglDriver;
 /*
  * Negative value on error, zero if newly added, one if already in list.
  */
 static int
-_eglAddDRMDevice(drmDevicePtr device, _EGLDevice **out_dev)
+_eglAddDRMDevice(drmDevicePtr device)
 {
    _EGLDevice *dev;
 
-   if ((device->available_nodes & (1 << DRM_NODE_PRIMARY |
-                                   1 << DRM_NODE_RENDER)) == 0)
-      return -1;
+   assert(device->available_nodes & ((1 << DRM_NODE_RENDER)));
+
+   /* TODO: uncomment this assert, which is a sanity check.
+    *
+    * assert(device->available_nodes & ((1 << DRM_NODE_PRIMARY)));
+    *
+    * DRM shim does not expose a primary node, so the CI would fail if we had
+    * this assert. DRM shim is being used to run shader-db. We need to
+    * investigate what should be done (probably fixing DRM shim).
+    */
 
    dev = _eglGlobal.DeviceList;
 
@@ -127,44 +143,48 @@ _eglAddDRMDevice(drmDevicePtr device, _EGLDevice **out_dev)
       dev = dev->Next;
 
       assert(_eglDeviceSupports(dev, _EGL_DEVICE_DRM));
-      if (drmDevicesEqual(device, dev->device) != 0) {
-         if (out_dev)
-            *out_dev = dev;
+      if (drmDevicesEqual(device, dev->device) != 0)
          return 1;
-      }
    }
 
    dev->Next = calloc(1, sizeof(_EGLDevice));
-   if (!dev->Next) {
-      if (out_dev)
-         *out_dev = NULL;
+   if (!dev->Next)
       return -1;
-   }
 
    dev = dev->Next;
-   dev->extensions = "EGL_EXT_device_drm";
-   dev->EXT_device_drm = EGL_TRUE;
-   dev->device = device;
 
-   /* TODO: EGL_EXT_device_drm_render_node support for kmsro + renderonly */
-   if (device->available_nodes & (1 << DRM_NODE_RENDER)) {
+   /* Need to have render node for query to work. */
+   bool supports_info_query =
+      device->available_nodes & (1 << DRM_NODE_RENDER) &&
+      _eglDriver.QueryDeviceInfo;
+
+   if (supports_info_query)
+      dev->extensions =
+         "EGL_EXT_device_drm EGL_EXT_device_drm_render_node "
+         "EGL_EXT_device_query_name EGL_EXT_device_persistent_id";
+   else
       dev->extensions = "EGL_EXT_device_drm EGL_EXT_device_drm_render_node";
-      dev->EXT_device_drm_render_node = EGL_TRUE;
+   dev->EXT_device_drm = EGL_TRUE;
+   dev->EXT_device_drm_render_node = EGL_TRUE;
+   if (supports_info_query) {
+      dev->EXT_device_query_name = EGL_TRUE;
+      dev->EXT_device_persistent_id = EGL_TRUE;
    }
-
-   if (out_dev)
-      *out_dev = dev;
+   dev->device = device;
 
    return 0;
 }
 #endif
 
-/* Adds a device in DeviceList, if needed for the given fd.
+/* Finds a device in DeviceList, for the given fd.
+ *
+ * The fd must be of a render-capable device, as there are only render-capable
+ * devices in DeviceList.
  *
  * If a software device, the fd is ignored.
  */
 _EGLDevice *
-_eglAddDevice(int fd, bool software)
+_eglFindDevice(int fd, bool software)
 {
    _EGLDevice *dev;
 
@@ -185,17 +205,50 @@ _eglAddDevice(int fd, bool software)
       goto out;
    }
 
-   /* Device is not added - error or already present */
-   if (_eglAddDRMDevice(device, &dev) != 0)
-      drmFreeDevice(&device);
+   while (dev->Next) {
+      dev = dev->Next;
+
+      if (_eglDeviceSupports(dev, _EGL_DEVICE_DRM) &&
+          drmDevicesEqual(device, dev->device) != 0) {
+         goto cleanup_drm;
+      }
+   }
+
+   /* Couldn't find an EGLDevice for the device. */
+   dev = NULL;
+
+cleanup_drm:
+   drmFreeDevice(&device);
+
 #else
-   _eglLog(_EGL_FATAL, "Driver bug: Built without libdrm, yet looking for HW device");
+   _eglLog(_EGL_FATAL,
+           "Driver bug: Built without libdrm, yet looking for HW device");
    dev = NULL;
 #endif
 
 out:
    simple_mtx_unlock(_eglGlobal.Mutex);
    return dev;
+}
+
+#ifdef HAVE_LIBDRM
+drmDevicePtr
+_eglDeviceDrm(_EGLDevice *dev)
+{
+   if (!dev)
+      return NULL;
+
+   return dev->device;
+}
+#endif
+
+_EGLDevice *
+_eglDeviceNext(_EGLDevice *dev)
+{
+   if (!dev)
+      return NULL;
+
+   return dev->Next;
 }
 
 EGLBoolean
@@ -208,31 +261,18 @@ _eglDeviceSupports(_EGLDevice *dev, _EGLDeviceExtension ext)
       return dev->EXT_device_drm;
    case _EGL_DEVICE_DRM_RENDER_NODE:
       return dev->EXT_device_drm_render_node;
+   case _EGL_DEVICE_QUERY_NAME:
+      return dev->EXT_device_query_name;
+   case _EGL_DEVICE_PERSISTENT_ID:
+      return dev->EXT_device_persistent_id;
    default:
       assert(0);
       return EGL_FALSE;
    };
 }
 
-/* Ideally we'll have an extension which passes the render node,
- * instead of the card one + magic.
- *
- * Then we can move this in _eglQueryDeviceStringEXT below. Until then
- * keep it separate.
- */
-const char *
-_eglGetDRMDeviceRenderNode(_EGLDevice *dev)
-{
-#ifdef HAVE_LIBDRM
-   return dev->device->nodes[DRM_NODE_RENDER];
-#else
-   return NULL;
-#endif
-}
-
 EGLBoolean
-_eglQueryDeviceAttribEXT(_EGLDevice *dev, EGLint attribute,
-                         EGLAttrib *value)
+_eglQueryDeviceAttribEXT(_EGLDevice *dev, EGLint attribute, EGLAttrib *value)
 {
    switch (attribute) {
    default:
@@ -241,9 +281,58 @@ _eglQueryDeviceAttribEXT(_EGLDevice *dev, EGLint attribute,
    }
 }
 
+EGLBoolean
+_eglQueryDeviceBinaryEXT(_EGLDevice *dev, EGLint name, EGLint max_size,
+                         void *value, EGLint *size)
+{
+   if (!_eglDeviceSupports(dev, _EGL_DEVICE_DRM) ||
+       !_eglDeviceSupports(dev, _EGL_DEVICE_PERSISTENT_ID) ||
+       !(name == EGL_DEVICE_UUID_EXT || name == EGL_DRIVER_UUID_EXT) ||
+       (value != NULL && max_size < EGL_UUID_SIZE) ||
+       size == NULL) {
+      _eglError(EGL_BAD_ATTRIBUTE, "eglQueryDeviceBinaryEXT");
+      return EGL_FALSE;
+   }
+
+#ifdef HAVE_LIBDRM
+   drmDevicePtr device = _eglDeviceDrm(dev);
+   /* Software device does not have render node. */
+   const char *render_node =
+      _eglDeviceSupports(dev, _EGL_DEVICE_SOFTWARE) ?
+      "" : device->nodes[DRM_NODE_RENDER];
+   if (!_eglDriver.QueryDeviceInfo(render_node, &dev->device_info)) {
+      _eglError(EGL_BAD_DEVICE_EXT, "eglQueryDeviceBinaryEXT");
+      return EGL_FALSE;
+   }
+   if (value && name == EGL_DEVICE_UUID_EXT) {
+      memcpy(value, dev->device_info.device_uuid, EGL_UUID_SIZE);
+   }
+   if (value && name == EGL_DRIVER_UUID_EXT) {
+      memcpy(value, dev->device_info.driver_uuid, EGL_UUID_SIZE);
+   }
+   *size = EGL_UUID_SIZE;
+   return EGL_TRUE;
+#else
+   /* This should never happen: we don't yet support EGL_DEVICE_DRM nor
+    * EGL_DEVICE_PERSISTENT_ID for the software device, and physical devices are
+    * only exposed when libdrm is available. */
+   assert(0);
+   _eglError(EGL_BAD_ATTRIBUTE, "eglQueryDeviceBinaryEXT");
+   return EGL_FALSE;
+#endif
+}
+
 const char *
 _eglQueryDeviceStringEXT(_EGLDevice *dev, EGLint name)
 {
+#ifdef HAVE_LIBDRM
+   drmDevicePtr device = _eglDeviceDrm(dev);
+   /* Software device does not have render node. */
+   const char *render_node =
+      _eglDeviceSupports(dev, _EGL_DEVICE_SOFTWARE) ?
+      "" : device->nodes[DRM_NODE_RENDER];
+#endif
+
    switch (name) {
    case EGL_EXTENSIONS:
       return dev->extensions;
@@ -263,7 +352,57 @@ _eglQueryDeviceStringEXT(_EGLDevice *dev, EGLint name)
       if (!_eglDeviceSupports(dev, _EGL_DEVICE_DRM_RENDER_NODE))
          break;
 #ifdef HAVE_LIBDRM
-      return dev->device ? dev->device->nodes[DRM_NODE_RENDER] : NULL;
+      /* EGLDevice represents a software device, so no render node
+       * should be advertised. */
+      if (_eglDeviceSupports(dev, _EGL_DEVICE_SOFTWARE))
+         return NULL;
+      /* We create EGLDevice's only for render capable devices. */
+      assert(dev->device->available_nodes & (1 << DRM_NODE_RENDER));
+      return dev->device->nodes[DRM_NODE_RENDER];
+#else
+      /* Physical devices are only exposed when libdrm is available. */
+      assert(_eglDeviceSupports(dev, _EGL_DEVICE_SOFTWARE));
+      return NULL;
+#endif
+   /* EGL_EXT_device_query_name */
+   case EGL_VENDOR:
+      if (!_eglDeviceSupports(dev, _EGL_DEVICE_QUERY_NAME))
+         break;
+#ifdef HAVE_LIBDRM
+      if (!_eglDriver.QueryDeviceInfo(render_node, &dev->device_info)) {
+         _eglError(EGL_BAD_DEVICE_EXT, "eglQueryDeviceStringEXT");
+         return NULL;
+      }
+      return dev->device_info.vendor_name;
+#else
+      /* Physical devices are only exposed when libdrm is available. */
+      assert(_eglDeviceSupports(dev, _EGL_DEVICE_SOFTWARE));
+      return NULL;
+#endif
+   case EGL_RENDERER_EXT:
+      if (!_eglDeviceSupports(dev, _EGL_DEVICE_QUERY_NAME))
+         break;
+#ifdef HAVE_LIBDRM
+      if (!_eglDriver.QueryDeviceInfo(render_node, &dev->device_info)) {
+         _eglError(EGL_BAD_DEVICE_EXT, "eglQueryDeviceStringEXT");
+         return NULL;
+      }
+      return dev->device_info.renderer_name;
+#else
+      /* Physical devices are only exposed when libdrm is available. */
+      assert(_eglDeviceSupports(dev, _EGL_DEVICE_SOFTWARE));
+      return NULL;
+#endif
+   /* EGL_EXT_device_persistent_id */
+   case EGL_DRIVER_NAME_EXT:
+      if (!_eglDeviceSupports(dev, _EGL_DEVICE_PERSISTENT_ID))
+         break;
+#ifdef HAVE_LIBDRM
+      if (!_eglDriver.QueryDeviceInfo(render_node, &dev->device_info)) {
+         _eglError(EGL_BAD_DEVICE_EXT, "eglQueryDeviceStringEXT");
+         return NULL;
+      }
+      return dev->device_info.driver_name;
 #else
       /* Physical devices are only exposed when libdrm is available. */
       assert(_eglDeviceSupports(dev, _EGL_DEVICE_SOFTWARE));
@@ -281,8 +420,8 @@ _eglQueryDeviceStringEXT(_EGLDevice *dev, EGLint name)
  *
  * Must be called with the global lock held.
  */
-static int
-_eglRefreshDeviceList(void)
+int
+_eglDeviceRefreshList(void)
 {
    ASSERTED _EGLDevice *dev;
    int count = 0;
@@ -300,10 +439,12 @@ _eglRefreshDeviceList(void)
 
    num_devs = drmGetDevices2(0, devices, ARRAY_SIZE(devices));
    for (int i = 0; i < num_devs; i++) {
-      if (!(devices[i]->available_nodes & (1 << DRM_NODE_RENDER)))
+      if (!(devices[i]->available_nodes & (1 << DRM_NODE_RENDER))) {
+         drmFreeDevice(&devices[i]);
          continue;
+      }
 
-      ret = _eglAddDRMDevice(devices[i], NULL);
+      ret = _eglAddDRMDevice(devices[i]);
 
       /* Device is not added - error or already present */
       if (ret != 0)
@@ -318,11 +459,10 @@ _eglRefreshDeviceList(void)
 }
 
 EGLBoolean
-_eglQueryDevicesEXT(EGLint max_devices,
-                    _EGLDevice **devices,
+_eglQueryDevicesEXT(EGLint max_devices, _EGLDevice **devices,
                     EGLint *num_devices)
 {
-   _EGLDevice *dev, *devs;
+   _EGLDevice *dev, *devs, *swrast;
    int i = 0, num_devs;
 
    if ((devices && max_devices <= 0) || !num_devices)
@@ -330,8 +470,18 @@ _eglQueryDevicesEXT(EGLint max_devices,
 
    simple_mtx_lock(_eglGlobal.Mutex);
 
-   num_devs = _eglRefreshDeviceList();
+   num_devs = _eglDeviceRefreshList();
    devs = _eglGlobal.DeviceList;
+
+#ifdef HAVE_SWRAST
+   swrast = devs;
+#else
+   swrast = NULL;
+   num_devs--;
+#endif
+
+   /* The first device is swrast. Start with the non-swrast device. */
+   devs = devs->Next;
 
    /* bail early if we only care about the count */
    if (!devices) {
@@ -339,23 +489,22 @@ _eglQueryDevicesEXT(EGLint max_devices,
       goto out;
    }
 
-   /* Push the first device (the software one) to the end of the list.
-    * Sending it to the user only if they've requested the full list.
+   *num_devices = MIN2(num_devs, max_devices);
+
+   /* Add non-swrast devices first and add swrast last.
     *
     * By default, the user is likely to pick the first device so having the
     * software (aka least performant) one is not a good idea.
     */
-   *num_devices = MIN2(num_devs, max_devices);
-
-   for (i = 0, dev = devs->Next; dev && i < max_devices; i++) {
+   for (i = 0, dev = devs; dev && i < max_devices; i++) {
       devices[i] = dev;
       dev = dev->Next;
    }
 
-   /* User requested the full device list, add the sofware device. */
-   if (max_devices >= num_devs) {
-      assert(_eglDeviceSupports(devs, _EGL_DEVICE_SOFTWARE));
-      devices[num_devs - 1] = devs;
+   /* User requested the full device list, add the software device. */
+   if (max_devices >= num_devs && swrast) {
+      assert(_eglDeviceSupports(swrast, _EGL_DEVICE_SOFTWARE));
+      devices[num_devs - 1] = swrast;
    }
 
 out:

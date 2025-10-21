@@ -20,6 +20,9 @@ DrvSwapLayerBuffers@8
 DrvValidateVersion@4
 
 ; __cdecl calling convention have no @number suffix
+st_context_flush
+st_context_teximage
+st_screen_destroy
 stw_get_device
 stw_init_screen
 stw_get_current_context
@@ -47,3 +50,6 @@ stw_get_config_xml
 stw_interop_query_device_info
 stw_interop_export_object
 stw_interop_flush_objects
+
+_mesa_glapi_get_proc_address
+_mesa_glapi_get_dispatch

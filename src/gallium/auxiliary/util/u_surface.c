@@ -42,6 +42,7 @@
 #include "util/u_surface.h"
 #include "util/u_pack_color.h"
 #include "util/u_memset.h"
+#include "util/log.h"
 
 /**
  * Initialize a pipe_surface object.  'view' is considered to have
@@ -54,6 +55,7 @@ u_surface_default_template(struct pipe_surface *surf,
    memset(surf, 0, sizeof(*surf));
 
    surf->format = texture->format;
+   surf->texture = (void*)texture;
 }
 
 
@@ -62,13 +64,13 @@ u_surface_default_template(struct pipe_surface *surf,
  * Position and sizes are in pixels.
  */
 void
-util_copy_box(ubyte * dst,
+util_copy_box(uint8_t * dst,
               enum pipe_format format,
-              unsigned dst_stride, unsigned dst_slice_stride,
+              unsigned dst_stride, uint64_t dst_slice_stride,
               unsigned dst_x, unsigned dst_y, unsigned dst_z,
               unsigned width, unsigned height, unsigned depth,
-              const ubyte * src,
-              int src_stride, unsigned src_slice_stride,
+              const uint8_t * src,
+              int src_stride, uint64_t src_slice_stride,
               unsigned src_x, unsigned src_y, unsigned src_z)
 {
    unsigned z;
@@ -91,7 +93,7 @@ util_copy_box(ubyte * dst,
 
 
 void
-util_fill_rect(ubyte * dst,
+util_fill_rect(uint8_t * dst,
                enum pipe_format format,
                unsigned dst_stride,
                unsigned dst_x,
@@ -117,7 +119,7 @@ util_fill_rect(ubyte * dst,
    height = (height + blockheight - 1)/blockheight;
 
    dst += dst_x * blocksize;
-   dst += dst_y * dst_stride;
+   dst += (uint64_t)dst_y * dst_stride;
    width_size = width * blocksize;
 
    switch (blocksize) {
@@ -153,7 +155,7 @@ util_fill_rect(ubyte * dst,
       break;
    default:
       for (i = 0; i < height; i++) {
-         ubyte *row = dst;
+         uint8_t *row = dst;
          for (j = 0; j < width; j++) {
             memcpy(row, uc, blocksize);
             row += blocksize;
@@ -166,10 +168,10 @@ util_fill_rect(ubyte * dst,
 
 
 void
-util_fill_box(ubyte * dst,
+util_fill_box(uint8_t * dst,
               enum pipe_format format,
               unsigned stride,
-              unsigned layer_stride,
+              uintptr_t layer_stride,
               unsigned x,
               unsigned y,
               unsigned z,
@@ -294,8 +296,8 @@ util_resource_copy_region(struct pipe_context *pipe,
                                    src_level,
                                    PIPE_MAP_READ,
                                    &src_box, &src_trans);
-      assert(src_map);
       if (!src_map) {
+         mesa_loge("util_resource_copy_region: mapping src-buffer failed");
          goto no_src_map_buf;
       }
 
@@ -305,8 +307,8 @@ util_resource_copy_region(struct pipe_context *pipe,
                                    PIPE_MAP_WRITE |
                                    PIPE_MAP_DISCARD_RANGE, &dst_box,
                                    &dst_trans);
-      assert(dst_map);
       if (!dst_map) {
+         mesa_loge("util_resource_copy_region: mapping dst-buffer failed");
          goto no_dst_map_buf;
       }
 
@@ -325,8 +327,8 @@ util_resource_copy_region(struct pipe_context *pipe,
                                    src_level,
                                    PIPE_MAP_READ,
                                    &src_box, &src_trans);
-      assert(src_map);
       if (!src_map) {
+         mesa_loge("util_resource_copy_region: mapping src-texture failed");
          goto no_src_map;
       }
 
@@ -336,8 +338,8 @@ util_resource_copy_region(struct pipe_context *pipe,
                                    PIPE_MAP_WRITE |
                                    PIPE_MAP_DISCARD_RANGE, &dst_box,
                                    &dst_trans);
-      assert(dst_map);
       if (!dst_map) {
+         mesa_loge("util_resource_copy_region: mapping dst-texture failed");
          goto no_dst_map;
       }
 
@@ -360,7 +362,7 @@ util_resource_copy_region(struct pipe_context *pipe,
 
 static void
 util_clear_color_texture_helper(struct pipe_transfer *dst_trans,
-                                ubyte *dst_map,
+                                uint8_t *dst_map,
                                 enum pipe_format format,
                                 const union pipe_color_union *color,
                                 unsigned width, unsigned height, unsigned depth)
@@ -386,7 +388,7 @@ util_clear_color_texture(struct pipe_context *pipe,
                          unsigned width, unsigned height, unsigned depth)
 {
    struct pipe_transfer *dst_trans;
-   ubyte *dst_map;
+   uint8_t *dst_map;
 
    dst_map = pipe_texture_map_3d(pipe,
                                   texture,
@@ -424,44 +426,18 @@ util_clear_render_target(struct pipe_context *pipe,
                          unsigned dstx, unsigned dsty,
                          unsigned width, unsigned height)
 {
-   struct pipe_transfer *dst_trans;
-   ubyte *dst_map;
-
    assert(dst->texture);
    if (!dst->texture)
       return;
 
-   if (dst->texture->target == PIPE_BUFFER) {
-      /*
-       * The fill naturally works on the surface format, however
-       * the transfer uses resource format which is just bytes for buffers.
-       */
-      unsigned dx, w;
-      unsigned pixstride = util_format_get_blocksize(dst->format);
-      dx = (dst->u.buf.first_element + dstx) * pixstride;
-      w = width * pixstride;
-      dst_map = pipe_texture_map(pipe,
-                                  dst->texture,
-                                  0, 0,
-                                  PIPE_MAP_WRITE,
-                                  dx, 0, w, 1,
-                                  &dst_trans);
-      if (dst_map) {
-         util_clear_color_texture_helper(dst_trans, dst_map, dst->format,
-                                         color, width, height, 1);
-         pipe->texture_unmap(pipe, dst_trans);
-      }
-   }
-   else {
-      unsigned depth = dst->u.tex.last_layer - dst->u.tex.first_layer + 1;
-      util_clear_color_texture(pipe, dst->texture, dst->format, color,
-                               dst->u.tex.level, dstx, dsty,
-                               dst->u.tex.first_layer, width, height, depth);
-   }
+   unsigned depth = dst->last_layer - dst->first_layer + 1;
+   util_clear_color_texture(pipe, dst->texture, dst->format, color,
+                              dst->level, dstx, dsty,
+                              dst->first_layer, width, height, depth);
 }
 
 static void
-util_fill_zs_rect(ubyte *dst_map,
+util_fill_zs_rect(uint8_t *dst_map,
                   enum pipe_format format,
                   bool need_rmw,
                   unsigned clear_flags,
@@ -475,7 +451,7 @@ util_fill_zs_rect(ubyte *dst_map,
    case 1:
       assert(format == PIPE_FORMAT_S8_UINT);
       if(dst_stride == width)
-         memset(dst_map, (uint8_t) zstencil, height * width);
+         memset(dst_map, (uint8_t) zstencil, (uint64_t)height * width);
       else {
          for (i = 0; i < height; i++) {
             memset(dst_map, (uint8_t) zstencil, width);
@@ -551,7 +527,7 @@ util_fill_zs_rect(ubyte *dst_map,
 }
 
 void
-util_fill_zs_box(ubyte *dst,
+util_fill_zs_box(uint8_t *dst,
                  enum pipe_format format,
                  bool need_rmw,
                  unsigned clear_flags,
@@ -581,13 +557,13 @@ util_clear_depth_stencil_texture(struct pipe_context *pipe,
                                  unsigned width, unsigned height, unsigned depth)
 {
    struct pipe_transfer *dst_trans;
-   ubyte *dst_map;
-   boolean need_rmw = FALSE;
+   uint8_t *dst_map;
+   bool need_rmw = false;
 
    if ((clear_flags & PIPE_CLEAR_DEPTHSTENCIL) &&
        ((clear_flags & PIPE_CLEAR_DEPTHSTENCIL) != PIPE_CLEAR_DEPTHSTENCIL) &&
        util_format_is_depth_and_stencil(format))
-      need_rmw = TRUE;
+      need_rmw = true;
 
    dst_map = pipe_texture_map_3d(pipe,
                                   texture,
@@ -611,15 +587,123 @@ util_clear_depth_stencil_texture(struct pipe_context *pipe,
 }
 
 
+/* Try to clear the texture as a surface, returns true if successful.
+ */
+static bool
+util_clear_texture_as_surface(struct pipe_context *pipe,
+                              struct pipe_resource *res,
+                              unsigned level,
+                              const struct pipe_box *box,
+                              const void *data)
+{
+   struct pipe_surface tmpl;
+
+   u_surface_default_template(&tmpl, res);
+   tmpl.first_layer = box->z;
+   tmpl.last_layer = box->z + box->depth - 1;
+   tmpl.level = level;
+
+   if (util_format_is_depth_or_stencil(res->format)) {
+      if (!pipe->clear_depth_stencil)
+         return false;
+
+      float depth = 0;
+      uint8_t stencil = 0;
+      unsigned clear = 0;
+      const struct util_format_description *desc =
+         util_format_description(tmpl.format);
+
+      if (util_format_has_depth(desc)) {
+         clear |= PIPE_CLEAR_DEPTH;
+         util_format_unpack_z_float(tmpl.format, &depth, data, 1);
+      }
+      if (util_format_has_stencil(desc)) {
+         clear |= PIPE_CLEAR_STENCIL;
+         util_format_unpack_s_8uint(tmpl.format, &stencil, data, 1);
+      }
+      pipe->clear_depth_stencil(pipe, &tmpl, clear, depth, stencil,
+                                box->x, box->y, box->width, box->height,
+                                false);
+   } else {
+      if (!pipe->clear_render_target)
+         return false;
+
+      if (!pipe->screen->is_format_supported(pipe->screen, tmpl.format,
+                  res->target, 0, 0,
+                  PIPE_BIND_RENDER_TARGET)) {
+         tmpl.format = util_format_as_renderable(tmpl.format);
+
+         if (tmpl.format == PIPE_FORMAT_NONE)
+            return false;
+
+         if (!pipe->screen->is_format_supported(pipe->screen, tmpl.format,
+                     res->target, 0, 0,
+                     PIPE_BIND_RENDER_TARGET))
+            return false;
+      }
+
+      union pipe_color_union color;
+      util_format_unpack_rgba(tmpl.format, color.ui, data, 1);
+      pipe->clear_render_target(pipe, &tmpl, &color, box->x, box->y,
+                              box->width, box->height, false);
+   }
+
+   return true;
+}
+
+/* First attempt to clear using HW, fallback to SW if needed.
+ */
 void
-util_clear_texture(struct pipe_context *pipe,
-                   struct pipe_resource *tex,
-                   unsigned level,
-                   const struct pipe_box *box,
-                   const void *data)
+u_default_clear_texture(struct pipe_context *pipe,
+                        struct pipe_resource *tex,
+                        unsigned level,
+                        const struct pipe_box *box,
+                        const void *data)
+{
+   struct pipe_screen *screen = pipe->screen;
+   bool cleared = false;
+   assert(data != NULL);
+
+   bool has_layers = screen->caps.vs_instanceid &&
+                     screen->caps.vs_layer_viewport;
+
+   if (has_layers) {
+      cleared = util_clear_texture_as_surface(pipe, tex, level,
+                                              box, data);
+   } else {
+      struct pipe_box layer = *box;
+      layer.depth = 1;
+      int l;
+      for (l = box->z; l < box->z + box->depth; l++) {
+         layer.z = l;
+         cleared |= util_clear_texture_as_surface(pipe, tex, level,
+                                                  &layer, data);
+         if (!cleared) {
+            /* If one layer is cleared, all layers should also be clearable.
+             * Therefore, if we fail on any later other than the first, it
+             * is a bug somewhere.
+             */
+            assert(l == box->z);
+            break;
+         }
+      }
+   }
+
+   /* Fallback to clearing it in SW if the HW paths failed. */
+   if (!cleared)
+      util_clear_texture_sw(pipe, tex, level, box, data);
+}
+
+void
+util_clear_texture_sw(struct pipe_context *pipe,
+                      struct pipe_resource *tex,
+                      unsigned level,
+                      const struct pipe_box *box,
+                      const void *data)
 {
    const struct util_format_description *desc =
           util_format_description(tex->format);
+   assert(data != NULL);
 
    if (level > tex->last_level)
       return;
@@ -646,10 +730,14 @@ util_clear_texture(struct pipe_context *pipe,
                                        level, box->x, box->y, box->z,
                                        box->width, box->height, box->depth);
    } else {
-      union pipe_color_union color;
-      util_format_unpack_rgba(tex->format, color.ui, data, 1);
+      enum pipe_format format = tex->format;
+      if (util_format_is_int64(desc))
+         format = util_format_get_array(desc->channel[0].type, 32, desc->nr_channels * 2, false, true);
 
-      util_clear_color_texture(pipe, tex, tex->format, &color, level,
+      union pipe_color_union color;
+      util_format_unpack_rgba(format, color.ui, data, 1);
+
+      util_clear_color_texture(pipe, tex, format, &color, level,
                                box->x, box->y, box->z,
                                box->width, box->height, box->depth);
    }
@@ -680,17 +768,17 @@ util_clear_depth_stencil(struct pipe_context *pipe,
       return;
 
    zstencil = util_pack64_z_stencil(dst->format, depth, stencil);
-   max_layer = dst->u.tex.last_layer - dst->u.tex.first_layer;
+   max_layer = dst->last_layer - dst->first_layer;
    util_clear_depth_stencil_texture(pipe, dst->texture, dst->format,
-                                    clear_flags, zstencil, dst->u.tex.level,
-                                    dstx, dsty, dst->u.tex.first_layer,
+                                    clear_flags, zstencil, dst->level,
+                                    dstx, dsty, dst->first_layer,
                                     width, height, max_layer + 1);
 }
 
 
 /* Return if the box is totally inside the resource.
  */
-static boolean
+static bool
 is_box_inside_resource(const struct pipe_resource *res,
                        const struct pipe_box *box,
                        unsigned level)
@@ -778,28 +866,31 @@ util_can_blit_via_copy_region(const struct pipe_blit_info *blit,
    if (tight_format_check) {
       /* no format conversions allowed */
       if (blit->src.format != blit->dst.format) {
-         return FALSE;
+         return false;
       }
    }
    else {
       /* do loose format compatibility checking */
-      if (blit->src.resource->format != blit->src.format ||
-          blit->dst.resource->format != blit->dst.format ||
-          !util_is_format_compatible(src_desc, dst_desc)) {
-         return FALSE;
+      if ((blit->src.format != blit->dst.format ||
+           src_desc != dst_desc) &&
+          (blit->src.resource->format != blit->src.format ||
+           blit->dst.resource->format != blit->dst.format ||
+           !util_is_format_compatible(src_desc, dst_desc))) {
+         return false;
       }
    }
 
    unsigned mask = util_format_get_mask(blit->dst.format);
 
-   /* No masks, no filtering, no scissor, no blending */
+   /* No masks, no filtering, no scissor, no blending, no swizzle */
    if ((blit->mask & mask) != mask ||
        blit->filter != PIPE_TEX_FILTER_NEAREST ||
        blit->scissor_enable ||
+       blit->swizzle_enable ||
        blit->num_window_rectangles > 0 ||
        blit->alpha_blend ||
        (blit->render_condition_enable && render_condition_bound)) {
-      return FALSE;
+      return false;
    }
 
    /* Only the src box can have negative dims for flipping */
@@ -811,7 +902,7 @@ util_can_blit_via_copy_region(const struct pipe_blit_info *blit,
    if (blit->src.box.width != blit->dst.box.width ||
        blit->src.box.height != blit->dst.box.height ||
        blit->src.box.depth != blit->dst.box.depth) {
-      return FALSE;
+      return false;
    }
 
    /* No out-of-bounds access. */
@@ -819,16 +910,16 @@ util_can_blit_via_copy_region(const struct pipe_blit_info *blit,
                                blit->src.level) ||
        !is_box_inside_resource(blit->dst.resource, &blit->dst.box,
                                blit->dst.level)) {
-      return FALSE;
+      return false;
    }
 
    /* Sample counts must match. */
    if (get_sample_count(blit->src.resource) !=
        get_sample_count(blit->dst.resource)) {
-      return FALSE;
+      return false;
    }
 
-   return TRUE;
+   return true;
 }
 
 
@@ -846,15 +937,15 @@ util_try_blit_via_copy_region(struct pipe_context *ctx,
                               const struct pipe_blit_info *blit,
                               bool render_condition_bound)
 {
-   if (util_can_blit_via_copy_region(blit, FALSE, render_condition_bound)) {
+   if (util_can_blit_via_copy_region(blit, false, render_condition_bound)) {
       ctx->resource_copy_region(ctx, blit->dst.resource, blit->dst.level,
                                 blit->dst.box.x, blit->dst.box.y,
                                 blit->dst.box.z,
                                 blit->src.resource, blit->src.level,
                                 &blit->src.box);
-      return TRUE;
+      return true;
    }
    else {
-      return FALSE;
+      return false;
    }
 }

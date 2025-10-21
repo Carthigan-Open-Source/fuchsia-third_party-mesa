@@ -26,8 +26,6 @@
 
 #include "etnaviv_texture.h"
 
-#include "hw/common.xml.h"
-
 #include "etnaviv_clear_blit.h"
 #include "etnaviv_context.h"
 #include "etnaviv_emit.h"
@@ -35,6 +33,7 @@
 #include "etnaviv_texture_desc.h"
 #include "etnaviv_texture_state.h"
 #include "etnaviv_translate.h"
+#include "etnaviv_yuv.h"
 #include "util/u_inlines.h"
 #include "util/u_memory.h"
 
@@ -92,10 +91,11 @@ etna_configure_sampler_ts(struct etna_sampler_ts *sts, struct pipe_sampler_view 
    struct etna_resource *rsc = etna_resource(pview->texture);
    struct etna_resource_level *lev = &rsc->levels[0];
 
-   if (lev->clear_value != sts->TS_SAMPLER_CLEAR_VALUE)
+   if ((lev->clear_value & 0xffffffff) != sts->TS_SAMPLER_CLEAR_VALUE ||
+       (lev->clear_value >> 32) != sts->TS_SAMPLER_CLEAR_VALUE2)
       dirty = true;
 
-   assert(rsc->ts_bo && lev->ts_valid);
+   assert(rsc->ts_bo && etna_resource_level_ts_valid(lev));
 
    sts->mode = lev->ts_mode;
    sts->comp = lev->ts_compress_fmt >= 0;
@@ -124,8 +124,12 @@ etna_can_use_sampler_ts(struct pipe_sampler_view *view, int num)
 
    /* Sampler TS can be used under the following conditions: */
 
+   /* The resource TS is valid for level 0. */
+   if (!etna_resource_level_ts_valid(&rsc->levels[0]))
+      return false;
+
    /* The hardware supports it. */
-   if (!VIV_FEATURE(screen, chipMinorFeatures2, TEXTURE_TILED_READ))
+   if (!VIV_FEATURE(screen, ETNA_FEATURE_TEXTURE_TILED_READ))
       return false;
 
    /* The sampler view will be bound to sampler < VIVS_TS_SAMPLER__LEN.
@@ -149,10 +153,6 @@ etna_can_use_sampler_ts(struct pipe_sampler_view *view, int num)
        MIN2(view->u.tex.last_level, rsc->base.last_level) != 0)
       return false;
 
-   /* The resource TS is valid for level 0. */
-   if (!rsc->levels[0].ts_valid)
-      return false;
-
    return true;
 }
 
@@ -164,6 +164,14 @@ etna_update_sampler_source(struct pipe_sampler_view *view, int num)
    struct etna_context *ctx = etna_context(view->context);
    bool enable_sampler_ts = false;
 
+   if (base->shared && !_mesa_set_search(ctx->updated_resources, view->texture)) {
+      for (int i = view->u.tex.first_level; i <= view->u.tex.last_level; i++)
+         etna_resource_level_mark_changed(&base->levels[i]);
+
+      pipe_reference(NULL, &view->texture->reference);
+      _mesa_set_add(ctx->updated_resources, view->texture);
+   }
+
    if (base->render && etna_resource_newer(etna_resource(base->render), base))
       from = etna_resource(base->render);
 
@@ -171,27 +179,23 @@ etna_update_sampler_source(struct pipe_sampler_view *view, int num)
       to = etna_resource(base->texture);
 
    if ((to != from) && etna_resource_older(to, from)) {
-      etna_copy_resource(view->context, &to->base, &from->base, 0,
-                         view->texture->last_level);
-      to->seqno = from->seqno;
+      etna_copy_resource(view->context, &to->base, &from->base,
+                         view->u.tex.first_level,
+                         MIN2(view->texture->last_level, view->u.tex.last_level));
       ctx->dirty |= ETNA_DIRTY_TEXTURE_CACHES;
-   } else if ((to == from) && etna_resource_needs_flush(to)) {
-      if (ctx->ts_for_sampler_view && etna_can_use_sampler_ts(view, num)) {
+   } else if (to == from) {
+      if (etna_can_use_sampler_ts(view, num)) {
          enable_sampler_ts = true;
-         /* Do not set flush_seqno because the resolve-to-self was bypassed */
-      } else {
+      } else if (etna_resource_needs_flush(to)) {
          /* Resolve TS if needed */
-         etna_copy_resource(view->context, &to->base, &from->base, 0,
-                            view->texture->last_level);
-         to->flush_seqno = from->seqno;
+         etna_copy_resource(view->context, &to->base, &from->base,
+                            view->u.tex.first_level,
+                            MIN2(view->texture->last_level, view->u.tex.last_level));
          ctx->dirty |= ETNA_DIRTY_TEXTURE_CACHES;
       }
-  } else if ((to == from) && (to->flush_seqno < from->seqno)) {
-      to->flush_seqno = from->seqno;
-      ctx->dirty |= ETNA_DIRTY_TEXTURE_CACHES;
    }
-   if (ctx->ts_for_sampler_view &&
-       etna_configure_sampler_ts(ctx->ts_for_sampler_view(view), view, enable_sampler_ts)) {
+
+   if (etna_configure_sampler_ts(ctx->ts_for_sampler_view(view), view, enable_sampler_ts)) {
       ctx->dirty |= ETNA_DIRTY_SAMPLER_VIEWS | ETNA_DIRTY_TEXTURE_CACHES;
       ctx->dirty_sampler_views |= (1 << num);
    }
@@ -200,16 +204,19 @@ etna_update_sampler_source(struct pipe_sampler_view *view, int num)
 static bool
 etna_resource_sampler_compatible(struct etna_resource *res)
 {
+   if (etna_format_needs_yuv_tiler(res->base.format))
+      return false;
+
    if (util_format_is_compressed(res->base.format))
       return true;
 
    struct etna_screen *screen = etna_screen(res->base.screen);
    /* This GPU supports texturing from supertiled textures? */
-   if (res->layout == ETNA_LAYOUT_SUPER_TILED && VIV_FEATURE(screen, chipMinorFeatures2, SUPERTILED_TEXTURE))
+   if (res->layout == ETNA_LAYOUT_SUPER_TILED && VIV_FEATURE(screen, ETNA_FEATURE_SUPERTILED_TEXTURE))
       return true;
 
    /* This GPU supports texturing from linear textures? */
-   if (res->layout == ETNA_LAYOUT_LINEAR && VIV_FEATURE(screen, chipMinorFeatures1, LINEAR_TEXTURE_SUPPORT))
+   if (res->layout == ETNA_LAYOUT_LINEAR && VIV_FEATURE(screen, ETNA_FEATURE_LINEAR_TEXTURE_SUPPORT))
       return true;
 
    /* Otherwise, only support tiled layouts */
@@ -217,7 +224,7 @@ etna_resource_sampler_compatible(struct etna_resource *res)
       return false;
 
    /* If we have HALIGN support, we can allow for the RS padding */
-   if (VIV_FEATURE(screen, chipMinorFeatures1, TEXTURE_HALIGN))
+   if (VIV_FEATURE(screen, ETNA_FEATURE_TEXTURE_HALIGN))
       return true;
 
    /* Non-HALIGN GPUs only accept 4x4 tile-aligned textures */
@@ -231,6 +238,7 @@ struct etna_resource *
 etna_texture_handle_incompatible(struct pipe_context *pctx, struct pipe_resource *prsc)
 {
    struct etna_resource *res = etna_resource(prsc);
+
    if (!etna_resource_sampler_compatible(res)) {
       /* The original resource is not compatible with the sampler.
        * Allocate an appropriately tiled texture. */
@@ -239,6 +247,12 @@ etna_texture_handle_incompatible(struct pipe_context *pctx, struct pipe_resource
 
          templat.bind &= ~(PIPE_BIND_DEPTH_STENCIL | PIPE_BIND_RENDER_TARGET |
                            PIPE_BIND_BLENDABLE);
+
+         if (util_format_is_yuv(prsc->format)) {
+            templat.format = PIPE_FORMAT_YUYV;
+            templat.next = NULL;
+         }
+
          res->texture =
             etna_resource_alloc(pctx->screen, ETNA_LAYOUT_TILED,
                                 DRM_FORMAT_MOD_LINEAR, &templat);
@@ -254,7 +268,7 @@ etna_texture_handle_incompatible(struct pipe_context *pctx, struct pipe_resource
 
 static void
 set_sampler_views(struct etna_context *ctx, unsigned start, unsigned end,
-                  unsigned nr, bool take_ownership, struct pipe_sampler_view **views)
+                  unsigned nr, struct pipe_sampler_view **views)
 {
    unsigned i, j;
    uint32_t mask = 1 << start;
@@ -263,12 +277,7 @@ set_sampler_views(struct etna_context *ctx, unsigned start, unsigned end,
    for (i = start, j = 0; j < nr; i++, j++, mask <<= 1) {
       struct pipe_sampler_view *view = views ? views[j] : NULL;
 
-      if (take_ownership) {
-         pipe_sampler_view_reference(&ctx->sampler_view[i], NULL);
-         ctx->sampler_view[i] = view;
-      } else {
-         pipe_sampler_view_reference(&ctx->sampler_view[i], view);
-      }
+      pipe_sampler_view_reference(&ctx->sampler_view[i], view);
       if (view) {
          ctx->active_sampler_views |= mask;
          ctx->dirty_sampler_views |= mask;
@@ -287,35 +296,32 @@ set_sampler_views(struct etna_context *ctx, unsigned start, unsigned end,
 
 static inline void
 etna_fragtex_set_sampler_views(struct etna_context *ctx, unsigned nr,
-                               bool take_ownership,
                                struct pipe_sampler_view **views)
 {
    struct etna_screen *screen = ctx->screen;
    unsigned start = 0;
    unsigned end = start + screen->specs.fragment_sampler_count;
 
-   set_sampler_views(ctx, start, end, nr, take_ownership, views);
+   set_sampler_views(ctx, start, end, nr, views);
    ctx->num_fragment_sampler_views = nr;
 }
 
 
 static inline void
 etna_vertex_set_sampler_views(struct etna_context *ctx, unsigned nr,
-                              bool take_ownership,
                               struct pipe_sampler_view **views)
 {
    struct etna_screen *screen = ctx->screen;
    unsigned start = screen->specs.vertex_sampler_offset;
    unsigned end = start + screen->specs.vertex_sampler_count;
 
-   set_sampler_views(ctx, start, end, nr, take_ownership, views);
+   set_sampler_views(ctx, start, end, nr, views);
 }
 
 static void
 etna_set_sampler_views(struct pipe_context *pctx, enum pipe_shader_type shader,
                        unsigned start_slot, unsigned num_views,
                        unsigned unbind_num_trailing_slots,
-                       bool take_ownership,
                        struct pipe_sampler_view **views)
 {
    struct etna_context *ctx = etna_context(pctx);
@@ -325,10 +331,10 @@ etna_set_sampler_views(struct pipe_context *pctx, enum pipe_shader_type shader,
 
    switch (shader) {
    case PIPE_SHADER_FRAGMENT:
-      etna_fragtex_set_sampler_views(ctx, num_views, take_ownership, views);
+      etna_fragtex_set_sampler_views(ctx, num_views, views);
       break;
    case PIPE_SHADER_VERTEX:
-      etna_vertex_set_sampler_views(ctx, num_views, take_ownership, views);
+      etna_vertex_set_sampler_views(ctx, num_views, views);
       break;
    default:;
    }
@@ -338,9 +344,13 @@ static void
 etna_texture_barrier(struct pipe_context *pctx, unsigned flags)
 {
    struct etna_context *ctx = etna_context(pctx);
-   /* clear color and texture cache to make sure that texture unit reads
-    * what has been written */
-   etna_set_state(ctx->stream, VIVS_GL_FLUSH_CACHE, VIVS_GL_FLUSH_CACHE_COLOR | VIVS_GL_FLUSH_CACHE_TEXTURE);
+
+   etna_set_state(ctx->stream, VIVS_GL_FLUSH_CACHE,
+                  VIVS_GL_FLUSH_CACHE_COLOR | VIVS_GL_FLUSH_CACHE_DEPTH |
+                  VIVS_GL_FLUSH_CACHE_TEXTURE);
+   etna_set_state(ctx->stream, VIVS_GL_FLUSH_CACHE,
+                  VIVS_GL_FLUSH_CACHE_TEXTUREVS);
+   etna_stall(ctx->stream, SYNC_RECIPIENT_RA, SYNC_RECIPIENT_PE);
 }
 
 uint32_t
@@ -359,7 +369,7 @@ etna_texture_init(struct pipe_context *pctx)
    pctx->set_sampler_views = etna_set_sampler_views;
    pctx->texture_barrier = etna_texture_barrier;
 
-   if (screen->specs.halti >= 5) {
+   if (screen->info->halti >= 5 && !DBG_ENABLED(ETNA_DBG_NO_TEXDESC)) {
       u_suballocator_init(&ctx->tex_desc_allocator, pctx, 4096, 0,
                           PIPE_USAGE_IMMUTABLE, 0, true);
       etna_texture_desc_init(pctx);
@@ -374,6 +384,6 @@ etna_texture_fini(struct pipe_context *pctx)
    struct etna_context *ctx = etna_context(pctx);
    struct etna_screen *screen = ctx->screen;
 
-   if (screen->specs.halti >= 5)
+   if (screen->info->halti >= 5 && !DBG_ENABLED(ETNA_DBG_NO_TEXDESC))
       u_suballocator_destroy(&ctx->tex_desc_allocator);
 }

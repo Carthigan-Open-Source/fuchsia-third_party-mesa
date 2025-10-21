@@ -23,7 +23,7 @@
  */
 
 
-#include "main/glheader.h"
+#include "util/glheader.h"
 #include "main/context.h"
 #include "main/macros.h"
 #include "main/multisample.h"
@@ -36,7 +36,7 @@
 
 #include "state_tracker/st_context.h"
 #include "state_tracker/st_format.h"
-#include "state_tracker/st_context.h"
+#include "state_tracker/st_util.h"
 
 /**
  * Called via glSampleCoverageARB
@@ -89,7 +89,7 @@ get_sample_position(struct gl_context *ctx,
 {
    struct st_context *st = st_context(ctx);
 
-   st_validate_state(st, ST_PIPELINE_UPDATE_FRAMEBUFFER);
+   st_validate_state(st, ST_PIPELINE_UPDATE_FB_STATE_MASK);
 
    if (ctx->pipe->get_sample_position)
       ctx->pipe->get_sample_position(ctx->pipe,
@@ -231,8 +231,7 @@ _mesa_MinSampleShading(GLclampf value)
  */
 GLenum
 _mesa_check_sample_count(struct gl_context *ctx, GLenum target,
-                         GLenum internalFormat, GLsizei samples,
-                         GLsizei storageSamples)
+                         GLenum internalFormat, GLsizei samples)
 {
    /* Section 4.4 (Framebuffer objects), page 198 of the OpenGL ES 3.0.0
     * specification says:
@@ -242,62 +241,10 @@ _mesa_check_sample_count(struct gl_context *ctx, GLenum target,
     *
     * This restriction is relaxed for OpenGL ES 3.1.
     */
-   if ((ctx->API == API_OPENGLES2 && ctx->Version == 30) &&
+   if ((_mesa_is_gles2(ctx) && ctx->Version == 30) &&
        _mesa_is_enum_format_integer(internalFormat)
        && samples > 0) {
       return GL_INVALID_OPERATION;
-   }
-
-   if (ctx->Extensions.AMD_framebuffer_multisample_advanced &&
-       target == GL_RENDERBUFFER) {
-      if (!_mesa_is_depth_or_stencil_format(internalFormat)) {
-         /* From the AMD_framebuffer_multisample_advanced spec:
-          *
-          *    "An INVALID_OPERATION error is generated if <internalformat>
-          *     is a color format and <storageSamples> is greater than
-          *     the implementation-dependent limit MAX_COLOR_FRAMEBUFFER_-
-          *     STORAGE_SAMPLES_AMD."
-          */
-         if (samples > ctx->Const.MaxColorFramebufferSamples)
-            return GL_INVALID_OPERATION;
-
-         /* From the AMD_framebuffer_multisample_advanced spec:
-          *
-          *    "An INVALID_OPERATION error is generated if <internalformat>
-          *     is a color format and <storageSamples> is greater than
-          *     the implementation-dependent limit MAX_COLOR_FRAMEBUFFER_-
-          *     STORAGE_SAMPLES_AMD."
-          */
-         if (storageSamples > ctx->Const.MaxColorFramebufferStorageSamples)
-            return GL_INVALID_OPERATION;
-
-         /* From the AMD_framebuffer_multisample_advanced spec:
-          *
-          *    "An INVALID_OPERATION error is generated if <storageSamples> is
-          *     greater than <samples>."
-          */
-         if (storageSamples > samples)
-            return GL_INVALID_OPERATION;
-
-         /* Color renderbuffer sample counts are now fully validated
-          * according to AMD_framebuffer_multisample_advanced.
-          */
-         return GL_NO_ERROR;
-      } else {
-         /* From the AMD_framebuffer_multisample_advanced spec:
-          *
-          *    "An INVALID_OPERATION error is generated if <internalformat> is
-          *     a depth or stencil format and <storageSamples> is not equal to
-          *     <samples>."
-          */
-         if (storageSamples != samples)
-            return GL_INVALID_OPERATION;
-      }
-   } else {
-      /* If the extension is unsupported, it's not possible to set
-       * storageSamples differently.
-       */
-      assert(samples == storageSamples);
    }
 
    /* If ARB_internalformat_query is supported, then treat its highest
@@ -306,11 +253,11 @@ _mesa_check_sample_count(struct gl_context *ctx, GLenum target,
     *
     * From the ARB_internalformat_query spec:
     *
-    * "If <samples is greater than the maximum number of samples supported
+    * "If <samples> is greater than the maximum number of samples supported
     * for <internalformat> then the error INVALID_OPERATION is generated."
     */
-   if (ctx->Extensions.ARB_internalformat_query) {
-      GLint buffer[16] = {-1};
+   if (_mesa_has_internalformat_query(ctx)) {
+      GLint buffer[MAX_SAMPLES] = {-1};
       GLint limit;
 
       st_QueryInternalFormat(ctx, target, internalFormat,
@@ -374,6 +321,67 @@ _mesa_check_sample_count(struct gl_context *ctx, GLenum target,
       ? GL_INVALID_VALUE : GL_NO_ERROR;
 }
 
+/**
+ * Helper for checking a requested sample count against the limit
+ * for a particular (target, internalFormat) pair. The limit imposed,
+ * and the error generated, both depend on which extensions are supported.
+ *
+ * Returns a GL error enum, or GL_NO_ERROR if the requested sample count is
+ * acceptable.
+ */
+GLenum
+_mesa_check_storage_sample_count(struct gl_context *ctx, GLenum internalFormat,
+                                 GLsizei samples, GLsizei storageSamples)
+{
+   assert(_mesa_has_AMD_framebuffer_multisample_advanced(ctx));
+
+   if (!_mesa_is_depth_or_stencil_format(internalFormat)) {
+      /* From the AMD_framebuffer_multisample_advanced spec:
+      *
+      *    "An INVALID_OPERATION error is generated if <internalformat>
+      *     is a color format and <storageSamples> is greater than
+      *     the implementation-dependent limit MAX_COLOR_FRAMEBUFFER_-
+      *     STORAGE_SAMPLES_AMD."
+      */
+      if (samples > ctx->Const.MaxColorFramebufferSamples)
+         return GL_INVALID_OPERATION;
+
+      /* From the AMD_framebuffer_multisample_advanced spec:
+      *
+      *    "An INVALID_OPERATION error is generated if <internalformat>
+      *     is a color format and <storageSamples> is greater than
+      *     the implementation-dependent limit MAX_COLOR_FRAMEBUFFER_-
+      *     STORAGE_SAMPLES_AMD."
+      */
+      if (storageSamples > ctx->Const.MaxColorFramebufferStorageSamples)
+         return GL_INVALID_OPERATION;
+
+      /* From the AMD_framebuffer_multisample_advanced spec:
+      *
+      *    "An INVALID_OPERATION error is generated if <storageSamples> is
+      *     greater than <samples>."
+      */
+      if (storageSamples > samples)
+         return GL_INVALID_OPERATION;
+
+      /* Color renderbuffer sample counts are now fully validated
+      * according to AMD_framebuffer_multisample_advanced.
+      */
+      return GL_NO_ERROR;
+   } else {
+      /* From the AMD_framebuffer_multisample_advanced spec:
+      *
+      *    "An INVALID_OPERATION error is generated if <internalformat> is
+      *     a depth or stencil format and <storageSamples> is not equal to
+      *     <samples>."
+      */
+      if (storageSamples != samples)
+         return GL_INVALID_OPERATION;
+   }
+
+   return GL_NO_ERROR;
+}
+
 void GLAPIENTRY
 _mesa_AlphaToCoverageDitherControlNV_no_error(GLenum mode)
 {
@@ -409,7 +417,7 @@ _mesa_GetProgrammableSampleCaps(struct gl_context *ctx, const struct gl_framebuf
    struct st_context *st = st_context(ctx);
    struct pipe_screen *screen = ctx->pipe->screen;
 
-   st_validate_state(st, ST_PIPELINE_UPDATE_FRAMEBUFFER);
+   st_validate_state(st, ST_PIPELINE_UPDATE_FB_STATE_MASK);
 
    *outBits = 4;
    *outWidth = 1;

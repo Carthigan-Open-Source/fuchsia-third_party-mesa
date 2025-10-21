@@ -39,20 +39,20 @@ get_texture_type_for_image(const struct glsl_type *type)
                             glsl_get_sampler_result_type(type));
 }
 
-static void
-replace_image_type_with_sampler(nir_deref_instr *deref)
+static bool
+replace_image_type_with_texture(nir_deref_instr *deref)
 {
    const struct glsl_type *type = deref->type;
 
    /* If we've already chased up the deref chain this far from a different intrinsic, we're done */
-   if (glsl_type_is_texture(glsl_without_array(type)))
-      return;
+   if (!glsl_type_is_image(glsl_without_array(type)))
+      return false;
 
    deref->type = get_texture_type_for_image(type);
    deref->modes = nir_var_uniform;
    if (deref->deref_type == nir_deref_type_var) {
       type = deref->var->type;
-      if (!glsl_type_is_texture(glsl_without_array(type))) {
+      if (glsl_type_is_image(glsl_without_array(type))) {
          deref->var->type = get_texture_type_for_image(type);
          deref->var->data.mode = nir_var_uniform;
          memset(&deref->var->data.sampler, 0, sizeof(deref->var->data.sampler));
@@ -60,8 +60,10 @@ replace_image_type_with_sampler(nir_deref_instr *deref)
    } else {
       nir_deref_instr *parent = nir_deref_instr_parent(deref);
       if (parent)
-         replace_image_type_with_sampler(parent);
+         replace_image_type_with_texture(parent);
    }
+
+   return true;
 }
 
 struct readonly_image_lower_options {
@@ -69,16 +71,13 @@ struct readonly_image_lower_options {
 };
 
 static bool
-lower_readonly_image_instr(nir_builder *b, nir_instr *instr, void *context)
+lower_readonly_image_instr_intrinsic(nir_builder *b, nir_intrinsic_instr *intrin,
+                                     const struct readonly_image_lower_options *options)
 {
-   struct readonly_image_lower_options *options = (struct readonly_image_lower_options *)context;
-
-   if (instr->type != nir_instr_type_intrinsic)
-      return false;
-
-   nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
    if (intrin->intrinsic != nir_intrinsic_image_deref_load &&
-       intrin->intrinsic != nir_intrinsic_image_deref_size)
+       intrin->intrinsic != nir_intrinsic_image_deref_size &&
+       intrin->intrinsic != nir_intrinsic_image_deref_levels &&
+       intrin->intrinsic != nir_intrinsic_image_deref_samples)
       return false;
 
    nir_deref_instr *deref = nir_src_as_deref(intrin->src[0]);
@@ -105,12 +104,25 @@ lower_readonly_image_instr(nir_builder *b, nir_instr *instr, void *context)
    nir_texop texop;
    switch (intrin->intrinsic) {
    case nir_intrinsic_image_deref_load:
-      texop = nir_texop_txf;
-      num_srcs = 3;
+      if (nir_intrinsic_image_dim(intrin) == GLSL_SAMPLER_DIM_MS) {
+         texop = nir_texop_txf_ms;
+         num_srcs = 4;
+      } else {
+         texop = nir_texop_txf;
+         num_srcs = 3;
+      }
       break;
    case nir_intrinsic_image_deref_size:
       texop = nir_texop_txs;
       num_srcs = 2;
+      break;
+   case nir_intrinsic_image_deref_levels:
+      texop = nir_texop_query_levels;
+      num_srcs = 1;
+      break;
+   case nir_intrinsic_image_deref_samples:
+      texop = nir_texop_texture_samples;
+      num_srcs = 1;
       break;
    default:
       unreachable("Unsupported intrinsic");
@@ -130,48 +142,55 @@ lower_readonly_image_instr(nir_builder *b, nir_instr *instr, void *context)
    if (glsl_sampler_type_is_array(deref->type))
       coord_components++;
 
-   tex->src[0].src_type = nir_tex_src_texture_deref;
-   tex->src[0].src = nir_src_for_ssa(&deref->dest.ssa);
+   tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_texture_deref,
+                                     &deref->def);
 
    if (options->per_variable) {
       assert(nir_deref_instr_get_variable(deref));
-      replace_image_type_with_sampler(deref);
+      replace_image_type_with_texture(deref);
    }
 
    switch (intrin->intrinsic) {
    case nir_intrinsic_image_deref_load: {
-      assert(intrin->src[1].is_ssa);
-      nir_ssa_def *coord =
+      nir_def *coord =
          nir_trim_vector(b, intrin->src[1].ssa, coord_components);
-      tex->src[1].src_type = nir_tex_src_coord;
-      tex->src[1].src = nir_src_for_ssa(coord);
+      tex->src[1] = nir_tex_src_for_ssa(nir_tex_src_coord, coord);
       tex->coord_components = coord_components;
 
-      assert(intrin->src[3].is_ssa);
-      nir_ssa_def *lod = intrin->src[3].ssa;
-      tex->src[2].src_type = nir_tex_src_lod;
-      tex->src[2].src = nir_src_for_ssa(lod);
+      nir_def *lod = intrin->src[3].ssa;
+      tex->src[2] = nir_tex_src_for_ssa(nir_tex_src_lod, lod);
 
-      assert(num_srcs == 3);
+      if (texop == nir_texop_txf_ms) {
+         assert(num_srcs == 4);
+         nir_def *ms_index = intrin->src[2].ssa;
+         tex->src[3] = nir_tex_src_for_ssa(nir_tex_src_ms_index, ms_index);
+      } else {
+         assert(num_srcs == 3);
+      }
 
       tex->dest_type = nir_intrinsic_dest_type(intrin);
-      nir_ssa_dest_init(&tex->instr, &tex->dest, 4, 32, NULL);
+      unsigned bit_size = nir_alu_type_get_type_size(tex->dest_type);
+      nir_def_init(&tex->instr, &tex->def, 4, bit_size);
       break;
    }
 
    case nir_intrinsic_image_deref_size: {
-      assert(intrin->src[1].is_ssa);
-      nir_ssa_def *lod = intrin->src[1].ssa;
-      tex->src[1].src_type = nir_tex_src_lod;
-      tex->src[1].src = nir_src_for_ssa(lod);
+      nir_def *lod = intrin->src[1].ssa;
+      tex->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, lod);
 
       assert(num_srcs == 2);
 
       tex->dest_type = nir_type_uint32;
-      nir_ssa_dest_init(&tex->instr, &tex->dest,
-                        coord_components, 32, NULL);
+      nir_def_init(&tex->instr, &tex->def, coord_components, 32);
       break;
    }
+
+   case nir_intrinsic_image_deref_levels:
+   case nir_intrinsic_image_deref_samples:
+      assert(num_srcs == 1);
+      tex->dest_type = nir_type_uint32;
+      nir_def_init(&tex->instr, &tex->def, 1, 32);
+      break;
 
    default:
       unreachable("Unsupported intrinsic");
@@ -179,13 +198,44 @@ lower_readonly_image_instr(nir_builder *b, nir_instr *instr, void *context)
 
    nir_builder_instr_insert(b, &tex->instr);
 
-   nir_ssa_def *res = nir_trim_vector(b, &tex->dest.ssa,
-                                      intrin->dest.ssa.num_components);
+   nir_def *res = nir_trim_vector(b, &tex->def,
+                                  intrin->def.num_components);
 
-   nir_ssa_def_rewrite_uses(&intrin->dest.ssa, res);
-   nir_instr_remove(&intrin->instr);
+   nir_def_replace(&intrin->def, res);
 
    return true;
+}
+
+static bool
+lower_readonly_image_instr_tex(nir_builder *b, nir_tex_instr *tex,
+                               const struct readonly_image_lower_options *options)
+{
+   int deref_idx = nir_tex_instr_src_index(tex, nir_tex_src_texture_deref);
+   if (deref_idx == -1)
+      return false;
+
+   nir_deref_instr *deref = nir_src_as_deref(tex->src[deref_idx].src);
+   if (options->per_variable) {
+      assert(nir_deref_instr_get_variable(deref));
+      return replace_image_type_with_texture(deref);
+   }
+
+   return false;
+}
+
+static bool
+lower_readonly_image_instr(nir_builder *b, nir_instr *instr, void *context)
+{
+   struct readonly_image_lower_options *options = (struct readonly_image_lower_options *)context;
+
+   switch (instr->type) {
+   case nir_instr_type_intrinsic:
+      return lower_readonly_image_instr_intrinsic(b, nir_instr_as_intrinsic(instr), options);
+   case nir_instr_type_tex:
+      return lower_readonly_image_instr_tex(b, nir_instr_as_tex(instr), options);
+   default:
+      return false;
+   }
 }
 
 /** Lowers image ops to texture ops for read-only images
@@ -201,11 +251,8 @@ lower_readonly_image_instr(nir_builder *b, nir_instr *instr, void *context)
 bool
 nir_lower_readonly_images_to_tex(nir_shader *shader, bool per_variable)
 {
-   assert(shader->info.stage != MESA_SHADER_KERNEL || !per_variable);
-
    struct readonly_image_lower_options options = { per_variable };
    return nir_shader_instructions_pass(shader, lower_readonly_image_instr,
-                                       nir_metadata_block_index |
-                                       nir_metadata_dominance,
+                                       nir_metadata_control_flow,
                                        &options);
 }

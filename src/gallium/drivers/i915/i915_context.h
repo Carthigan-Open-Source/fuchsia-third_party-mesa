@@ -32,6 +32,7 @@
 #include "pipe/p_defines.h"
 #include "pipe/p_state.h"
 
+#include "draw/draw_private.h"
 #include "draw/draw_vertex.h"
 
 #include "tgsi/tgsi_scan.h"
@@ -39,6 +40,7 @@
 #include "util/log.h"
 #include "util/slab.h"
 #include "util/u_blitter.h"
+#include "util/u_framebuffer.h"
 #include "i915_reg.h"
 
 struct i915_winsys;
@@ -120,7 +122,7 @@ struct i915_fragment_shader {
     * slot of the user's constant buffer. (set by pipe->set_constant_buffer())
     * Else, the bitmask indicates which components are occupied by immediates.
     */
-   ubyte constant_flags[I915_MAX_CONSTANT];
+   uint8_t constant_flags[I915_MAX_CONSTANT];
 
    /**
     * The mapping between TGSI inputs and hw texture coords.
@@ -132,6 +134,12 @@ struct i915_fragment_shader {
    } texcoords[I915_TEX_UNITS];
 
    bool reads_pntc;
+
+   /* Set if the shader is an internal (blit, etc.) shader that shouldn't debug
+    * log by default. */
+   bool internal;
+
+   char *error; /* Any error message from compiling this shader (or NULL) */
 };
 
 struct i915_cache_context;
@@ -155,7 +163,10 @@ struct i915_state {
    unsigned texbuffer[I915_TEX_UNITS][3];
 
    /** Describes the current hardware vertex layout */
-   struct vertex_info vertex_info;
+   struct i915_vertex_info {
+      struct vertex_info draw; /** vertex_info from draw_module */
+      uint32_t hwfmt[4];       /** Hardware format info */
+   } vertex_info;
 
    /* static state (dst/depth buffer state) */
    struct i915_winsys_buffer *cbuf_bo;
@@ -165,6 +176,7 @@ struct i915_state {
    unsigned dst_buf_vars;
    uint32_t draw_offset;
    uint32_t draw_size;
+   unsigned cbuf_offset;
 
    /* Reswizzle for OC writes in PIXEL_SHADER_PROGRAM, or 0 if unnecessary. */
    uint32_t fixup_swizzle;
@@ -262,13 +274,12 @@ struct i915_context {
    void *vs;
 
    struct i915_velems_state *velems;
-   unsigned nr_vertex_buffers;
-   struct pipe_vertex_buffer vertex_buffers[PIPE_MAX_ATTRIBS];
 
    struct pipe_blend_color blend_color;
    struct pipe_stencil_ref stencil_ref;
    struct pipe_clip_state clip;
    struct pipe_resource *constants[PIPE_SHADER_TYPES];
+   PIPE_FB_SURFACES; //STOP USING THIS
    struct pipe_framebuffer_state framebuffer;
    struct pipe_poly_stipple poly_stipple;
    struct pipe_scissor_state scissor;

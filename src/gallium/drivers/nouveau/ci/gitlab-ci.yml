@@ -1,72 +1,32 @@
-# General settings for bare-metal nouveau testing on either arm64 or armhf.
-.nouveau-bm-test:
-  extends:
-    - .nouveau-rules
-  variables:
-    FLAKES_CHANNEL: "#nouveau-ci"
-    # We package nouveau as a module so that we can load it after the firmware is
-    # available on NFS.
-    HWCI_KERNEL_MODULES: tegra-drm,nouveau
-  script:
-    - ./install/bare-metal/poe-powered.sh
+include:
+  - local: 'src/gallium/drivers/nouveau/ci/gitlab-ci-inc.yml'
 
-.gk20a-test:
+.gk20a-gles:
   extends:
-    - .baremetal-test-armhf
+    - .baremetal-test-arm32-gl
     - .nouveau-bm-test
-  variables:
-    BM_BOOTFS: /baremetal-files/jetson-tk1/
-    BM_CMDLINE: "console=ttyS0,115200n8 rw nfsrootdebug init=/init ip=dhcp root=/dev/nfs nfsroot=,tcp,nfsvers=4.2"
-    GPU_VERSION: nouveau-gk20a
-    # 4 CPUs, but spawn a couple extra threads to make sure they stay busy while
-    # some are waiting for the GPU.
-    FDO_CI_CONCURRENT: 6
-  needs:
-    - debian/arm_test
-    - job: debian-armhf
-      artifacts: false
-  tags:
-    - anholt-nouveau-jetson-tk1
-
-.gm20b-test:
-  extends:
-    - .baremetal-test-arm64
-    - .nouveau-bm-test
-  variables:
-    BM_BOOTFS: /baremetal-files/jetson-nano/
-    BM_CMDLINE: "console=ttyS0,115200n8 rw nfsrootdebug init=/init nfsroot=,tcp,nfsvers=4.2"
-    GPU_VERSION: nouveau-gm20b
-    # 4 CPUs, but spawn a couple extra threads to make sure they stay busy while
-    # some are waiting for the GPU.
-    FDO_CI_CONCURRENT: 6
-  script:
-    - ./install/bare-metal/poe-powered.sh
-  tags:
-    - google-nouveau-jetson-nano
-
-# 6 Jetson TK1 boards at anholt's house.
-gk20a-gles:
-  extends:
-    - .gk20a-test
+    - .anholt-tegra124-jetson-tk1:arm32
   parallel: 4
+  timeout: 30m
   variables:
     HWCI_TEST_SCRIPT: "/install/deqp-runner.sh"
     DEQP_SUITE: nouveau-gk20a
 
 # Single Jetson Nano board at anholt's house.
-gm20b-gles-full:
+.gm20b-gles-full:
   extends:
-    - .gm20b-test
-    - .test-manual-mr
+    - .baremetal-test-arm64-gl
+    - .nouveau-bm-test
+    - .google-tegra210-p3450-0000:arm64
+    - .nouveau-manual-rules
   timeout: 2h
   variables:
     HWCI_TEST_SCRIPT: "/install/deqp-runner.sh"
     DEQP_SUITE: nouveau-gm20b
-    TEST_PHASE_TIMEOUT: 120
 
-gm20b-gles:
+.gm20b-gles:
   extends:
-    - gm20b-gles-full
-  timeout: 60m
+    - .gm20b-gles-full
+  timeout: 30m
   variables:
     DEQP_FRACTION: 10

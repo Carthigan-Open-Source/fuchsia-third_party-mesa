@@ -31,17 +31,42 @@
 #include "main/macros.h"
 #include "main/menums.h"
 #include "main/mtypes.h"
+#include "program/symbol_table.h"
 #include "util/hash_table.h"
 #include "util/u_math.h"
+#include "util/perf/cpu_trace.h"
 
 #include "nir.h"
 #include "nir_builder.h"
+#include "nir_deref.h"
 #include "gl_nir.h"
 #include "gl_nir_link_varyings.h"
 #include "gl_nir_linker.h"
 #include "linker_util.h"
-#include "nir_gl_types.h"
+#include "string_to_uint_map.h"
 
+#define SAFE_MASK_FROM_INDEX(i) (((i) >= 32) ? ~0 : ((1 << (i)) - 1))
+
+/* Temporary storage for the set of attributes that need locations assigned. */
+struct temp_attr {
+   unsigned slots;
+   unsigned original_idx;
+   nir_variable *var;
+};
+
+/* Used below in the call to qsort. */
+static int
+compare_attr(const void *a, const void *b)
+{
+   const struct temp_attr *const l = (const struct temp_attr *) a;
+   const struct temp_attr *const r = (const struct temp_attr *) b;
+
+   /* Reversed because we want a descending order sort below. */
+   if (r->slots != l->slots)
+      return r->slots - l->slots;
+
+   return l->original_idx - r->original_idx;
+}
 
 /**
  * Get the varying type stripped of the outermost array if we're processing
@@ -52,12 +77,1399 @@ static const struct glsl_type *
 get_varying_type(const nir_variable *var, gl_shader_stage stage)
 {
    const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, stage) || var->data.per_view) {
+   if (nir_is_arrayed_io(var, stage)) {
       assert(glsl_type_is_array(type));
       type = glsl_get_array_element(type);
    }
 
    return type;
+}
+
+/**
+ * Find a contiguous set of available bits in a bitmask.
+ *
+ * \param used_mask     Bits representing used (1) and unused (0) locations
+ * \param needed_count  Number of contiguous bits needed.
+ *
+ * \return
+ * Base location of the available bits on success or -1 on failure.
+ */
+static int
+find_available_slots(unsigned used_mask, unsigned needed_count)
+{
+   unsigned needed_mask = (1 << needed_count) - 1;
+   const int max_bit_to_test = (8 * sizeof(used_mask)) - needed_count;
+
+   /* The comparison to 32 is redundant, but without it GCC emits "warning:
+    * cannot optimize possibly infinite loops" for the loop below.
+    */
+   if ((needed_count == 0) || (max_bit_to_test < 0) || (max_bit_to_test > 32))
+      return -1;
+
+   for (int i = 0; i <= max_bit_to_test; i++) {
+      if ((needed_mask & ~used_mask) == needed_mask)
+         return i;
+
+      needed_mask <<= 1;
+   }
+
+   return -1;
+}
+
+/* Find deref based on variable name.
+ * Note: This function does not support arrays.
+ */
+static bool
+find_deref(nir_shader *shader, const char *name)
+{
+   nir_foreach_function(func, shader) {
+      nir_foreach_block(block, func->impl) {
+         nir_foreach_instr(instr, block) {
+            if (instr->type == nir_instr_type_deref) {
+               nir_deref_instr *deref = nir_instr_as_deref(instr);
+               if (deref->deref_type == nir_deref_type_var &&
+                   strcmp(deref->var->name, name) == 0)
+                  return true;
+            }
+         }
+      }
+   }
+
+   return false;
+}
+
+/**
+ * Validate the types and qualifiers of an output from one stage against the
+ * matching input to another stage.
+ */
+static void
+cross_validate_types_and_qualifiers(const struct gl_constants *consts,
+                                    struct gl_shader_program *prog,
+                                    const nir_variable *input,
+                                    const nir_variable *output,
+                                    gl_shader_stage consumer_stage,
+                                    gl_shader_stage producer_stage)
+{
+   /* Check that the types match between stages.
+    */
+   const struct glsl_type *type_to_match = input->type;
+
+   /* VS -> GS, VS -> TCS, VS -> TES, TES -> GS */
+   const bool extra_array_level = (producer_stage == MESA_SHADER_VERTEX &&
+                                   consumer_stage != MESA_SHADER_FRAGMENT) ||
+                                  consumer_stage == MESA_SHADER_GEOMETRY;
+   if (extra_array_level) {
+      assert(glsl_type_is_array(type_to_match));
+      type_to_match = glsl_get_array_element(type_to_match);
+   }
+
+   if (type_to_match != output->type) {
+      if (glsl_type_is_struct(output->type)) {
+         /* Structures across shader stages can have different name
+          * and considered to match in type if and only if structure
+          * members match in name, type, qualification, and declaration
+          * order. The precision doesn’t need to match.
+          */
+         if (!glsl_record_compare(output->type, type_to_match,
+                                  false, /* match_name */
+                                  true, /* match_locations */
+                                  false /* match_precision */)) {
+            linker_error(prog,
+                  "%s shader output `%s' declared as struct `%s', "
+                  "doesn't match in type with %s shader input "
+                  "declared as struct `%s'\n",
+                  _mesa_shader_stage_to_string(producer_stage),
+                  output->name,
+                  glsl_get_type_name(output->type),
+                  _mesa_shader_stage_to_string(consumer_stage),
+                  glsl_get_type_name(input->type));
+         }
+      } else if (!glsl_type_is_array(output->type) ||
+                 !is_gl_identifier(output->name)) {
+         /* There is a bit of a special case for gl_TexCoord.  This
+          * built-in is unsized by default.  Applications that variable
+          * access it must redeclare it with a size.  There is some
+          * language in the GLSL spec that implies the fragment shader
+          * and vertex shader do not have to agree on this size.  Other
+          * driver behave this way, and one or two applications seem to
+          * rely on it.
+          *
+          * Neither declaration needs to be modified here because the array
+          * sizes are fixed later when update_array_sizes is called.
+          *
+          * From page 48 (page 54 of the PDF) of the GLSL 1.10 spec:
+          *
+          *     "Unlike user-defined varying variables, the built-in
+          *     varying variables don't have a strict one-to-one
+          *     correspondence between the vertex language and the
+          *     fragment language."
+          */
+         linker_error(prog,
+                      "%s shader output `%s' declared as type `%s', "
+                      "but %s shader input declared as type `%s'\n",
+                      _mesa_shader_stage_to_string(producer_stage),
+                      output->name,
+                      glsl_get_type_name(output->type),
+                      _mesa_shader_stage_to_string(consumer_stage),
+                      glsl_get_type_name(input->type));
+         return;
+      }
+   }
+
+   /* Check that all of the qualifiers match between stages.
+    */
+
+   /* According to the OpenGL and OpenGLES GLSL specs, the centroid qualifier
+    * should match until OpenGL 4.3 and OpenGLES 3.1. The OpenGLES 3.0
+    * conformance test suite does not verify that the qualifiers must match.
+    * The deqp test suite expects the opposite (OpenGLES 3.1) behavior for
+    * OpenGLES 3.0 drivers, so we relax the checking in all cases.
+    */
+   if (false /* always skip the centroid check */ &&
+       prog->GLSL_Version < (prog->IsES ? 310 : 430) &&
+       input->data.centroid != output->data.centroid) {
+      linker_error(prog,
+                   "%s shader output `%s' %s centroid qualifier, "
+                   "but %s shader input %s centroid qualifier\n",
+                   _mesa_shader_stage_to_string(producer_stage),
+                   output->name,
+                   (output->data.centroid) ? "has" : "lacks",
+                   _mesa_shader_stage_to_string(consumer_stage),
+                   (input->data.centroid) ? "has" : "lacks");
+      return;
+   }
+
+   if (input->data.sample != output->data.sample) {
+      linker_error(prog,
+                   "%s shader output `%s' %s sample qualifier, "
+                   "but %s shader input %s sample qualifier\n",
+                   _mesa_shader_stage_to_string(producer_stage),
+                   output->name,
+                   (output->data.sample) ? "has" : "lacks",
+                   _mesa_shader_stage_to_string(consumer_stage),
+                   (input->data.sample) ? "has" : "lacks");
+      return;
+   }
+
+   if (input->data.patch != output->data.patch) {
+      linker_error(prog,
+                   "%s shader output `%s' %s patch qualifier, "
+                   "but %s shader input %s patch qualifier\n",
+                   _mesa_shader_stage_to_string(producer_stage),
+                   output->name,
+                   (output->data.patch) ? "has" : "lacks",
+                   _mesa_shader_stage_to_string(consumer_stage),
+                   (input->data.patch) ? "has" : "lacks");
+      return;
+   }
+
+   /* The GLSL 4.20 and GLSL ES 3.00 specifications say:
+    *
+    *    "As only outputs need be declared with invariant, an output from
+    *     one shader stage will still match an input of a subsequent stage
+    *     without the input being declared as invariant."
+    *
+    * while GLSL 4.10 says:
+    *
+    *    "For variables leaving one shader and coming into another shader,
+    *     the invariant keyword has to be used in both shaders, or a link
+    *     error will result."
+    *
+    * and GLSL ES 1.00 section 4.6.4 "Invariance and Linking" says:
+    *
+    *    "The invariance of varyings that are declared in both the vertex
+    *     and fragment shaders must match."
+    */
+   if (input->data.explicit_invariant != output->data.explicit_invariant &&
+       prog->GLSL_Version < (prog->IsES ? 300 : 420)) {
+      linker_error(prog,
+                   "%s shader output `%s' %s invariant qualifier, "
+                   "but %s shader input %s invariant qualifier\n",
+                   _mesa_shader_stage_to_string(producer_stage),
+                   output->name,
+                   (output->data.explicit_invariant) ? "has" : "lacks",
+                   _mesa_shader_stage_to_string(consumer_stage),
+                   (input->data.explicit_invariant) ? "has" : "lacks");
+      return;
+   }
+
+   /* GLSL >= 4.40 removes text requiring interpolation qualifiers
+    * to match cross stage, they must only match within the same stage.
+    *
+    * From page 84 (page 90 of the PDF) of the GLSL 4.40 spec:
+    *
+    *     "It is a link-time error if, within the same stage, the interpolation
+    *     qualifiers of variables of the same name do not match.
+    *
+    * Section 4.3.9 (Interpolation) of the GLSL ES 3.00 spec says:
+    *
+    *    "When no interpolation qualifier is present, smooth interpolation
+    *    is used."
+    *
+    * So we match variables where one is smooth and the other has no explicit
+    * qualifier.
+    */
+   unsigned input_interpolation = input->data.interpolation;
+   unsigned output_interpolation = output->data.interpolation;
+   if (prog->IsES) {
+      if (input_interpolation == INTERP_MODE_NONE)
+         input_interpolation = INTERP_MODE_SMOOTH;
+      if (output_interpolation == INTERP_MODE_NONE)
+         output_interpolation = INTERP_MODE_SMOOTH;
+   }
+   if (input_interpolation != output_interpolation &&
+       prog->GLSL_Version < 440) {
+      if (!consts->AllowGLSLCrossStageInterpolationMismatch) {
+         linker_error(prog,
+                      "%s shader output `%s' specifies %s "
+                      "interpolation qualifier, "
+                      "but %s shader input specifies %s "
+                      "interpolation qualifier\n",
+                      _mesa_shader_stage_to_string(producer_stage),
+                      output->name,
+                      interpolation_string(output->data.interpolation),
+                      _mesa_shader_stage_to_string(consumer_stage),
+                      interpolation_string(input->data.interpolation));
+         return;
+      } else {
+         linker_warning(prog,
+                        "%s shader output `%s' specifies %s "
+                        "interpolation qualifier, "
+                        "but %s shader input specifies %s "
+                        "interpolation qualifier\n",
+                        _mesa_shader_stage_to_string(producer_stage),
+                        output->name,
+                        interpolation_string(output->data.interpolation),
+                        _mesa_shader_stage_to_string(consumer_stage),
+                        interpolation_string(input->data.interpolation));
+      }
+   }
+}
+
+/**
+ * Validate front and back color outputs against single color input
+ */
+static void
+cross_validate_front_and_back_color(const struct gl_constants *consts,
+                                    struct gl_shader_program *prog,
+                                    const nir_variable *input,
+                                    const nir_variable *front_color,
+                                    const nir_variable *back_color,
+                                    gl_shader_stage consumer_stage,
+                                    gl_shader_stage producer_stage)
+{
+   if (front_color != NULL && front_color->data.assigned)
+      cross_validate_types_and_qualifiers(consts, prog, input, front_color,
+                                          consumer_stage, producer_stage);
+
+   if (back_color != NULL && back_color->data.assigned)
+      cross_validate_types_and_qualifiers(consts, prog, input, back_color,
+                                          consumer_stage, producer_stage);
+}
+
+static unsigned
+compute_variable_location_slot(nir_variable *var, gl_shader_stage stage)
+{
+   unsigned location_start = VARYING_SLOT_VAR0;
+
+   switch (stage) {
+      case MESA_SHADER_VERTEX:
+         if (var->data.mode == nir_var_shader_in)
+            location_start = VERT_ATTRIB_GENERIC0;
+         break;
+      case MESA_SHADER_TESS_CTRL:
+      case MESA_SHADER_TESS_EVAL:
+         if (var->data.patch)
+            location_start = VARYING_SLOT_PATCH0;
+         break;
+      case MESA_SHADER_FRAGMENT:
+         if (var->data.mode == nir_var_shader_out)
+            location_start = FRAG_RESULT_DATA0;
+         break;
+      default:
+         break;
+   }
+
+   return var->data.location - location_start;
+}
+
+
+struct explicit_location_info {
+   nir_variable *var;
+   bool base_type_is_integer;
+   unsigned base_type_bit_size;
+   unsigned interpolation;
+   bool centroid;
+   bool sample;
+   bool patch;
+};
+
+static bool
+check_location_aliasing(struct explicit_location_info explicit_locations[][4],
+                        nir_variable *var,
+                        unsigned location,
+                        unsigned component,
+                        unsigned location_limit,
+                        const struct glsl_type *type,
+                        unsigned interpolation,
+                        bool centroid,
+                        bool sample,
+                        bool patch,
+                        struct gl_shader_program *prog,
+                        gl_shader_stage stage)
+{
+   unsigned last_comp;
+   unsigned base_type_bit_size;
+   const struct glsl_type *type_without_array = glsl_without_array(type);
+   const bool base_type_is_integer =
+      glsl_base_type_is_integer(glsl_get_base_type(type_without_array));
+   const bool is_struct = glsl_type_is_struct(type_without_array);
+   if (is_struct) {
+      /* structs don't have a defined underlying base type so just treat all
+       * component slots as used and set the bit size to 0. If there is
+       * location aliasing, we'll fail anyway later.
+       */
+      last_comp = 4;
+      base_type_bit_size = 0;
+   } else {
+      unsigned dmul = glsl_type_is_64bit(type_without_array) ? 2 : 1;
+      last_comp = component + glsl_get_vector_elements(type_without_array) * dmul;
+      base_type_bit_size =
+         glsl_base_type_get_bit_size(glsl_get_base_type(type_without_array));
+   }
+
+   while (location < location_limit) {
+      unsigned comp = 0;
+      while (comp < 4) {
+         struct explicit_location_info *info =
+            &explicit_locations[location][comp];
+
+         if (info->var) {
+            if (glsl_type_is_struct(glsl_without_array(info->var->type)) ||
+                is_struct) {
+               /* Structs cannot share location since they are incompatible
+                * with any other underlying numerical type.
+                */
+               linker_error(prog,
+                            "%s shader has multiple %sputs sharing the "
+                            "same location that don't have the same "
+                            "underlying numerical type. Struct variable '%s', "
+                            "location %u\n",
+                            _mesa_shader_stage_to_string(stage),
+                            var->data.mode == nir_var_shader_in ? "in" : "out",
+                            is_struct ? var->name : info->var->name,
+                            location);
+               return false;
+            } else if (comp >= component && comp < last_comp) {
+               /* Component aliasing is not allowed */
+               linker_error(prog,
+                            "%s shader has multiple %sputs explicitly "
+                            "assigned to location %d and component %d\n",
+                            _mesa_shader_stage_to_string(stage),
+                            var->data.mode == nir_var_shader_in ? "in" : "out",
+                            location, comp);
+               return false;
+            } else {
+               /* From the OpenGL 4.60.5 spec, section 4.4.1 Input Layout
+                * Qualifiers, Page 67, (Location aliasing):
+                *
+                *   " Further, when location aliasing, the aliases sharing the
+                *     location must have the same underlying numerical type
+                *     and bit width (floating-point or integer, 32-bit versus
+                *     64-bit, etc.) and the same auxiliary storage and
+                *     interpolation qualification."
+                */
+
+               /* If the underlying numerical type isn't integer, implicitly
+                * it will be float or else we would have failed by now.
+                */
+               if (info->base_type_is_integer != base_type_is_integer) {
+                  linker_error(prog,
+                               "%s shader has multiple %sputs sharing the "
+                               "same location that don't have the same "
+                               "underlying numerical type. Location %u "
+                               "component %u.\n",
+                               _mesa_shader_stage_to_string(stage),
+                               var->data.mode == nir_var_shader_in ?
+                               "in" : "out", location, comp);
+                  return false;
+               }
+
+               if (info->base_type_bit_size != base_type_bit_size) {
+                  linker_error(prog,
+                               "%s shader has multiple %sputs sharing the "
+                               "same location that don't have the same "
+                               "underlying numerical bit size. Location %u "
+                               "component %u.\n",
+                               _mesa_shader_stage_to_string(stage),
+                               var->data.mode == nir_var_shader_in ?
+                               "in" : "out", location, comp);
+                  return false;
+               }
+
+               if (info->interpolation != interpolation) {
+                  linker_error(prog,
+                               "%s shader has multiple %sputs sharing the "
+                               "same location that don't have the same "
+                               "interpolation qualification. Location %u "
+                               "component %u.\n",
+                               _mesa_shader_stage_to_string(stage),
+                               var->data.mode == nir_var_shader_in ?
+                               "in" : "out", location, comp);
+                  return false;
+               }
+
+               if (info->centroid != centroid ||
+                   info->sample != sample ||
+                   info->patch != patch) {
+                  linker_error(prog,
+                               "%s shader has multiple %sputs sharing the "
+                               "same location that don't have the same "
+                               "auxiliary storage qualification. Location %u "
+                               "component %u.\n",
+                               _mesa_shader_stage_to_string(stage),
+                               var->data.mode == nir_var_shader_in ?
+                               "in" : "out", location, comp);
+                  return false;
+               }
+            }
+         } else if (comp >= component && comp < last_comp) {
+            info->var = var;
+            info->base_type_is_integer = base_type_is_integer;
+            info->base_type_bit_size = base_type_bit_size;
+            info->interpolation = interpolation;
+            info->centroid = centroid;
+            info->sample = sample;
+            info->patch = patch;
+         }
+
+         comp++;
+
+         /* We need to do some special handling for doubles as dvec3 and
+          * dvec4 consume two consecutive locations. We don't need to
+          * worry about components beginning at anything other than 0 as
+          * the spec does not allow this for dvec3 and dvec4.
+          */
+         if (comp == 4 && last_comp > 4) {
+            last_comp = last_comp - 4;
+            /* Bump location index and reset the component index */
+            location++;
+            comp = 0;
+            component = 0;
+         }
+      }
+
+      location++;
+   }
+
+   return true;
+}
+
+static void
+resize_input_array(nir_shader *shader, struct gl_shader_program *prog,
+                   unsigned stage, unsigned num_vertices)
+{
+   nir_foreach_shader_in_variable(var, shader) {
+      if (!glsl_type_is_array(var->type) || var->data.patch)
+         continue;
+
+      unsigned size = glsl_array_size(var->type);
+
+      if (stage == MESA_SHADER_GEOMETRY) {
+         /* Generate a link error if the shader has declared this array with
+          * an incorrect size.
+          */
+         if (!var->data.implicit_sized_array &&
+             size != -1 && size != num_vertices) {
+            linker_error(prog, "size of array %s declared as %u, "
+                         "but number of input vertices is %u\n",
+                         var->name, size, num_vertices);
+            break;
+         }
+
+         /* Generate a link error if the shader attempts to access an input
+          * array using an index too large for its actual size assigned at
+          * link time.
+          */
+         if (var->data.max_array_access >= (int)num_vertices) {
+            linker_error(prog, "%s shader accesses element %i of "
+                         "%s, but only %i input vertices\n",
+                         _mesa_shader_stage_to_string(stage),
+                         var->data.max_array_access, var->name, num_vertices);
+            break;
+         }
+      }
+
+      var->type = glsl_array_type(var->type->fields.array, num_vertices, 0);
+      var->data.max_array_access = num_vertices - 1;
+   }
+
+   nir_fixup_deref_types(shader);
+}
+
+/**
+ * Resize tessellation evaluation per-vertex inputs to the size of
+ * tessellation control per-vertex outputs.
+ */
+void
+resize_tes_inputs(const struct gl_constants *consts,
+                  struct gl_shader_program *prog)
+{
+   if (prog->_LinkedShaders[MESA_SHADER_TESS_EVAL] == NULL)
+      return;
+
+   struct gl_linked_shader *tcs = prog->_LinkedShaders[MESA_SHADER_TESS_CTRL];
+   struct gl_linked_shader *tes = prog->_LinkedShaders[MESA_SHADER_TESS_EVAL];
+
+   /* If no control shader is present, then the TES inputs are statically
+    * sized to MaxPatchVertices; the actual size of the arrays won't be
+    * known until draw time.
+    */
+   const int num_vertices = tcs
+      ? tcs->Program->nir->info.tess.tcs_vertices_out
+      : consts->MaxPatchVertices;
+
+   resize_input_array(tes->Program->nir, prog, MESA_SHADER_TESS_EVAL,
+                      num_vertices);
+   if (tcs) {
+      /* Convert the gl_PatchVerticesIn system value into a constant, since
+       * the value is known at this point.
+       */
+      nir_variable *var =
+         nir_find_variable_with_location(tes->Program->nir,
+                                         nir_var_system_value,
+                                         SYSTEM_VALUE_VERTICES_IN);
+      if (var) {
+         var->data.location = 0;
+         var->data.explicit_location = false;
+         var->data.mode = nir_var_mem_constant;
+
+         nir_constant *val = rzalloc(var, nir_constant);
+         val->values[0].i32 = num_vertices;
+         var->constant_initializer = val;
+
+         nir_fixup_deref_modes(tes->Program->nir);
+      }
+   }
+}
+
+void
+set_geom_shader_input_array_size(struct gl_shader_program *prog)
+{
+   if (prog->_LinkedShaders[MESA_SHADER_GEOMETRY] == NULL)
+      return;
+
+   /* Set the size of geometry shader input arrays */
+   nir_shader *nir = prog->_LinkedShaders[MESA_SHADER_GEOMETRY]->Program->nir;
+   unsigned num_vertices =
+      mesa_vertices_per_prim(nir->info.gs.input_primitive);
+   resize_input_array(nir, prog, MESA_SHADER_GEOMETRY, num_vertices);
+}
+
+static bool
+validate_explicit_variable_location(const struct gl_constants *consts,
+                                    struct explicit_location_info explicit_locations[][4],
+                                    nir_variable *var,
+                                    struct gl_shader_program *prog,
+                                    struct gl_linked_shader *sh)
+{
+   const struct glsl_type *type = get_varying_type(var, sh->Stage);
+   unsigned num_elements = glsl_count_attribute_slots(type, false);
+   unsigned idx = compute_variable_location_slot(var, sh->Stage);
+   unsigned slot_limit = idx + num_elements;
+
+   /* Vertex shader inputs and fragment shader outputs are validated in
+    * assign_attribute_or_color_locations() so we should not attempt to
+    * validate them again here.
+    */
+   unsigned slot_max;
+   if (var->data.mode == nir_var_shader_out) {
+      assert(sh->Stage != MESA_SHADER_FRAGMENT);
+      slot_max = consts->Program[sh->Stage].MaxOutputComponents / 4;
+   } else {
+      assert(var->data.mode == nir_var_shader_in);
+      assert(sh->Stage != MESA_SHADER_VERTEX);
+      slot_max = consts->Program[sh->Stage].MaxInputComponents / 4;
+   }
+
+   if (slot_limit > slot_max) {
+      linker_error(prog,
+                   "Invalid location %u in %s shader\n",
+                   idx, _mesa_shader_stage_to_string(sh->Stage));
+      return false;
+   }
+
+   const struct glsl_type *type_without_array = glsl_without_array(type);
+   if (glsl_type_is_interface(type_without_array)) {
+      for (unsigned i = 0; i < glsl_get_length(type_without_array); i++) {
+         const struct glsl_struct_field *field =
+            glsl_get_struct_field_data(type_without_array, i);
+         unsigned field_location = field->location -
+            (field->patch ? VARYING_SLOT_PATCH0 : VARYING_SLOT_VAR0);
+         unsigned field_slots = glsl_count_attribute_slots(field->type, false);
+         if (!check_location_aliasing(explicit_locations, var,
+                                      field_location,
+                                      0,
+                                      field_location + field_slots,
+                                      field->type,
+                                      field->interpolation,
+                                      field->centroid,
+                                      field->sample,
+                                      field->patch,
+                                      prog, sh->Stage)) {
+            return false;
+         }
+      }
+   } else if (!check_location_aliasing(explicit_locations, var,
+                                       idx, var->data.location_frac,
+                                       slot_limit, type,
+                                       var->data.interpolation,
+                                       var->data.centroid,
+                                       var->data.sample,
+                                       var->data.patch,
+                                       prog, sh->Stage)) {
+      return false;
+   }
+
+   return true;
+}
+
+/**
+ * Validate explicit locations for the inputs to the first stage and the
+ * outputs of the last stage in a program, if those are not the VS and FS
+ * shaders.
+ */
+bool
+gl_nir_validate_first_and_last_interface_explicit_locations(const struct gl_constants *consts,
+                                                            struct gl_shader_program *prog,
+                                                            gl_shader_stage first_stage,
+                                                            gl_shader_stage last_stage)
+{
+   /* VS inputs and FS outputs are validated in
+    * assign_attribute_or_color_locations()
+    */
+   bool validate_first_stage = first_stage != MESA_SHADER_VERTEX;
+   bool validate_last_stage = last_stage != MESA_SHADER_FRAGMENT;
+   if (!validate_first_stage && !validate_last_stage)
+      return true;
+
+   struct explicit_location_info explicit_locations[MAX_VARYING][4];
+
+   gl_shader_stage stages[2] = { first_stage, last_stage };
+   bool validate_stage[2] = { validate_first_stage, validate_last_stage };
+   nir_variable_mode var_mode[2] = { nir_var_shader_in, nir_var_shader_out };
+
+   for (unsigned i = 0; i < 2; i++) {
+      if (!validate_stage[i])
+         continue;
+
+      gl_shader_stage stage = stages[i];
+
+      struct gl_linked_shader *sh = prog->_LinkedShaders[stage];
+      assert(sh);
+
+      memset(explicit_locations, 0, sizeof(explicit_locations));
+
+      nir_foreach_variable_with_modes(var, sh->Program->nir, var_mode[i]) {
+         if (!var->data.explicit_location ||
+             var->data.location < VARYING_SLOT_VAR0)
+            continue;
+
+         if (!validate_explicit_variable_location(consts, explicit_locations,
+                                                  var, prog, sh)) {
+            return false;
+         }
+      }
+   }
+
+   return true;
+}
+
+/**
+ * Check if we should force input / output matching between shader
+ * interfaces.
+ *
+ * Section 4.3.4 (Inputs) of the GLSL 4.10 specifications say:
+ *
+ *   "Only the input variables that are actually read need to be
+ *    written by the previous stage; it is allowed to have
+ *    superfluous declarations of input variables."
+ *
+ * However it's not defined anywhere as to how we should handle
+ * inputs that are not written in the previous stage and it's not
+ * clear what "actually read" means.
+ *
+ * The GLSL 4.20 spec however is much clearer:
+ *
+ *    "Only the input variables that are statically read need to
+ *     be written by the previous stage; it is allowed to have
+ *     superfluous declarations of input variables."
+ *
+ * It also has a table that states it is an error to statically
+ * read an input that is not defined in the previous stage. While
+ * it is not an error to not statically write to the output (it
+ * just needs to be defined to not be an error).
+ *
+ * The text in the GLSL 4.20 spec was an attempt to clarify the
+ * previous spec iterations. However given the difference in spec
+ * and that some applications seem to depend on not erroring when
+ * the input is not actually read in control flow we only apply
+ * this rule to GLSL 4.20 and higher. GLSL 4.10 shaders have been
+ * seen in the wild that depend on the less strict interpretation.
+ */
+static bool
+static_input_output_matching(struct gl_shader_program *prog)
+{
+   return prog->GLSL_Version >= (prog->IsES ? 0 : 420);
+}
+
+/**
+ * Validate that outputs from one stage match inputs of another
+ */
+void
+gl_nir_cross_validate_outputs_to_inputs(const struct gl_constants *consts,
+                                        struct gl_shader_program *prog,
+                                        struct gl_linked_shader *producer,
+                                        struct gl_linked_shader *consumer)
+{
+   struct _mesa_symbol_table *table = _mesa_symbol_table_ctor();
+   struct explicit_location_info output_explicit_locations[MAX_VARYING][4] = {0};
+   struct explicit_location_info input_explicit_locations[MAX_VARYING][4] = {0};
+
+   /* Find all shader outputs in the "producer" stage.
+    */
+   nir_foreach_variable_with_modes(var, producer->Program->nir, nir_var_shader_out) {
+      if (!var->data.explicit_location
+          || var->data.location < VARYING_SLOT_VAR0) {
+         /* Interface block validation is handled elsewhere */
+         if (!var->interface_type || is_gl_identifier(var->name))
+            _mesa_symbol_table_add_symbol(table, var->name, var);
+
+      } else {
+         /* User-defined varyings with explicit locations are handled
+          * differently because they do not need to have matching names.
+          */
+         if (!validate_explicit_variable_location(consts,
+                                                  output_explicit_locations,
+                                                  var, prog, producer)) {
+            goto out;
+         }
+      }
+   }
+
+   /* Find all shader inputs in the "consumer" stage.  Any variables that have
+    * matching outputs already in the symbol table must have the same type and
+    * qualifiers.
+    *
+    * Exception: if the consumer is the geometry shader, then the inputs
+    * should be arrays and the type of the array element should match the type
+    * of the corresponding producer output.
+    */
+   nir_foreach_variable_with_modes(input, consumer->Program->nir, nir_var_shader_in) {
+      if (strcmp(input->name, "gl_Color") == 0 && input->data.used) {
+         const nir_variable *front_color =
+            (nir_variable *) _mesa_symbol_table_find_symbol(table, "gl_FrontColor");
+
+         const nir_variable *back_color =
+            (nir_variable *) _mesa_symbol_table_find_symbol(table, "gl_BackColor");
+
+         cross_validate_front_and_back_color(consts, prog, input,
+                                             front_color, back_color,
+                                             consumer->Stage, producer->Stage);
+      } else if (strcmp(input->name, "gl_SecondaryColor") == 0 && input->data.used) {
+         const nir_variable *front_color =
+            (nir_variable *) _mesa_symbol_table_find_symbol(table, "gl_FrontSecondaryColor");
+
+         const nir_variable *back_color =
+            (nir_variable *) _mesa_symbol_table_find_symbol(table, "gl_BackSecondaryColor");
+
+         cross_validate_front_and_back_color(consts, prog, input,
+                                             front_color, back_color,
+                                             consumer->Stage, producer->Stage);
+      } else {
+         /* The rules for connecting inputs and outputs change in the presence
+          * of explicit locations.  In this case, we no longer care about the
+          * names of the variables.  Instead, we care only about the
+          * explicitly assigned location.
+          */
+         nir_variable *output = NULL;
+         if (input->data.explicit_location
+             && input->data.location >= VARYING_SLOT_VAR0) {
+
+            const struct glsl_type *type =
+               get_varying_type(input, consumer->Stage);
+            unsigned num_elements = glsl_count_attribute_slots(type, false);
+            unsigned idx =
+               compute_variable_location_slot(input, consumer->Stage);
+            unsigned slot_limit = idx + num_elements;
+
+            if (!validate_explicit_variable_location(consts,
+                                                     input_explicit_locations,
+                                                     input, prog, consumer)) {
+               goto out;
+            }
+
+            while (idx < slot_limit) {
+               if (idx >= MAX_VARYING) {
+                  linker_error(prog,
+                               "Invalid location %u in %s shader\n", idx,
+                               _mesa_shader_stage_to_string(consumer->Stage));
+                  goto out;
+               }
+
+               output = output_explicit_locations[idx][input->data.location_frac].var;
+
+               if (output == NULL) {
+                  /* A linker failure should only happen when there is no
+                   * output declaration and there is Static Use of the
+                   * declared input.
+                   */
+                  if (input->data.used && static_input_output_matching(prog)) {
+                     linker_error(prog,
+                                  "%s shader input `%s' with explicit location "
+                                  "has no matching output\n",
+                                  _mesa_shader_stage_to_string(consumer->Stage),
+                                  input->name);
+                     break;
+                  }
+               } else if (input->data.location != output->data.location) {
+                  linker_error(prog,
+                               "%s shader input `%s' with explicit location "
+                               "has no matching output\n",
+                               _mesa_shader_stage_to_string(consumer->Stage),
+                               input->name);
+                  break;
+               }
+               idx++;
+            }
+         } else {
+            /* Interface block validation is handled elsewhere */
+            if (input->interface_type)
+               continue;
+
+            output = (nir_variable *)
+               _mesa_symbol_table_find_symbol(table, input->name);
+         }
+
+         if (output != NULL) {
+            /* Interface blocks have their own validation elsewhere so don't
+             * try validating them here.
+             */
+            if (!(input->interface_type && output->interface_type))
+               cross_validate_types_and_qualifiers(consts, prog, input, output,
+                                                   consumer->Stage,
+                                                   producer->Stage);
+         } else {
+            /* Check for input vars with unmatched output vars in prev stage
+             * taking into account that interface blocks could have a matching
+             * output but with different name, so we ignore them.
+             */
+            assert(!input->data.assigned);
+            if (input->data.used && !input->interface_type &&
+                !input->data.explicit_location &&
+                static_input_output_matching(prog))
+               linker_error(prog,
+                            "%s shader input `%s' "
+                            "has no matching output in the previous stage\n",
+                            _mesa_shader_stage_to_string(consumer->Stage),
+                            input->name);
+         }
+      }
+   }
+
+ out:
+   _mesa_symbol_table_dtor(table);
+}
+
+/*
+ * GL_ARB_explicit_attrib_location defined rules for location overlap includes
+ * handling the index.
+ *
+ * So the changes to section 3.9.2 on GL, and added also on the
+ * EXT_blend_func_extended for GL-ES, includes the following:
+ *  "Output binding assignments will cause LinkProgram to fail:"
+ *
+ *   ... skip ...
+ *
+ *  if more than one varying out variable is bound to the same number and
+ *  index; or"
+ *
+ * So location checks for overlapping needs to take into account also the
+ * index.
+ *
+ */
+static bool
+location_overlap_by_index(nir_variable **assigned,
+                          unsigned assigned_attr,
+                          nir_variable *var)
+{
+   bool overlaps = false;
+
+   for (unsigned i = 0; i < assigned_attr; i++) {
+      if (assigned[i]->data.location == var->data.location &&
+          assigned[i]->data.index == var->data.index) {
+         overlaps = true;
+         break;
+      }
+   }
+
+   return overlaps;
+}
+
+/**
+ * Assign locations for either VS inputs or FS outputs.
+ *
+ * \param mem_ctx        Temporary ralloc context used for linking.
+ * \param prog           Shader program whose variables need locations
+ *                       assigned.
+ * \param constants      Driver specific constant values for the program.
+ * \param target_index   Selector for the program target to receive location
+ *                       assignmnets.  Must be either \c MESA_SHADER_VERTEX or
+ *                       \c MESA_SHADER_FRAGMENT.
+ * \param do_assignment  Whether we are actually marking the assignment or we
+ *                       are just doing a dry-run checking.
+ *
+ * \return
+ * If locations are (or can be, in case of dry-running) successfully assigned,
+ * true is returned.  Otherwise an error is emitted to the shader link log and
+ * false is returned.
+ */
+static bool
+assign_attribute_or_color_locations(void *mem_ctx,
+                                    struct gl_shader_program *prog,
+                                    const struct gl_constants *constants,
+                                    unsigned target_index,
+                                    bool do_assignment)
+{
+   /* Maximum number of generic locations.  This corresponds to either the
+    * maximum number of draw buffers or the maximum number of generic
+    * attributes.
+    */
+   unsigned max_index = (target_index == MESA_SHADER_VERTEX) ?
+      constants->Program[target_index].MaxAttribs :
+      MAX2(constants->MaxDrawBuffers, constants->MaxDualSourceDrawBuffers);
+
+   assert(max_index <= 32);
+   struct temp_attr to_assign[32];
+
+   /* Mark invalid locations as being used.
+    */
+   unsigned used_locations = ~SAFE_MASK_FROM_INDEX(max_index);
+   unsigned double_storage_locations = 0;
+
+   assert((target_index == MESA_SHADER_VERTEX)
+          || (target_index == MESA_SHADER_FRAGMENT));
+
+   if (prog->_LinkedShaders[target_index] == NULL)
+      return true;
+
+   /* Operate in a total of four passes.
+    *
+    * 1. Invalidate the location assignments for all vertex shader inputs.
+    *
+    * 2. Assign locations for inputs that have user-defined (via
+    *    glBindVertexAttribLocation) locations and outputs that have
+    *    user-defined locations (via glBindFragDataLocation).
+    *
+    * 3. Sort the attributes without assigned locations by number of slots
+    *    required in decreasing order.  Fragmentation caused by attribute
+    *    locations assigned by the application may prevent large attributes
+    *    from having enough contiguous space.
+    *
+    * 4. Assign locations to any inputs without assigned locations.
+    */
+
+   const int generic_base = (target_index == MESA_SHADER_VERTEX)
+      ? (int) VERT_ATTRIB_GENERIC0 : (int) FRAG_RESULT_DATA0;
+
+   nir_variable_mode io_mode =
+      (target_index == MESA_SHADER_VERTEX)
+      ? nir_var_shader_in : nir_var_shader_out;
+
+   /* Temporary array for the set of attributes that have locations assigned,
+    * for the purpose of checking overlapping slots/components of (non-ES)
+    * fragment shader outputs.
+    */
+   nir_variable *assigned[FRAG_RESULT_MAX * 4]; /* (max # of FS outputs) * # components */
+   unsigned assigned_attr = 0;
+
+   unsigned num_attr = 0;
+
+   nir_shader *shader = prog->_LinkedShaders[target_index]->Program->nir;
+   nir_foreach_variable_with_modes(var, shader, io_mode) {
+
+      if (var->data.explicit_location) {
+         if ((var->data.location >= (int)(max_index + generic_base))
+             || (var->data.location < 0)) {
+            linker_error(prog,
+                         "invalid explicit location %d specified for `%s'\n",
+                         (var->data.location < 0)
+                         ? var->data.location
+                         : var->data.location - generic_base,
+                         var->name);
+            return false;
+         }
+      } else if (target_index == MESA_SHADER_VERTEX) {
+         unsigned binding;
+
+         if (string_to_uint_map_get(prog->AttributeBindings, &binding, var->name)) {
+            assert(binding >= VERT_ATTRIB_GENERIC0);
+            var->data.location = binding;
+         }
+      } else if (target_index == MESA_SHADER_FRAGMENT) {
+         unsigned binding;
+         unsigned index;
+         const char *name = var->name;
+         const struct glsl_type *type = var->type;
+
+         while (type) {
+            /* Check if there's a binding for the variable name */
+            if (string_to_uint_map_get(prog->FragDataBindings, &binding, name)) {
+               assert(binding >= FRAG_RESULT_DATA0);
+               var->data.location = binding;
+
+               if (string_to_uint_map_get(prog->FragDataIndexBindings, &index, name)) {
+                  var->data.index = index;
+               }
+               break;
+            }
+
+            /* If not, but it's an array type, look for name[0] */
+            if (glsl_type_is_array(type)) {
+               name = ralloc_asprintf(mem_ctx, "%s[0]", name);
+               type = glsl_get_array_element(type);
+               continue;
+            }
+
+            break;
+         }
+      }
+
+      if (strcmp(var->name, "gl_LastFragData") == 0)
+         continue;
+
+      /* From GL4.5 core spec, section 15.2 (Shader Execution):
+       *
+       *     "Output binding assignments will cause LinkProgram to fail:
+       *     ...
+       *     If the program has an active output assigned to a location greater
+       *     than or equal to the value of MAX_DUAL_SOURCE_DRAW_BUFFERS and has
+       *     an active output assigned an index greater than or equal to one;"
+       */
+      if (target_index == MESA_SHADER_FRAGMENT && var->data.index >= 1 &&
+          var->data.location - generic_base >=
+          (int) constants->MaxDualSourceDrawBuffers) {
+         linker_error(prog,
+                      "output location %d >= GL_MAX_DUAL_SOURCE_DRAW_BUFFERS "
+                      "with index %u for %s\n",
+                      var->data.location - generic_base, var->data.index,
+                      var->name);
+         return false;
+      }
+
+      const unsigned slots =
+         glsl_count_attribute_slots(var->type,
+                                    target_index == MESA_SHADER_VERTEX);
+
+      /* If the variable is not a built-in and has a location statically
+       * assigned in the shader (presumably via a layout qualifier), make sure
+       * that it doesn't collide with other assigned locations.  Otherwise,
+       * add it to the list of variables that need linker-assigned locations.
+       */
+      if (var->data.location != -1) {
+         if (var->data.location >= generic_base) {
+            /* From page 61 of the OpenGL 4.0 spec:
+             *
+             *     "LinkProgram will fail if the attribute bindings assigned
+             *     by BindAttribLocation do not leave not enough space to
+             *     assign a location for an active matrix attribute or an
+             *     active attribute array, both of which require multiple
+             *     contiguous generic attributes."
+             *
+             * I think above text prohibits the aliasing of explicit and
+             * automatic assignments. But, aliasing is allowed in manual
+             * assignments of attribute locations. See below comments for
+             * the details.
+             *
+             * From OpenGL 4.0 spec, page 61:
+             *
+             *     "It is possible for an application to bind more than one
+             *     attribute name to the same location. This is referred to as
+             *     aliasing. This will only work if only one of the aliased
+             *     attributes is active in the executable program, or if no
+             *     path through the shader consumes more than one attribute of
+             *     a set of attributes aliased to the same location. A link
+             *     error can occur if the linker determines that every path
+             *     through the shader consumes multiple aliased attributes,
+             *     but implementations are not required to generate an error
+             *     in this case."
+             *
+             * From GLSL 4.30 spec, page 54:
+             *
+             *    "A program will fail to link if any two non-vertex shader
+             *     input variables are assigned to the same location. For
+             *     vertex shaders, multiple input variables may be assigned
+             *     to the same location using either layout qualifiers or via
+             *     the OpenGL API. However, such aliasing is intended only to
+             *     support vertex shaders where each execution path accesses
+             *     at most one input per each location. Implementations are
+             *     permitted, but not required, to generate link-time errors
+             *     if they detect that every path through the vertex shader
+             *     executable accesses multiple inputs assigned to any single
+             *     location. For all shader types, a program will fail to link
+             *     if explicit location assignments leave the linker unable
+             *     to find space for other variables without explicit
+             *     assignments."
+             *
+             * From OpenGL ES 3.0 spec, page 56:
+             *
+             *    "Binding more than one attribute name to the same location
+             *     is referred to as aliasing, and is not permitted in OpenGL
+             *     ES Shading Language 3.00 vertex shaders. LinkProgram will
+             *     fail when this condition exists. However, aliasing is
+             *     possible in OpenGL ES Shading Language 1.00 vertex shaders.
+             *     This will only work if only one of the aliased attributes
+             *     is active in the executable program, or if no path through
+             *     the shader consumes more than one attribute of a set of
+             *     attributes aliased to the same location. A link error can
+             *     occur if the linker determines that every path through the
+             *     shader consumes multiple aliased attributes, but implemen-
+             *     tations are not required to generate an error in this case."
+             *
+             * After looking at above references from OpenGL, OpenGL ES and
+             * GLSL specifications, we allow aliasing of vertex input variables
+             * in: OpenGL 2.0 (and above) and OpenGL ES 2.0.
+             *
+             * NOTE: This is not required by the spec but its worth mentioning
+             * here that we're not doing anything to make sure that no path
+             * through the vertex shader executable accesses multiple inputs
+             * assigned to any single location.
+             */
+
+            /* Mask representing the contiguous slots that will be used by
+             * this attribute.
+             */
+            const unsigned attr = var->data.location - generic_base;
+            const unsigned use_mask = (1 << slots) - 1;
+            const char *const string = (target_index == MESA_SHADER_VERTEX)
+               ? "vertex shader input" : "fragment shader output";
+
+            /* Generate a link error if the requested locations for this
+             * attribute exceed the maximum allowed attribute location.
+             */
+            if (attr + slots > max_index) {
+               linker_error(prog,
+                           "insufficient contiguous locations "
+                           "available for %s `%s' %d %d %d\n", string,
+                           var->name, used_locations, use_mask, attr);
+               return false;
+            }
+
+            /* Generate a link error if the set of bits requested for this
+             * attribute overlaps any previously allocated bits.
+             */
+            if ((~(use_mask << attr) & used_locations) != used_locations) {
+               if (target_index == MESA_SHADER_FRAGMENT && !prog->IsES) {
+                  /* From section 4.4.2 (Output Layout Qualifiers) of the GLSL
+                   * 4.40 spec:
+                   *
+                   *    "Additionally, for fragment shader outputs, if two
+                   *    variables are placed within the same location, they
+                   *    must have the same underlying type (floating-point or
+                   *    integer). No component aliasing of output variables or
+                   *    members is allowed.
+                   */
+                  for (unsigned i = 0; i < assigned_attr; i++) {
+                     /* Skip the overlapping checks if the index is
+                      * different
+                      */
+                     if (assigned[i]->data.index != var->data.index)
+                        continue;
+
+                     unsigned assigned_slots =
+                        glsl_count_attribute_slots(assigned[i]->type, false);
+                     unsigned assig_attr =
+                        assigned[i]->data.location - generic_base;
+                     unsigned assigned_use_mask = (1 << assigned_slots) - 1;
+
+                     if ((assigned_use_mask << assig_attr) &
+                         (use_mask << attr)) {
+
+                        const struct glsl_type *assigned_type =
+                           glsl_without_array(assigned[i]->type);
+                        const struct glsl_type *type =
+                           glsl_without_array(var->type);
+                        if (glsl_get_base_type(assigned_type) !=
+                            glsl_get_base_type(type)) {
+                           linker_error(prog, "types do not match for aliased"
+                                        " %ss %s and %s\n", string,
+                                        assigned[i]->name, var->name);
+                           return false;
+                        }
+
+                        unsigned assigned_component_mask =
+                           ((1 << glsl_get_vector_elements(assigned_type)) - 1) <<
+                           assigned[i]->data.location_frac;
+                        unsigned component_mask =
+                           ((1 << glsl_get_vector_elements(type)) - 1) <<
+                           var->data.location_frac;
+                        if (assigned_component_mask & component_mask) {
+                           linker_error(prog, "overlapping component is "
+                                        "assigned to %ss %s and %s "
+                                        "(component=%d)\n",
+                                        string, assigned[i]->name, var->name,
+                                        var->data.location_frac);
+                           return false;
+                        }
+                     }
+                  }
+               } else if (target_index == MESA_SHADER_FRAGMENT ||
+                          (prog->IsES && prog->GLSL_Version >= 300)) {
+
+                  if (!location_overlap_by_index(assigned, assigned_attr, var))
+                     continue;
+
+                  linker_error(prog, "overlapping location is assigned "
+                               "to %s `%s' %d %d %d\n", string, var->name,
+                               used_locations, use_mask, attr);
+                  return false;
+               } else {
+                  linker_warning(prog, "overlapping location is assigned "
+                                 "to %s `%s' %d %d %d\n", string, var->name,
+                                 used_locations, use_mask, attr);
+               }
+            }
+
+            /* We need to track too for ES shaders (both fragment and vertex)
+             * in order to properly skip overlapping checks when the location
+             * is the same but we have different index.
+             *
+             * At most one variable per fragment output component should reach
+             * this.
+             */
+            assert(assigned_attr < ARRAY_SIZE(assigned));
+            assigned[assigned_attr] = var;
+            assigned_attr++;
+
+            used_locations |= (use_mask << attr);
+
+            /* From the GL 4.5 core spec, section 11.1.1 (Vertex Attributes):
+             *
+             * "A program with more than the value of MAX_VERTEX_ATTRIBS
+             *  active attribute variables may fail to link, unless
+             *  device-dependent optimizations are able to make the program
+             *  fit within available hardware resources. For the purposes
+             *  of this test, attribute variables of the type dvec3, dvec4,
+             *  dmat2x3, dmat2x4, dmat3, dmat3x4, dmat4x3, and dmat4 may
+             *  count as consuming twice as many attributes as equivalent
+             *  single-precision types. While these types use the same number
+             *  of generic attributes as their single-precision equivalents,
+             *  implementations are permitted to consume two single-precision
+             *  vectors of internal storage for each three- or four-component
+             *  double-precision vector."
+             *
+             * Mark this attribute slot as taking up twice as much space
+             * so we can count it properly against limits.  According to
+             * issue (3) of the GL_ARB_vertex_attrib_64bit behavior, this
+             * is optional behavior, but it seems preferable.
+             */
+            if (glsl_type_is_dual_slot(glsl_without_array(var->type)))
+               double_storage_locations |= (use_mask << attr);
+         }
+
+         continue;
+      }
+
+      if (num_attr >= max_index) {
+         linker_error(prog, "too many %s (max %u)",
+                      target_index == MESA_SHADER_VERTEX ?
+                      "vertex shader inputs" : "fragment shader outputs",
+                      max_index);
+         return false;
+      }
+      to_assign[num_attr].slots = slots;
+      to_assign[num_attr].var = var;
+      to_assign[num_attr].original_idx = num_attr;
+      num_attr++;
+   }
+
+   if (!do_assignment)
+      return true;
+
+   if (target_index == MESA_SHADER_VERTEX) {
+      unsigned total_attribs_size =
+         util_bitcount(used_locations & SAFE_MASK_FROM_INDEX(max_index)) +
+         util_bitcount(double_storage_locations);
+      if (total_attribs_size > max_index) {
+         linker_error(prog,
+                      "attempt to use %d vertex attribute slots only %d available ",
+                      total_attribs_size, max_index);
+         return false;
+      }
+   }
+
+   /* If all of the attributes were assigned locations by the application (or
+    * are built-in attributes with fixed locations), return early.  This should
+    * be the common case.
+    */
+   if (num_attr == 0)
+      return true;
+
+   qsort(to_assign, num_attr, sizeof(to_assign[0]), &compare_attr);
+
+   if (target_index == MESA_SHADER_VERTEX) {
+      /* VERT_ATTRIB_GENERIC0 is a pseudo-alias for VERT_ATTRIB_POS.  It can
+       * only be explicitly assigned by via glBindAttribLocation.  Mark it as
+       * reserved to prevent it from being automatically allocated below.
+       */
+      if (find_deref(shader, "gl_Vertex"))
+         used_locations |= (1 << 0);
+   }
+
+   for (unsigned i = 0; i < num_attr; i++) {
+      /* Mask representing the contiguous slots that will be used by this
+       * attribute.
+       */
+      const unsigned use_mask = (1 << to_assign[i].slots) - 1;
+
+      int location = find_available_slots(used_locations, to_assign[i].slots);
+
+      if (location < 0) {
+         const char *const string = (target_index == MESA_SHADER_VERTEX)
+            ? "vertex shader input" : "fragment shader output";
+
+         linker_error(prog,
+                      "insufficient contiguous locations "
+                      "available for %s `%s'\n",
+                      string, to_assign[i].var->name);
+         return false;
+      }
+
+      to_assign[i].var->data.location = generic_base + location;
+      used_locations |= (use_mask << location);
+
+      if (glsl_type_is_dual_slot(glsl_without_array(to_assign[i].var->type)))
+         double_storage_locations |= (use_mask << location);
+   }
+
+   /* Now that we have all the locations, from the GL 4.5 core spec, section
+    * 11.1.1 (Vertex Attributes), dvec3, dvec4, dmat2x3, dmat2x4, dmat3,
+    * dmat3x4, dmat4x3, and dmat4 count as consuming twice as many attributes
+    * as equivalent single-precision types.
+    */
+   if (target_index == MESA_SHADER_VERTEX) {
+      unsigned total_attribs_size =
+         util_bitcount(used_locations & SAFE_MASK_FROM_INDEX(max_index)) +
+         util_bitcount(double_storage_locations);
+      if (total_attribs_size > max_index) {
+         linker_error(prog,
+                      "attempt to use %d vertex attribute slots only %d available ",
+                      total_attribs_size, max_index);
+         return false;
+      }
+   }
+
+   return true;
 }
 
 static bool
@@ -115,7 +1527,8 @@ static bool
 process_xfb_layout_qualifiers(void *mem_ctx, const struct gl_linked_shader *sh,
                               struct gl_shader_program *prog,
                               unsigned *num_xfb_decls,
-                              char ***varying_names)
+                              char ***varying_names,
+                              bool *compact_arrays)
 {
    bool has_xfb_qualifiers = false;
 
@@ -130,6 +1543,7 @@ process_xfb_layout_qualifiers(void *mem_ctx, const struct gl_linked_shader *sh,
       }
    }
 
+   *compact_arrays = sh->Program->nir->options->compact_arrays;
    nir_foreach_shader_out_variable(var, sh->Program->nir) {
       /* From the ARB_enhanced_layouts spec:
        *
@@ -152,6 +1566,7 @@ process_xfb_layout_qualifiers(void *mem_ctx, const struct gl_linked_shader *sh,
 
    if (*num_xfb_decls == 0)
       return has_xfb_qualifiers;
+
 
    unsigned i = 0;
    *varying_names = ralloc_array(mem_ctx, char *, *num_xfb_decls);
@@ -194,7 +1609,7 @@ process_xfb_layout_qualifiers(void *mem_ctx, const struct gl_linked_shader *sh,
 static void
 xfb_decl_init(struct xfb_decl *xfb_decl, const struct gl_constants *consts,
               const struct gl_extensions *exts, const void *mem_ctx,
-              const char *input)
+              const char *input, bool compact_arrays)
 {
    /* We don't have to be pedantic about what is a valid GLSL variable name,
     * because any variable with an invalid name can't exist in the IR anyway.
@@ -251,21 +1666,14 @@ xfb_decl_init(struct xfb_decl *xfb_decl, const struct gl_constants *consts,
     * class must behave specially to account for the fact that gl_ClipDistance
     * is converted from a float[8] to a vec4[2].
     */
-   if (consts->ShaderCompilerOptions[MESA_SHADER_VERTEX].LowerCombinedClipCullDistance &&
+   if (!compact_arrays &&
        strcmp(xfb_decl->var_name, "gl_ClipDistance") == 0) {
       xfb_decl->lowered_builtin_array_variable = clip_distance;
    }
-   if (consts->ShaderCompilerOptions[MESA_SHADER_VERTEX].LowerCombinedClipCullDistance &&
+   if (!compact_arrays &&
        strcmp(xfb_decl->var_name, "gl_CullDistance") == 0) {
       xfb_decl->lowered_builtin_array_variable = cull_distance;
    }
-
-   if (consts->LowerTessLevel &&
-       (strcmp(xfb_decl->var_name, "gl_TessLevelOuter") == 0))
-      xfb_decl->lowered_builtin_array_variable = tess_level_outer;
-   if (consts->LowerTessLevel &&
-       (strcmp(xfb_decl->var_name, "gl_TessLevelInner") == 0))
-      xfb_decl->lowered_builtin_array_variable = tess_level_inner;
 }
 
 /**
@@ -332,17 +1740,11 @@ xfb_decl_assign_location(struct xfb_decl *xfb_decl,
       switch (xfb_decl->lowered_builtin_array_variable) {
       case clip_distance:
          actual_array_size = prog->last_vert_prog ?
-            prog->last_vert_prog->info.clip_distance_array_size : 0;
+            prog->last_vert_prog->nir->info.clip_distance_array_size : 0;
          break;
       case cull_distance:
          actual_array_size = prog->last_vert_prog ?
-            prog->last_vert_prog->info.cull_distance_array_size : 0;
-         break;
-      case tess_level_outer:
-         actual_array_size = 4;
-         break;
-      case tess_level_inner:
-         actual_array_size = 2;
+            prog->last_vert_prog->nir->info.cull_distance_array_size : 0;
          break;
       case none:
       default:
@@ -367,7 +1769,9 @@ xfb_decl_assign_location(struct xfb_decl *xfb_decl,
                                                 disable_varying_packing,
                                                 xfb_enabled) ||
             strcmp(xfb_decl->matched_candidate->toplevel_var->name, "gl_ClipDistance") == 0 ||
-            strcmp(xfb_decl->matched_candidate->toplevel_var->name, "gl_CullDistance") == 0;
+            strcmp(xfb_decl->matched_candidate->toplevel_var->name, "gl_CullDistance") == 0 ||
+            strcmp(xfb_decl->matched_candidate->toplevel_var->name, "gl_TessLevelInner") == 0 ||
+            strcmp(xfb_decl->matched_candidate->toplevel_var->name, "gl_TessLevelOuter") == 0;
 
          unsigned array_elem_size = xfb_decl->lowered_builtin_array_variable ?
             1 : (array_will_be_lowered ? vector_elements : 4) * matrix_cols * dmul;
@@ -686,16 +2090,8 @@ xfb_decl_find_candidate(struct xfb_decl *xfb_decl,
       name = xfb_decl->var_name;
       break;
    case clip_distance:
-      name = "gl_ClipDistanceMESA";
-      break;
    case cull_distance:
-      name = "gl_CullDistanceMESA";
-      break;
-   case tess_level_outer:
-      name = "gl_TessLevelOuterMESA";
-      break;
-   case tess_level_inner:
-      name = "gl_TessLevelInnerMESA";
+      name = "gl_ClipDistanceMESA";
       break;
    }
    struct hash_entry *entry =
@@ -747,10 +2143,10 @@ parse_xfb_decls(const struct gl_constants *consts,
                 const struct gl_extensions *exts,
                 struct gl_shader_program *prog,
                 const void *mem_ctx, unsigned num_names,
-                char **varying_names, struct xfb_decl *decls)
+                char **varying_names, struct xfb_decl *decls, bool compact_arrays)
 {
    for (unsigned i = 0; i < num_names; ++i) {
-      xfb_decl_init(&decls[i], consts, exts, mem_ctx, varying_names[i]);
+      xfb_decl_init(&decls[i], consts, exts, mem_ctx, varying_names[i], compact_arrays);
 
       if (!xfb_decl_is_varying(&decls[i]))
          continue;
@@ -991,6 +2387,12 @@ struct match {
     * value 0.
     */
    unsigned generic_location;
+
+   /**
+    * Original index, used as a fallback sorting key to ensure
+    * a stable sort
+    */
+   unsigned original_index;
 };
 
 /**
@@ -1063,7 +2465,9 @@ varying_matches_match_comparator(const void *x_generic, const void *y_generic)
 
    if (x->packing_class != y->packing_class)
       return x->packing_class - y->packing_class;
-   return x->packing_order - y->packing_order;
+   if (x->packing_order != y->packing_order)
+      return x->packing_order - y->packing_order;
+   return x->original_index - y->original_index;
 }
 
 /**
@@ -1074,21 +2478,20 @@ static int
 varying_matches_xfb_comparator(const void *x_generic, const void *y_generic)
 {
    const struct match *x = (const struct match *) x_generic;
+   const struct match *y = (const struct match *) y_generic;
+   /* if both varying are used by transform feedback, sort them */
+   if (x->producer_var != NULL && x->producer_var->data.is_xfb_only) {
+      if (y->producer_var != NULL && y->producer_var->data.is_xfb_only)
+         return 0;
+      /* if x is varying and y is not, put y first */
+      return +1;
+   } else if (y->producer_var != NULL && y->producer_var->data.is_xfb_only) {
+      /* if y is varying and x is not, leave x first */
+      return -1;
+   }
 
-   if (x->producer_var != NULL && x->producer_var->data.is_xfb_only)
-      return varying_matches_match_comparator(x_generic, y_generic);
-
-   /* FIXME: When the comparator returns 0 it means the elements being
-    * compared are equivalent. However the qsort documentation says:
-    *
-    *    "The order of equivalent elements is undefined."
-    *
-    * In practice the sort ends up reversing the order of the varyings which
-    * means locations are also assigned in this reversed order and happens to
-    * be what we want. This is also whats happening in
-    * varying_matches_match_comparator().
-    */
-   return 0;
+   /* otherwise leave the order alone */
+   return x->original_index - y->original_index;
 }
 
 /**
@@ -1099,21 +2502,15 @@ static int
 varying_matches_not_xfb_comparator(const void *x_generic, const void *y_generic)
 {
    const struct match *x = (const struct match *) x_generic;
+   const struct match *y = (const struct match *) y_generic;
 
-   if (x->producer_var != NULL && !x->producer_var->data.is_xfb)
+   if ( (x->producer_var != NULL && !x->producer_var->data.is_xfb)
+        && (y->producer_var != NULL && !y->producer_var->data.is_xfb) )
+      /* if both are non-xfb, then sort them */
       return varying_matches_match_comparator(x_generic, y_generic);
 
-   /* FIXME: When the comparator returns 0 it means the elements being
-    * compared are equivalent. However the qsort documentation says:
-    *
-    *    "The order of equivalent elements is undefined."
-    *
-    * In practice the sort ends up reversing the order of the varyings which
-    * means locations are also assigned in this reversed order and happens to
-    * be what we want. This is also whats happening in
-    * varying_matches_match_comparator().
-    */
-   return 0;
+   /* otherwise, leave the order alone */
+   return x->original_index - y->original_index;
 }
 
 static bool
@@ -1277,15 +2674,6 @@ varying_matches_compute_packing_order(const nir_variable *var)
 }
 
 /**
- * Built-in / reserved GL variables names start with "gl_"
- */
-static bool
-is_gl_identifier(const char *s)
-{
-   return s && s[0] == 'g' && s[1] == 'l' && s[2] == '_';
-}
-
-/**
  * Record the given producer/consumer variable pair in the list of variables
  * that should later be assigned locations.
  *
@@ -1402,24 +2790,27 @@ varying_matches_record(void *mem_ctx, struct varying_matches *vm,
  *                        allocated
  * \return number of slots (4-element vectors) allocated
  */
-static unsigned
+static int
 varying_matches_assign_locations(struct varying_matches *vm,
                                  struct gl_shader_program *prog,
                                  uint8_t components[], uint64_t reserved_slots)
 {
+   /* Establish the original order of the varying_matches array; our
+    * sorts will use this for sorting when the varyings do not have
+    * xfb qualifiers
+    */
+   for (unsigned i = 0; i < vm->num_matches; i++)
+      vm->matches[i].original_index = i;
+
    /* If packing has been disabled then we cannot safely sort the varyings by
     * class as it may mean we are using a version of OpenGL where
     * interpolation qualifiers are not guaranteed to be matching across
     * shaders, sorting in this case could result in mismatching shader
-    * interfaces.
-    * When packing is disabled the sort orders varyings used by transform
-    * feedback first, but also depends on *undefined behaviour* of qsort to
-    * reverse the order of the varyings. See: xfb_comparator().
+    * interfaces. So we sort only the varyings used by transform feedback.
     *
     * If packing is only disabled for xfb varyings (mutually exclusive with
     * disable_varying_packing), we then group varyings depending on if they
-    * are captured for transform feedback. The same *undefined behaviour* is
-    * taken advantage of.
+    * are captured for transform feedback.
     */
    if (vm->disable_varying_packing) {
       /* Only sort varyings that are only used by transform feedback. */
@@ -1551,6 +2942,7 @@ varying_matches_assign_locations(struct varying_matches *vm,
                       "packed between varyings with explicit locations. Try "
                       "using an explicit location for arrays and structs.",
                       var->name);
+         return -1;
       }
 
       if (slot_end < MAX_VARYINGS_INCL_PATCH * 4u) {
@@ -1693,30 +3085,6 @@ varying_matches_store_locations(struct varying_matches *vm)
          }
       }
    }
-}
-
-/**
- * Is the given variable a varying variable to be counted against the
- * limit in ctx->Const.MaxVarying?
- * This includes variables such as texcoords, colors and generic
- * varyings, but excludes variables such as gl_FrontFacing and gl_FragCoord.
- */
-static bool
-var_counts_against_varying_limit(gl_shader_stage stage, const nir_variable *var)
-{
-   /* Only fragment shaders will take a varying variable as an input */
-   if (stage == MESA_SHADER_FRAGMENT &&
-       var->data.mode == nir_var_shader_in) {
-      switch (var->data.location) {
-      case VARYING_SLOT_POS:
-      case VARYING_SLOT_FACE:
-      case VARYING_SLOT_PNTC:
-         return false;
-      default:
-         return true;
-      }
-   }
-   return false;
 }
 
 struct tfeedback_candidate_generator_state {
@@ -2030,72 +3398,6 @@ reserved_varying_slot(struct gl_linked_shader *sh,
    return slots;
 }
 
-/**
- * Sets the bits in the inputs_read, or outputs_written
- * bitfield corresponding to this variable.
- */
-static void
-set_variable_io_mask(BITSET_WORD *bits, nir_variable *var, gl_shader_stage stage)
-{
-   assert(var->data.mode == nir_var_shader_in ||
-          var->data.mode == nir_var_shader_out);
-   assert(var->data.location >= VARYING_SLOT_VAR0);
-
-   const struct glsl_type *type = var->type;
-   if (nir_is_arrayed_io(var, stage) || var->data.per_view) {
-      assert(glsl_type_is_array(type));
-      type = glsl_get_array_element(type);
-   }
-
-   unsigned location = var->data.location - VARYING_SLOT_VAR0;
-   unsigned slots = glsl_count_attribute_slots(type, false);
-   for (unsigned i = 0; i < slots; i++) {
-      BITSET_SET(bits, location + i);
-   }
-}
-
-static uint8_t
-get_num_components(nir_variable *var)
-{
-   if (glsl_type_is_struct_or_ifc(glsl_without_array(var->type)))
-      return 4;
-
-   return glsl_get_vector_elements(glsl_without_array(var->type));
-}
-
-static void
-tcs_add_output_reads(nir_shader *shader, BITSET_WORD **read)
-{
-   nir_foreach_function(function, shader) {
-      if (!function->impl)
-         continue;
-
-      nir_foreach_block(block, function->impl) {
-         nir_foreach_instr(instr, block) {
-            if (instr->type != nir_instr_type_intrinsic)
-               continue;
-
-            nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
-            if (intrin->intrinsic != nir_intrinsic_load_deref)
-               continue;
-
-            nir_deref_instr *deref = nir_src_as_deref(intrin->src[0]);
-            if (!nir_deref_mode_is(deref, nir_var_shader_out))
-               continue;
-
-            nir_variable *var = nir_deref_instr_get_variable(deref);
-            for (unsigned i = 0; i < get_num_components(var); i++) {
-               if (var->data.location < VARYING_SLOT_VAR0)
-                  continue;
-
-               unsigned comp = var->data.location_frac;
-               set_variable_io_mask(read[comp + i], var, shader->info.stage);
-            }
-         }
-      }
-   }
-}
-
 /* We need to replace any interp intrinsics with undefined (shader_temp) inputs
  * as no further NIR pass expects to see this.
  */
@@ -2112,12 +3414,10 @@ replace_unused_interpolate_at_with_undef(nir_builder *b, nir_instr *instr,
          nir_variable *var = nir_intrinsic_get_var(intrin, 0);
          if (var->data.mode == nir_var_shader_temp) {
             /* Create undef and rewrite the interp uses */
-            nir_ssa_def *undef =
-               nir_ssa_undef(b, intrin->dest.ssa.num_components,
-                             intrin->dest.ssa.bit_size);
-            nir_ssa_def_rewrite_uses(&intrin->dest.ssa, undef);
-
-            nir_instr_remove(&intrin->instr);
+            nir_def *undef =
+               nir_undef(b, intrin->def.num_components,
+                             intrin->def.bit_size);
+            nir_def_replace(&intrin->def, undef);
             return true;
          }
       }
@@ -2133,214 +3433,12 @@ fixup_vars_lowered_to_temp(nir_shader *shader, nir_variable_mode mode)
    if (mode == nir_var_shader_in && shader->info.stage == MESA_SHADER_FRAGMENT) {
       (void) nir_shader_instructions_pass(shader,
                                           replace_unused_interpolate_at_with_undef,
-                                          nir_metadata_block_index |
-                                          nir_metadata_dominance,
+                                          nir_metadata_control_flow,
                                           NULL);
    }
 
    nir_lower_global_vars_to_local(shader);
    nir_fixup_deref_modes(shader);
-}
-
-/**
- * Helper for removing unused shader I/O variables, by demoting them to global
- * variables (which may then be dead code eliminated).
- *
- * Example usage is:
- *
- * progress = nir_remove_unused_io_vars(producer, consumer, nir_var_shader_out,
- *                                      read, patches_read) ||
- *                                      progress;
- *
- * The "used" should be an array of 4 BITSET_WORDs representing each
- * .location_frac used.  Note that for vector variables, only the first channel
- * (.location_frac) is examined for deciding if the variable is used!
- */
-static bool
-remove_unused_io_vars(nir_shader *producer, nir_shader *consumer,
-                      struct gl_shader_program *prog,
-                      nir_variable_mode mode,
-                      BITSET_WORD **used_by_other_stage)
-{
-   assert(mode == nir_var_shader_in || mode == nir_var_shader_out);
-
-   bool progress = false;
-   nir_shader *shader = mode == nir_var_shader_out ? producer : consumer;
-
-   BITSET_WORD **used;
-   nir_foreach_variable_with_modes_safe(var, shader, mode) {
-      used = used_by_other_stage;
-
-      /* Skip builtins dead builtins are removed elsewhere */
-      if (is_gl_identifier(var->name))
-         continue;
-
-      if (var->data.location < VARYING_SLOT_VAR0 && var->data.location >= 0)
-         continue;
-
-      /* Skip xfb varyings and any other type we cannot remove */
-      if (var->data.always_active_io)
-         continue;
-
-      if (var->data.explicit_xfb_buffer)
-         continue;
-
-      BITSET_WORD *other_stage = used[var->data.location_frac];
-
-      /* if location == -1 lower varying to global as it has no match and is not
-       * a xfb varying, this must be done after skiping bultins as builtins
-       * could be assigned a location of -1.
-       * We also lower unused varyings with explicit locations.
-       */
-      bool use_found = false;
-      if (var->data.location >= 0) {
-         unsigned location = var->data.location - VARYING_SLOT_VAR0;
-
-         const struct glsl_type *type = var->type;
-         if (nir_is_arrayed_io(var, shader->info.stage) || var->data.per_view) {
-            assert(glsl_type_is_array(type));
-            type = glsl_get_array_element(type);
-         }
-
-         unsigned slots = glsl_count_attribute_slots(type, false);
-         for (unsigned i = 0; i < slots; i++) {
-            if (BITSET_TEST(other_stage, location + i)) {
-               use_found = true;
-               break;
-            }
-         }
-      }
-
-      if (!use_found) {
-         /* This one is invalid, make it a global variable instead */
-         var->data.location = 0;
-         var->data.mode = nir_var_shader_temp;
-
-         progress = true;
-
-         if (mode == nir_var_shader_in) {
-            if (!prog->IsES && prog->data->Version <= 120) {
-               /* On page 25 (page 31 of the PDF) of the GLSL 1.20 spec:
-                *
-                *     Only those varying variables used (i.e. read) in
-                *     the fragment shader executable must be written to
-                *     by the vertex shader executable; declaring
-                *     superfluous varying variables in a vertex shader is
-                *     permissible.
-                *
-                * We interpret this text as meaning that the VS must
-                * write the variable for the FS to read it.  See
-                * "glsl1-varying read but not written" in piglit.
-                */
-               linker_error(prog, "%s shader varying %s not written "
-                            "by %s shader\n.",
-                            _mesa_shader_stage_to_string(consumer->info.stage),
-                            var->name,
-                            _mesa_shader_stage_to_string(producer->info.stage));
-            } else {
-               linker_warning(prog, "%s shader varying %s not written "
-                              "by %s shader\n.",
-                              _mesa_shader_stage_to_string(consumer->info.stage),
-                              var->name,
-                              _mesa_shader_stage_to_string(producer->info.stage));
-            }
-         }
-      }
-   }
-
-   if (progress)
-      fixup_vars_lowered_to_temp(shader, mode);
-
-   return progress;
-}
-
-static bool
-remove_unused_varyings(nir_shader *producer, nir_shader *consumer,
-                       struct gl_shader_program *prog, void *mem_ctx)
-{
-   assert(producer->info.stage != MESA_SHADER_FRAGMENT);
-   assert(consumer->info.stage != MESA_SHADER_VERTEX);
-
-   int max_loc_out = 0;
-   nir_foreach_shader_out_variable(var, producer) {
-      if (var->data.location < VARYING_SLOT_VAR0)
-         continue;
-
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, producer->info.stage) || var->data.per_view) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
-      unsigned slots = glsl_count_attribute_slots(type, false);
-
-      max_loc_out = max_loc_out < (var->data.location - VARYING_SLOT_VAR0) + slots ?
-         (var->data.location - VARYING_SLOT_VAR0) + slots : max_loc_out;
-   }
-
-   int max_loc_in = 0;
-   nir_foreach_shader_in_variable(var, consumer) {
-      if (var->data.location < VARYING_SLOT_VAR0)
-         continue;
-
-      const struct glsl_type *type = var->type;
-      if (nir_is_arrayed_io(var, consumer->info.stage) || var->data.per_view) {
-         assert(glsl_type_is_array(type));
-         type = glsl_get_array_element(type);
-      }
-      unsigned slots = glsl_count_attribute_slots(type, false);
-
-      max_loc_in = max_loc_in < (var->data.location - VARYING_SLOT_VAR0) + slots ?
-         (var->data.location - VARYING_SLOT_VAR0) + slots : max_loc_in;
-   }
-
-   /* Old glsl shaders that don't use explicit locations can contain greater
-    * than 64 varyings before unused varyings are removed so we must count them
-    * and make use of the BITSET macros to keep track of used slots. Once we
-    * have removed these excess varyings we can make use of further nir varying
-    * linking optimimisation passes.
-    */
-   BITSET_WORD *read[4];
-   BITSET_WORD *written[4];
-   int max_loc = MAX2(max_loc_in, max_loc_out);
-   for (unsigned i = 0; i < 4; i++) {
-      read[i] = rzalloc_array(mem_ctx, BITSET_WORD, BITSET_WORDS(max_loc));
-      written[i] = rzalloc_array(mem_ctx, BITSET_WORD, BITSET_WORDS(max_loc));
-   }
-
-   nir_foreach_shader_out_variable(var, producer) {
-      if (var->data.location < VARYING_SLOT_VAR0)
-         continue;
-
-      for (unsigned i = 0; i < get_num_components(var); i++) {
-         unsigned comp = var->data.location_frac;
-         set_variable_io_mask(written[comp + i], var, producer->info.stage);
-      }
-   }
-
-   nir_foreach_shader_in_variable(var, consumer) {
-      if (var->data.location < VARYING_SLOT_VAR0)
-         continue;
-
-      for (unsigned i = 0; i < get_num_components(var); i++) {
-         unsigned comp = var->data.location_frac;
-         set_variable_io_mask(read[comp + i], var, consumer->info.stage);
-      }
-   }
-
-   /* Each TCS invocation can read data written by other TCS invocations,
-    * so even if the outputs are not used by the TES we must also make
-    * sure they are not read by the TCS before demoting them to globals.
-    */
-   if (producer->info.stage == MESA_SHADER_TESS_CTRL)
-      tcs_add_output_reads(producer, read);
-
-   bool progress = false;
-   progress =
-      remove_unused_io_vars(producer, consumer, prog, nir_var_shader_out, read);
-   progress =
-      remove_unused_io_vars(producer, consumer, prog, nir_var_shader_in, written) || progress;
-
-   return progress;
 }
 
 static bool
@@ -2607,54 +3705,6 @@ assign_initial_varying_locations(const struct gl_constants *consts,
    return true;
 }
 
-static void
-link_shader_opts(struct varying_matches *vm,
-                 nir_shader *producer, nir_shader *consumer,
-                 struct gl_shader_program *prog, void *mem_ctx)
-{
-   /* If we can't pack the stage using this pass then we can't lower io to
-    * scalar just yet. Instead we leave it to a later NIR linking pass that uses
-    * ARB_enhanced_layout style packing to pack things further.
-    *
-    * Otherwise we might end up causing linking errors and perf regressions
-    * because the new scalars will be assigned individual slots and can overflow
-    * the available slots.
-    */
-   if (producer->options->lower_to_scalar && !vm->disable_varying_packing &&
-      !vm->disable_xfb_packing) {
-      NIR_PASS_V(producer, nir_lower_io_to_scalar_early, nir_var_shader_out);
-      NIR_PASS_V(consumer, nir_lower_io_to_scalar_early, nir_var_shader_in);
-   }
-
-   gl_nir_opts(producer);
-   gl_nir_opts(consumer);
-
-   if (nir_link_opt_varyings(producer, consumer))
-      gl_nir_opts(consumer);
-
-   NIR_PASS_V(producer, nir_remove_dead_variables, nir_var_shader_out, NULL);
-   NIR_PASS_V(consumer, nir_remove_dead_variables, nir_var_shader_in, NULL);
-
-   if (remove_unused_varyings(producer, consumer, prog, mem_ctx)) {
-      NIR_PASS_V(producer, nir_lower_global_vars_to_local);
-      NIR_PASS_V(consumer, nir_lower_global_vars_to_local);
-
-      gl_nir_opts(producer);
-      gl_nir_opts(consumer);
-
-      /* Optimizations can cause varyings to become unused.
-       * nir_compact_varyings() depends on all dead varyings being removed so
-       * we need to call nir_remove_dead_variables() again here.
-       */
-      NIR_PASS_V(producer, nir_remove_dead_variables, nir_var_shader_out,
-                 NULL);
-      NIR_PASS_V(consumer, nir_remove_dead_variables, nir_var_shader_in,
-                 NULL);
-   }
-
-   nir_link_varying_precision(producer, consumer);
-}
-
 /**
  * Assign locations for all variables that are produced in one pipeline stage
  * (the "producer") and consumed in the next stage (the "consumer").
@@ -2785,8 +3835,11 @@ assign_final_varying_locations(const struct gl_constants *consts,
    }
 
    uint8_t components[MAX_VARYINGS_INCL_PATCH] = {0};
-   const unsigned slots_used =
+   const int slots_used =
       varying_matches_assign_locations(vm, prog, components, reserved_slots);
+   if (slots_used == -1)
+      return false;
+
    varying_matches_store_locations(vm);
 
    for (unsigned i = 0; i < num_xfb_decls; ++i) {
@@ -2808,94 +3861,13 @@ assign_final_varying_locations(const struct gl_constants *consts,
    if (consumer) {
       unsigned consumer_vertices = 0;
       if (consumer && consumer->Stage == MESA_SHADER_GEOMETRY)
-         consumer_vertices = prog->Geom.VerticesIn;
+         consumer_vertices = consumer->Program->nir->info.gs.vertices_in;
 
       gl_nir_lower_packed_varyings(consts, prog, mem_ctx, slots_used, components,
                                    nir_var_shader_in, consumer_vertices,
                                    consumer, vm->disable_varying_packing,
                                    vm->disable_xfb_packing, vm->xfb_enabled);
       nir_lower_pack(consumer->Program->nir);
-   }
-
-   return true;
-}
-
-static bool
-check_against_output_limit(const struct gl_constants *consts, gl_api api,
-                           struct gl_shader_program *prog,
-                           struct gl_linked_shader *producer,
-                           unsigned num_explicit_locations)
-{
-   unsigned output_vectors = num_explicit_locations;
-   nir_foreach_shader_out_variable(var, producer->Program->nir) {
-      if (!var->data.explicit_location &&
-          var_counts_against_varying_limit(producer->Stage, var)) {
-         /* outputs for fragment shader can't be doubles */
-         output_vectors += glsl_count_attribute_slots(var->type, false);
-      }
-   }
-
-   assert(producer->Stage != MESA_SHADER_FRAGMENT);
-   unsigned max_output_components =
-      consts->Program[producer->Stage].MaxOutputComponents;
-
-   const unsigned output_components = output_vectors * 4;
-   if (output_components > max_output_components) {
-      if (api == API_OPENGLES2 || prog->IsES)
-         linker_error(prog, "%s shader uses too many output vectors "
-                      "(%u > %u)\n",
-                      _mesa_shader_stage_to_string(producer->Stage),
-                      output_vectors,
-                      max_output_components / 4);
-      else
-         linker_error(prog, "%s shader uses too many output components "
-                      "(%u > %u)\n",
-                      _mesa_shader_stage_to_string(producer->Stage),
-                      output_components,
-                      max_output_components);
-
-      return false;
-   }
-
-   return true;
-}
-
-static bool
-check_against_input_limit(const struct gl_constants *consts, gl_api api,
-                          struct gl_shader_program *prog,
-                          struct gl_linked_shader *consumer,
-                          unsigned num_explicit_locations)
-{
-   unsigned input_vectors = num_explicit_locations;
-
-   nir_foreach_shader_in_variable(var, consumer->Program->nir) {
-      if (!var->data.explicit_location &&
-          var_counts_against_varying_limit(consumer->Stage, var)) {
-         /* vertex inputs aren't varying counted */
-         input_vectors += glsl_count_attribute_slots(var->type, false);
-      }
-   }
-
-   assert(consumer->Stage != MESA_SHADER_VERTEX);
-   unsigned max_input_components =
-      consts->Program[consumer->Stage].MaxInputComponents;
-
-   const unsigned input_components = input_vectors * 4;
-   if (input_components > max_input_components) {
-      if (api == API_OPENGLES2 || prog->IsES)
-         linker_error(prog, "%s shader uses too many input vectors "
-                      "(%u > %u)\n",
-                      _mesa_shader_stage_to_string(consumer->Stage),
-                      input_vectors,
-                      max_input_components / 4);
-      else
-         linker_error(prog, "%s shader uses too many input components "
-                      "(%u > %u)\n",
-                      _mesa_shader_stage_to_string(consumer->Stage),
-                      input_components,
-                      max_input_components);
-
-      return false;
    }
 
    return true;
@@ -2921,6 +3893,24 @@ remove_unused_shader_inputs_and_outputs(struct gl_shader_program *prog,
       fixup_vars_lowered_to_temp(shader, mode);
 }
 
+static void
+linker_error_io_limit_exceeded(struct gl_shader_program *prog, gl_api api,
+                               gl_shader_stage stage, unsigned num_comps,
+                               unsigned max_comps, const char *in_or_out_name)
+{
+   if (api == API_OPENGLES2 || prog->IsES) {
+      linker_error(prog, "%s shader uses too many %s vectors "
+                         "(%u > %u)\n",
+                   _mesa_shader_stage_to_string(stage), in_or_out_name,
+                   num_comps / 4, max_comps / 4);
+   } else {
+      linker_error(prog, "%s shader uses too many %s components "
+                         "(%u > %u)\n",
+                   _mesa_shader_stage_to_string(stage), in_or_out_name,
+                   num_comps, max_comps);
+   }
+}
+
 static bool
 link_varyings(struct gl_shader_program *prog, unsigned first,
               unsigned last, const struct gl_constants *consts,
@@ -2929,6 +3919,7 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
    bool has_xfb_qualifiers = false;
    unsigned num_xfb_decls = 0;
    char **varying_names = NULL;
+   bool compact_arrays = false;
    struct xfb_decl *xfb_decls = NULL;
 
    if (last > MESA_SHADER_FRAGMENT)
@@ -2948,7 +3939,8 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
          has_xfb_qualifiers =
             process_xfb_layout_qualifiers(mem_ctx, prog->_LinkedShaders[i],
                                           prog, &num_xfb_decls,
-                                          &varying_names);
+                                          &varying_names,
+                                          &compact_arrays);
          break;
       }
    }
@@ -2976,7 +3968,7 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
       xfb_decls = rzalloc_array(mem_ctx, struct xfb_decl,
                                       num_xfb_decls);
       if (!parse_xfb_decls(consts, exts, prog, mem_ctx, num_xfb_decls,
-                           varying_names, xfb_decls))
+                           varying_names, xfb_decls, compact_arrays))
          return false;
    }
 
@@ -3010,13 +4002,7 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
          return false;
    }
 
-   if (num_shaders == 1) {
-      /* Linking shaders also optimizes them. Separate shaders, compute shaders
-       * and shaders with a fixed-func VS or FS that don't need linking are
-       * optimized here.
-       */
-      gl_nir_opts(linked_shader[0]->Program->nir);
-   } else {
+   if (num_shaders > 1) {
       /* Linking the stages in the opposite order (from fragment to vertex)
        * ensures that inter-shader outputs written to in an earlier stage
        * are eliminated if they are (transitively) not used in a later
@@ -3033,29 +4019,62 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
                                                stage_num_xfb_decls, xfb_decls,
                                                &vm))
             return false;
+      }
+   }
 
-         /* Now that validation is done its safe to remove unused varyings. As
-          * we have both a producer and consumer its safe to remove unused
-          * varyings even if the program is a SSO because the stages are being
-          * linked together i.e. we have a multi-stage SSO.
-          */
-         link_shader_opts(&vm, linked_shader[i]->Program->nir,
-                          linked_shader[i + 1]->Program->nir,
-                          prog, mem_ctx);
+   for (unsigned i = 0; i < num_shaders; i++)
+      gl_nir_opts(linked_shader[i]->Program->nir);
 
+   if (num_shaders > 1) {
+      for (int i = num_shaders - 2; i >= 0; i--) {
+         nir_link_varying_precision(linked_shader[i]->Program->nir,
+                                    linked_shader[i + 1]->Program->nir);
+      }
+
+      /* On page 25 (page 31 of the PDF) of the GLSL 1.20 spec:
+       *
+       *     Only those varying variables used (i.e. read) in
+       *     the fragment shader executable must be written to
+       *     by the vertex shader executable; declaring
+       *     superfluous varying variables in a vertex shader is
+       *     permissible.
+       *
+       * We interpret this text as meaning that the VS must write the variable
+       * for the FS to read it. See "glsl1-varying read but not written" in piglit.
+       *
+       * Since this rule was dropped from GLSL 1.30 and later, we don't do
+       * the same thing for TCS, TES, and GS inputs.
+       */
+      if (!prog->IsES && prog->GLSL_Version <= 120 &&
+          prog->_LinkedShaders[MESA_SHADER_FRAGMENT] &&
+          prog->last_vert_prog) {
+         nir_shader *prev = prog->last_vert_prog->nir;
+         nir_shader *fs = prog->_LinkedShaders[MESA_SHADER_FRAGMENT]->Program->nir;
+
+         nir_foreach_variable_with_modes(var, fs, nir_var_shader_in) {
+            if (!var->data.is_xfb_only && var->data.location == -1) {
+               linker_error(prog, "%s shader varying %s not written "
+                                  "by %s shader\n.",
+                            _mesa_shader_stage_to_string(fs->info.stage),
+                            var->name,
+                            _mesa_shader_stage_to_string(prev->info.stage));
+               return false;
+            }
+         }
+      }
+
+      for (unsigned i = 0; i < num_shaders; i++) {
          remove_unused_shader_inputs_and_outputs(prog, linked_shader[i]->Stage,
-                                                 nir_var_shader_out);
-         remove_unused_shader_inputs_and_outputs(prog,
-                                                 linked_shader[i + 1]->Stage,
-                                                 nir_var_shader_in);
+                                                 (i > 0 ? nir_var_shader_in : 0) |
+                                                 (i < num_shaders - 1 ? nir_var_shader_out : 0));
       }
    }
 
    if (!prog->SeparateShader) {
       /* If not SSO remove unused varyings from the first/last stage */
-      NIR_PASS_V(prog->_LinkedShaders[first]->Program->nir,
+      NIR_PASS(_, prog->_LinkedShaders[first]->Program->nir,
                  nir_remove_dead_variables, nir_var_shader_in, NULL);
-      NIR_PASS_V(prog->_LinkedShaders[last]->Program->nir,
+      NIR_PASS(_, prog->_LinkedShaders[last]->Program->nir,
                  nir_remove_dead_variables, nir_var_shader_out, NULL);
    } else {
       /* Sort inputs / outputs into a canonical order.  This is necessary so
@@ -3109,12 +4128,7 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
          return false;
    }
 
-   if (num_shaders == 1) {
-      gl_nir_opt_dead_builtin_varyings(consts, api, prog, NULL, linked_shader[0],
-                                       0, NULL);
-      gl_nir_opt_dead_builtin_varyings(consts, api, prog, linked_shader[0], NULL,
-                                       num_xfb_decls, xfb_decls);
-   } else {
+   if (num_shaders > 1) {
       /* Linking the stages in the opposite order (from fragment to vertex)
        * ensures that inter-shader outputs written to in an earlier stage
        * are eliminated if they are (transitively) not used in a later
@@ -3128,10 +4142,6 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
          struct gl_linked_shader *const sh_i = prog->_LinkedShaders[i];
          struct gl_linked_shader *const sh_next = prog->_LinkedShaders[next];
 
-         gl_nir_opt_dead_builtin_varyings(consts, api, prog, sh_i, sh_next,
-                                          next == MESA_SHADER_FRAGMENT ? num_xfb_decls : 0,
-                                          xfb_decls);
-
          const uint64_t reserved_out_slots =
             reserved_varying_slot(sh_i, nir_var_shader_out);
          const uint64_t reserved_in_slots =
@@ -3142,17 +4152,6 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
                    xfb_decls, reserved_out_slots | reserved_in_slots, &vm))
             return false;
 
-         /* This must be done after all dead varyings are eliminated. */
-         if (sh_i != NULL) {
-            unsigned slots_used = util_bitcount64(reserved_out_slots);
-            if (!check_against_output_limit(consts, api, prog, sh_i, slots_used))
-               return false;
-         }
-
-         unsigned slots_used = util_bitcount64(reserved_in_slots);
-         if (!check_against_input_limit(consts, api, prog, sh_next, slots_used))
-            return false;
-
          next = i;
       }
    }
@@ -3161,6 +4160,162 @@ link_varyings(struct gl_shader_program *prog, unsigned first,
                              has_xfb_qualifiers, mem_ctx))
       return false;
 
+   assert(prog->data->LinkStatus != LINKING_FAILURE);
+
+   if (prog->last_vert_prog) {
+      prog->last_vert_prog->nir->info.has_transform_feedback_varyings |=
+         num_xfb_decls > 0;
+   }
+
+   /* Assign NIR XFB info to the last stage before the fragment shader */
+   for (int stage = MESA_SHADER_FRAGMENT - 1; stage >= 0; stage--) {
+      struct gl_linked_shader *sh = prog->_LinkedShaders[stage];
+      if (sh && stage != MESA_SHADER_TESS_CTRL) {
+         sh->Program->nir->xfb_info =
+               gl_to_nir_xfb_info(sh->Program->sh.LinkedTransformFeedback,
+                                  sh->Program->nir);
+         break;
+      }
+   }
+
+   /* Lower IO and thoroughly optimize and compact varyings. */
+   gl_nir_lower_optimize_varyings(consts, prog, false);
+
+   /* Report linker errors if shaders use too many inputs/outputs. This should
+    * be done after all dead varyings are eliminated and all other varyings are
+    * optimized and compacted.
+    *
+    * piglit, GLCTS, and dEQP don't have any tests that fail when trying to use
+    * more than 32 varyings on chips that have that many varyings.
+    *
+    * Limits for separate shaders are checked
+    * in validate_explicit_variable_location().
+    */
+   if (num_shaders > 1) {
+      for (unsigned i = first; i <= last; i++) {
+         if (!prog->_LinkedShaders[i])
+            continue;
+
+         nir_shader *nir = prog->_LinkedShaders[i]->Program->nir;
+         nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+
+         if (i != first) {
+            uint64_t inputs_read = nir->info.inputs_read;
+            uint32_t patch_inputs_read = nir->info.patch_inputs_read;
+            uint16_t inputs_read_16bit = nir->info.inputs_read_16bit;
+
+            if (nir->info.stage == MESA_SHADER_TESS_EVAL) {
+               /* These don't count against the limit. */
+               inputs_read &= ~(VARYING_BIT_TESS_LEVEL_INNER |
+                                VARYING_BIT_TESS_LEVEL_OUTER);
+            } else if (nir->info.stage == MESA_SHADER_GEOMETRY) {
+               inputs_read &= ~VARYING_BIT_PRIMITIVE_ID;
+            } else if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+               inputs_read &= ~(VARYING_BIT_POS |
+                                VARYING_BIT_FACE |
+                                VARYING_BIT_PNTC);
+            }
+
+            unsigned num_input_comps = (util_bitcount64(inputs_read) +
+                                        util_bitcount(inputs_read_16bit)) * 4;
+            unsigned num_patch_input_comps = util_bitcount(patch_inputs_read) * 4;
+            unsigned max_input_comps =
+               consts->Program[nir->info.stage].MaxInputComponents;
+
+            if (num_input_comps > max_input_comps) {
+               linker_error_io_limit_exceeded(prog, api, i, num_input_comps,
+                                              max_input_comps, "input");
+               return false;
+            }
+
+            if (nir->info.stage == MESA_SHADER_TESS_EVAL &&
+                num_patch_input_comps > consts->MaxTessPatchComponents) {
+               linker_error_io_limit_exceeded(prog, api, i,
+                                              num_patch_input_comps,
+                                              consts->MaxTessPatchComponents,
+                                              "patch input");
+               return false;
+            }
+         }
+
+         if (i != last) {
+            uint64_t outputs_written = nir->info.outputs_written;
+            uint32_t patch_outputs_written = nir->info.patch_outputs_written;
+            uint16_t outputs_written_16bit = nir->info.outputs_written_16bit;
+
+            if (nir->info.stage == MESA_SHADER_VERTEX ||
+                nir->info.stage == MESA_SHADER_TESS_EVAL ||
+                nir->info.stage == MESA_SHADER_GEOMETRY) {
+               /* The FS cannot or might not read the following.
+                * We could make it more accurate if needed.
+                */
+               outputs_written &= ~(VARYING_BIT_POS |
+                                    VARYING_BIT_PSIZ |
+                                    VARYING_BIT_CLIP_VERTEX |
+                                    /* In theory, these shouldn't count against
+                                     * limits if the FS doesn't read them.
+                                     */
+                                    VARYING_BIT_CLIP_DIST0 |
+                                    VARYING_BIT_CLIP_DIST1 |
+                                    VARYING_BIT_CULL_DIST0 |
+                                    VARYING_BIT_CULL_DIST1 |
+                                    VARYING_BIT_LAYER |
+                                    VARYING_BIT_VIEWPORT |
+                                    VARYING_BIT_VIEWPORT_MASK);
+            } else if (nir->info.stage == MESA_SHADER_TESS_CTRL) {
+               /* These don't count against the limit. */
+               outputs_written &= ~(VARYING_BIT_TESS_LEVEL_INNER |
+                                    VARYING_BIT_TESS_LEVEL_OUTER |
+                                    VARYING_BIT_BOUNDING_BOX0 |
+                                    VARYING_BIT_BOUNDING_BOX1);
+            }
+
+            unsigned num_output_comps = (util_bitcount64(outputs_written) +
+                                         util_bitcount(outputs_written_16bit)) * 4;
+            unsigned num_patch_output_comps = util_bitcount(patch_outputs_written) * 4;
+            unsigned max_output_comps =
+               consts->Program[nir->info.stage].MaxOutputComponents;
+
+            if (num_output_comps > max_output_comps) {
+               linker_error_io_limit_exceeded(prog, api, i, num_output_comps,
+                                              max_output_comps, "output");
+               return false;
+            }
+
+            if (nir->info.stage == MESA_SHADER_TESS_CTRL &&
+                num_patch_output_comps > consts->MaxTessPatchComponents) {
+               linker_error_io_limit_exceeded(prog, api, i,
+                                              num_patch_output_comps,
+                                              consts->MaxTessPatchComponents,
+                                              "patch output");
+               return false;
+            }
+         }
+      }
+   }
+
+   return true;
+}
+
+bool
+gl_assign_attribute_or_color_locations(const struct gl_constants *consts,
+                                       struct gl_shader_program *prog)
+{
+   void *mem_ctx = ralloc_context(NULL);
+
+   if (!assign_attribute_or_color_locations(mem_ctx, prog, consts,
+                                            MESA_SHADER_VERTEX, true)) {
+      ralloc_free(mem_ctx);
+      return false;
+   }
+
+   if (!assign_attribute_or_color_locations(mem_ctx, prog, consts,
+                                            MESA_SHADER_FRAGMENT, true)) {
+      ralloc_free(mem_ctx);
+      return false;
+   }
+
+   ralloc_free(mem_ctx);
    return true;
 }
 
@@ -3172,6 +4327,8 @@ gl_nir_link_varyings(const struct gl_constants *consts,
    void *mem_ctx = ralloc_context(NULL);
 
    unsigned first, last;
+
+   MESA_TRACE_FUNC();
 
    first = MESA_SHADER_STAGES;
    last = 0;
@@ -3191,33 +4348,6 @@ gl_nir_link_varyings(const struct gl_constants *consts,
    }
 
    bool r = link_varyings(prog, first, last, consts, exts, api, mem_ctx);
-   if (r) {
-      for (unsigned i = 0; i < MESA_SHADER_STAGES; i++) {
-         if (!prog->_LinkedShaders[i])
-            continue;
-
-         /* Check for transform feedback varyings specified via the API */
-         prog->_LinkedShaders[i]->Program->nir->info.has_transform_feedback_varyings =
-            prog->TransformFeedback.NumVarying > 0;
-
-         /* Check for transform feedback varyings specified in the Shader */
-         if (prog->last_vert_prog) {
-            prog->_LinkedShaders[i]->Program->nir->info.has_transform_feedback_varyings |=
-               prog->last_vert_prog->sh.LinkedTransformFeedback->NumVarying > 0;
-         }
-      }
-
-      /* Assign NIR XFB info to the last stage before the fragment shader */
-      for (int stage = MESA_SHADER_FRAGMENT - 1; stage >= 0; stage--) {
-         struct gl_linked_shader *sh = prog->_LinkedShaders[stage];
-         if (sh && stage != MESA_SHADER_TESS_CTRL) {
-            sh->Program->nir->xfb_info =
-               gl_to_nir_xfb_info(sh->Program->sh.LinkedTransformFeedback,
-                                  sh->Program->nir);
-            break;
-         }
-      }
-   }
 
    ralloc_free(mem_ctx);
    return r;

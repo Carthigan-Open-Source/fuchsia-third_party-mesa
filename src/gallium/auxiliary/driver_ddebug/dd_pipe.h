@@ -32,7 +32,7 @@
 #include "pipe/p_state.h"
 #include "pipe/p_screen.h"
 #include "dd_util.h"
-#include "os/os_thread.h"
+#include "util/u_thread.h"
 #include "util/list.h"
 #include "util/u_log.h"
 #include "util/u_queue.h"
@@ -64,6 +64,7 @@ enum call_type
    CALL_DRAW_VBO,
    CALL_LAUNCH_GRID,
    CALL_RESOURCE_COPY_REGION,
+   CALL_IMAGE_COPY_BUFFER,
    CALL_BLIT,
    CALL_FLUSH_RESOURCE,
    CALL_CLEAR,
@@ -88,6 +89,17 @@ struct call_resource_copy_region
    struct pipe_resource *src;
    unsigned src_level;
    struct pipe_box src_box;
+};
+
+struct call_image_copy_buffer
+{
+   struct pipe_resource *dst;
+   struct pipe_resource *src;
+   unsigned buffer_offset;
+   unsigned buffer_stride;
+   unsigned buffer_layer_stride;
+   unsigned level;
+   struct pipe_box box;
 };
 
 struct call_clear
@@ -170,7 +182,7 @@ struct call_texture_subdata {
    struct pipe_box box;
    const void *data;
    unsigned stride;
-   unsigned layer_stride;
+   uintptr_t layer_stride;
 };
 
 struct dd_call
@@ -182,6 +194,7 @@ struct dd_call
       struct call_draw_info draw_vbo;
       struct pipe_grid_info launch_grid;
       struct call_resource_copy_region resource_copy_region;
+      struct call_image_copy_buffer image_copy_buffer;
       struct pipe_blit_info blit;
       struct pipe_resource *flush_resource;
       struct call_clear clear;
@@ -302,6 +315,7 @@ struct dd_context
 
    struct dd_draw_state draw_state;
    unsigned num_draw_calls;
+   unsigned num_vertex_buffers;
 
    struct u_log_context log;
 

@@ -28,6 +28,7 @@
 #define H_ETNAVIV_SHADER
 
 #include "mesa/main/config.h"
+#include "etna_core_info.h"
 #include "nir.h"
 #include "pipe/p_state.h"
 #include "util/disk_cache.h"
@@ -45,8 +46,8 @@ struct etna_shader_key
           * Combined Vertex/Fragment shader parameters:
           */
 
-         /* do we need to swap rb in frag color? */
-         unsigned frag_rb_swap : 1;
+         /* do we need to swap rb in frag colors? */
+         unsigned frag_rb_swap : PIPE_MAX_COLOR_BUFS;
          /* do we need to invert front facing value? */
          unsigned front_ccw : 1;
          /* do we need to replace glTexCoord.xy ? */
@@ -54,6 +55,8 @@ struct etna_shader_key
          unsigned sprite_coord_yinvert : 1;
          /* do we need to lower sample_tex_compare */
          unsigned has_sample_tex_compare : 1;
+         /* color varyings should be flat shaded */
+         unsigned flatshade : 1;
       };
       uint32_t global;
    };
@@ -79,8 +82,8 @@ struct etna_shader {
    uint32_t id;
    uint32_t variant_count;
 
-   struct tgsi_token *tokens;
    struct nir_shader *nir;
+   const struct etna_core_info *info;
    const struct etna_specs *specs;
    struct etna_compiler *compiler;
 
@@ -101,7 +104,8 @@ etna_shader_update_vertex(struct etna_context *ctx);
 struct etna_shader_variant *
 etna_shader_variant(struct etna_shader *shader,
                     const struct etna_shader_key* const key,
-                    struct util_debug_callback *debug);
+                    struct util_debug_callback *debug,
+                    bool called_from_draw);
 
 void
 etna_shader_init(struct pipe_context *pctx);

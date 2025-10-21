@@ -36,6 +36,9 @@
 extern "C" {
 #endif
 
+struct vk_object_base;
+struct VkDebugUtilsObjectNameInfoEXT;
+
 enum intel_ds_api {
    INTEL_DS_API_OPENGL,
    INTEL_DS_API_VULKAN,
@@ -56,15 +59,41 @@ enum intel_ds_stall_flag {
    INTEL_DS_DEPTH_STALL_BIT                  = BITFIELD_BIT(11),
    INTEL_DS_CS_STALL_BIT                     = BITFIELD_BIT(12),
    INTEL_DS_UNTYPED_DATAPORT_CACHE_FLUSH_BIT = BITFIELD_BIT(13),
+   INTEL_DS_PSS_STALL_SYNC_BIT               = BITFIELD_BIT(14),
+   INTEL_DS_END_OF_PIPE_BIT                  = BITFIELD_BIT(15),
+   INTEL_DS_CCS_CACHE_FLUSH_BIT              = BITFIELD_BIT(16),
+   INTEL_DS_L3_FABRIC_FLUSH_BIT              = BITFIELD_BIT(17),
+};
+
+enum intel_ds_tracepoint_flags {
+   /**
+    * Whether the tracepoint's timestamp must be recorded with as an
+    * end-of-pipe timestamp.
+    */
+   INTEL_DS_TRACEPOINT_FLAG_END_OF_PIPE    = BITFIELD_BIT(0),
+   /**
+    * Whether this tracepoint's timestamp is recorded on the compute pipeline.
+    */
+   INTEL_DS_TRACEPOINT_FLAG_END_CS         = BITFIELD_BIT(1),
+   /**
+    * Whether this tracepoint doesn't generate a timestamp but instead repeats
+    * the last one.
+    */
+   INTEL_DS_TRACEPOINT_FLAG_REPEAST_LAST   = BITFIELD_BIT(2),
 };
 
 /* Convert internal driver PIPE_CONTROL stall bits to intel_ds_stall_flag. */
 typedef enum intel_ds_stall_flag (*intel_ds_stall_cb_t)(uint32_t flags);
 
 enum intel_ds_queue_stage {
+   INTEL_DS_QUEUE_STAGE_QUEUE,
+   INTEL_DS_QUEUE_STAGE_FRAME,
    INTEL_DS_QUEUE_STAGE_CMD_BUFFER,
+   INTEL_DS_QUEUE_STAGE_INTERNAL_OPS,
    INTEL_DS_QUEUE_STAGE_STALL,
    INTEL_DS_QUEUE_STAGE_COMPUTE,
+   INTEL_DS_QUEUE_STAGE_AS,
+   INTEL_DS_QUEUE_STAGE_RT,
    INTEL_DS_QUEUE_STAGE_RENDER_PASS,
    INTEL_DS_QUEUE_STAGE_BLORP,
    INTEL_DS_QUEUE_STAGE_DRAW,
@@ -101,8 +130,16 @@ struct intel_ds_device {
    /* Unique perfetto identifier for the context */
    uint64_t iid;
 
-   /* Event ID generator */
+   /* Event ID generator (manipulate only inside
+    * IntelRenderpassDataSource::Trace)
+    */
    uint64_t event_id;
+
+   /* Tracepoint name perfetto identifiers for each of the events. */
+   uint64_t tracepoint_iids[96];
+
+   /* Protects submissions of u_trace data to trace_context */
+   simple_mtx_t trace_context_mutex;
 
    struct u_trace_context trace_context;
 
@@ -117,8 +154,14 @@ struct intel_ds_stage {
    /* Unique stage IID */
    uint64_t stage_iid;
 
-   /* Start timestamp of the last work element */
-   uint64_t start_ns;
+   /* Start timestamp of the last work element. We have a array indexed by
+    * level so that we can track multi levels of events (like
+    * primary/secondary command buffers).
+    */
+   uint64_t start_ns[5];
+
+   /* Current number of valid elements in start_ns */
+   uint32_t level;
 };
 
 struct intel_ds_queue {
@@ -169,11 +212,25 @@ void intel_ds_flush_data_init(struct intel_ds_flush_data *data,
 
 void intel_ds_flush_data_fini(struct intel_ds_flush_data *data);
 
+void intel_ds_queue_flush_data(struct intel_ds_queue *queue,
+                               struct u_trace *ut,
+                               struct intel_ds_flush_data *data,
+                               uint32_t frame_nr,
+                               bool free_data);
+
+void intel_ds_device_process(struct intel_ds_device *device, bool eof);
+
 #ifdef HAVE_PERFETTO
 
 uint64_t intel_ds_begin_submit(struct intel_ds_queue *queue);
 void intel_ds_end_submit(struct intel_ds_queue *queue,
                          uint64_t start_ts);
+
+void intel_ds_perfetto_set_debug_utils_object_name(struct intel_ds_device *device,
+   const struct VkDebugUtilsObjectNameInfoEXT *pNameInfo);
+
+void intel_ds_perfetto_refresh_debug_utils_object_name(struct intel_ds_device *device,
+   const struct vk_object_base *object);
 
 #else
 
@@ -184,6 +241,16 @@ static inline uint64_t intel_ds_begin_submit(struct intel_ds_queue *queue)
 
 static inline void intel_ds_end_submit(struct intel_ds_queue *queue,
                                        uint64_t start_ts)
+{
+}
+
+static inline void intel_ds_perfetto_set_debug_utils_object_name(struct intel_ds_device *device,
+   const struct VkDebugUtilsObjectNameInfoEXT *pNameInfo)
+{
+}
+
+static inline void intel_ds_perfetto_refresh_debug_utils_object_name(struct intel_ds_device *device,
+   const struct vk_object_base *object)
 {
 }
 

@@ -93,16 +93,16 @@ lp_resource_copy(struct pipe_context *pipe,
 {
    llvmpipe_flush_resource(pipe,
                            dst, dst_level,
-                           FALSE, /* read_only */
-                           TRUE, /* cpu_access */
-                           FALSE, /* do_not_block */
+                           false, /* read_only */
+                           true, /* cpu_access */
+                           false, /* do_not_block */
                            "blit dest");
 
    llvmpipe_flush_resource(pipe,
                            src, src_level,
-                           TRUE, /* read_only */
-                           TRUE, /* cpu_access */
-                           FALSE, /* do_not_block */
+                           true, /* read_only */
+                           true, /* cpu_access */
+                           false, /* do_not_block */
                            "blit src");
 
    if (dst->nr_samples > 1 &&
@@ -163,12 +163,13 @@ lp_blit(struct pipe_context *pipe,
       info.mask = PIPE_MASK_R;
    }
 
-   util_blitter_save_vertex_buffer_slot(lp->blitter, lp->vertex_buffer);
+   util_blitter_save_vertex_buffers(lp->blitter, lp->vertex_buffer,
+                                    lp->num_vertex_buffers);
    util_blitter_save_vertex_elements(lp->blitter, (void*)lp->velems);
    util_blitter_save_vertex_shader(lp->blitter, (void*)lp->vs);
    util_blitter_save_geometry_shader(lp->blitter, (void*)lp->gs);
    util_blitter_save_so_targets(lp->blitter, lp->num_so_targets,
-                     (struct pipe_stream_output_target**)lp->so_targets);
+                     (struct pipe_stream_output_target**)lp->so_targets, MESA_PRIM_UNKNOWN);
    util_blitter_save_rasterizer(lp->blitter, (void*)lp->rasterizer);
    util_blitter_save_viewport(lp->blitter, &lp->viewports[0]);
    util_blitter_save_scissor(lp->blitter, &lp->scissors[0]);
@@ -191,7 +192,16 @@ lp_blit(struct pipe_context *pipe,
    util_blitter_save_render_condition(lp->blitter, lp->render_cond_query,
                                       lp->render_cond_cond,
                                       lp->render_cond_mode);
-   util_blitter_blit(lp->blitter, &info);
+
+   void *render_cond_buffer = lp->render_cond_buffer;
+   if (!blit_info->render_condition_enable)
+      lp->render_cond_buffer = NULL;
+   util_blitter_blit(lp->blitter, &info, NULL);
+
+   /* not sure why this is needed but it is */
+   if (llvmpipe_is_resource_referenced(pipe, blit_info->dst.resource, blit_info->dst.level) & LP_REFERENCED_FOR_WRITE)
+      lp_setup_bind_framebuffer(lp->setup, &lp->framebuffer);
+   lp->render_cond_buffer = render_cond_buffer;
 }
 
 
@@ -223,27 +233,11 @@ llvmpipe_create_surface(struct pipe_context *pipe,
       pipe_resource_reference(&ps->texture, pt);
       ps->context = pipe;
       ps->format = surf_tmpl->format;
-      if (llvmpipe_resource_is_texture(pt)) {
-         assert(surf_tmpl->u.tex.level <= pt->last_level);
-         assert(surf_tmpl->u.tex.first_layer <= surf_tmpl->u.tex.last_layer);
-         ps->width = u_minify(pt->width0, surf_tmpl->u.tex.level);
-         ps->height = u_minify(pt->height0, surf_tmpl->u.tex.level);
-         ps->u.tex.level = surf_tmpl->u.tex.level;
-         ps->u.tex.first_layer = surf_tmpl->u.tex.first_layer;
-         ps->u.tex.last_layer = surf_tmpl->u.tex.last_layer;
-      } else {
-         /* setting width as number of elements should get us correct
-          * renderbuffer width
-          */
-         ps->width = surf_tmpl->u.buf.last_element
-                   - surf_tmpl->u.buf.first_element + 1;
-         ps->height = pt->height0;
-         ps->u.buf.first_element = surf_tmpl->u.buf.first_element;
-         ps->u.buf.last_element = surf_tmpl->u.buf.last_element;
-         assert(ps->u.buf.first_element <= ps->u.buf.last_element);
-         assert(util_format_get_blocksize(surf_tmpl->format) *
-                (ps->u.buf.last_element + 1) <= pt->width0);
-      }
+      assert(surf_tmpl->level <= pt->last_level);
+      assert(surf_tmpl->first_layer <= surf_tmpl->last_layer);
+      ps->level = surf_tmpl->level;
+      ps->first_layer = surf_tmpl->first_layer;
+      ps->last_layer = surf_tmpl->last_layer;
    }
    return ps;
 }
@@ -282,10 +276,10 @@ llvmpipe_get_sample_position(struct pipe_context *pipe,
 
 static void
 lp_clear_color_texture_helper(struct pipe_transfer *dst_trans,
-                                ubyte *dst_map,
-                                enum pipe_format format,
-                                const union pipe_color_union *color,
-                                unsigned width, unsigned height,
+                              uint8_t *dst_map,
+                              enum pipe_format format,
+                              const union pipe_color_union *color,
+                              unsigned width, unsigned height,
                               unsigned depth)
 {
    union util_color uc;
@@ -309,7 +303,7 @@ lp_clear_color_texture_msaa(struct pipe_context *pipe,
                             const struct pipe_box *box)
 {
    struct pipe_transfer *dst_trans;
-   ubyte *dst_map;
+   uint8_t *dst_map;
 
    dst_map = llvmpipe_transfer_map_ms(pipe, texture, 0, PIPE_MAP_WRITE,
                                       sample, box, &dst_trans);
@@ -344,8 +338,8 @@ llvmpipe_clear_render_target(struct pipe_context *pipe,
       struct pipe_box box;
       u_box_2d(dstx, dsty, width, height, &box);
       if (dst->texture->target != PIPE_BUFFER) {
-         box.z = dst->u.tex.first_layer;
-         box.depth = dst->u.tex.last_layer - dst->u.tex.first_layer + 1;
+         box.z = dst->first_layer;
+         box.depth = dst->last_layer - dst->first_layer + 1;
       }
       for (unsigned s = 0; s < util_res_sample_count(dst->texture); s++) {
          lp_clear_color_texture_msaa(pipe, dst->texture, dst->format,
@@ -367,20 +361,20 @@ lp_clear_depth_stencil_texture_msaa(struct pipe_context *pipe,
                                     const struct pipe_box *box)
 {
    struct pipe_transfer *dst_trans;
-   boolean need_rmw = FALSE;
+   bool need_rmw = false;
 
    if ((clear_flags & PIPE_CLEAR_DEPTHSTENCIL) &&
        ((clear_flags & PIPE_CLEAR_DEPTHSTENCIL) != PIPE_CLEAR_DEPTHSTENCIL) &&
        util_format_is_depth_and_stencil(format)) {
-      need_rmw = TRUE;
+      need_rmw = true;
    }
 
-   ubyte *dst_map = llvmpipe_transfer_map_ms(pipe,
-                                             texture,
-                                             0,
-                                             (need_rmw ? PIPE_MAP_READ_WRITE :
-                                              PIPE_MAP_WRITE),
-                                             sample, box, &dst_trans);
+   uint8_t *dst_map = llvmpipe_transfer_map_ms(pipe,
+                                               texture,
+                                               0,
+                                               (need_rmw ? PIPE_MAP_READ_WRITE :
+                                                PIPE_MAP_WRITE),
+                                               sample, box, &dst_trans);
    assert(dst_map);
    if (!dst_map)
       return;
@@ -418,8 +412,8 @@ llvmpipe_clear_depth_stencil(struct pipe_context *pipe,
       struct pipe_box box;
       u_box_2d(dstx, dsty, width, height, &box);
       if (dst->texture->target != PIPE_BUFFER) {
-         box.z = dst->u.tex.first_layer;
-         box.depth = dst->u.tex.last_layer - dst->u.tex.first_layer + 1;
+         box.z = dst->first_layer;
+         box.depth = dst->last_layer - dst->first_layer + 1;
       }
       for (unsigned s = 0; s < util_res_sample_count(dst->texture); s++)
          lp_clear_depth_stencil_texture_msaa(pipe, dst->texture,
@@ -443,7 +437,7 @@ llvmpipe_clear_texture(struct pipe_context *pipe,
    const struct util_format_description *desc =
           util_format_description(tex->format);
    if (tex->nr_samples <= 1) {
-      util_clear_texture(pipe, tex, level, box, data);
+      util_clear_texture_sw(pipe, tex, level, box, data);
       return;
    }
    union pipe_color_union color;

@@ -1,26 +1,16 @@
 # Copyright © 2017 Intel Corporation
+# SPDX-License-Identifier: MIT
 
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
+# inc_util only depends inc_include, this folder and nothing else under src
+# so we use include_directories('..') instead of inc_src to tell the fact
+# util is self contained.
+inc_util = [inc_include, include_directories('..')]
 
-# The above copyright notice and this permission notice shall be included in
-# all copies or substantial portions of the Software.
+if with_platform_android
+subdir('u_gralloc')
+endif
 
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-# SOFTWARE.
-
-inc_util = include_directories('.')
-
-subdir('format')
+subdir('blake3')
 
 files_mesa_util = files(
   'anon_file.h',
@@ -29,14 +19,19 @@ files_mesa_util = files(
   'bitscan.c',
   'bitscan.h',
   'bitset.h',
+  'blend.h',
   'blob.c',
   'blob.h',
+  'box.h',
   'build_id.c',
   'build_id.h',
+  'cnd_monotonic.c',
   'cnd_monotonic.h',
   'compiler.h',
   'compress.c',
   'compress.h',
+  'thread_sched.c',
+  'thread_sched.h',
   'crc32.c',
   'crc32.h',
   'dag.c',
@@ -49,6 +44,7 @@ files_mesa_util = files(
   'enum_operators.h',
   'fast_idiv_by_const.c',
   'fast_idiv_by_const.h',
+  'float8.c',
   'format_r11g11b10f.h',
   'format_rgb9e5.h',
   'format_srgb.h',
@@ -56,10 +52,14 @@ files_mesa_util = files(
   'fossilize_db.h',
   'futex.c',
   'futex.h',
+  'glheader.h',
   'half_float.c',
   'half_float.h',
   'hash_table.c',
   'hash_table.h',
+  'helpers.c',
+  'helpers.h',
+  'hex.h',
   'u_idalloc.c',
   'u_idalloc.h',
   'list.h',
@@ -69,14 +69,20 @@ files_mesa_util = files(
   'memstream.h',
   'mesa-sha1.c',
   'mesa-sha1.h',
+  'mesa-blake3.c',
+  'mesa-blake3.h',
+  'os_drm.h',
   'os_time.c',
   'os_time.h',
   'os_file.c',
+  'os_file_notify.c',
   'os_memory_fd.c',
   'os_misc.c',
   'os_misc.h',
   'os_socket.c',
   'os_socket.h',
+  'pb_slab.c',
+  'pb_slab.h',
   'ptralloc.h',
   'perf/u_trace.h',
   'perf/u_trace.c',
@@ -115,21 +121,20 @@ files_mesa_util = files(
   'strndup.h',
   'strtod.c',
   'strtod.h',
-  'texcompress_rgtc_tmp.h',
+  'texcompress_astc_luts.cpp',
+  'texcompress_astc_luts.h',
+  'texcompress_astc_luts_wrap.cpp',
+  'texcompress_astc_luts_wrap.h',
   'timespec.h',
   'u_atomic.c',
   'u_atomic.h',
   'u_call_once.c',
   'u_call_once.h',
-  'u_debug_describe.c',
-  'u_debug_describe.h',
-  'u_debug_refcnt.c',
-  'u_debug_refcnt.h',
   'u_dl.c',
   'u_dl.h',
+  'u_dynarray.c',
   'u_dynarray.h',
   'u_endian.h',
-  'u_fifo.h',
   'u_hash_table.c',
   'u_hash_table.h',
   'u_pointer.h',
@@ -145,6 +150,7 @@ files_mesa_util = files(
   'u_memset.h',
   'u_mm.c',
   'u_mm.h',
+  'u_pack_color.h',
   'u_debug.c',
   'u_debug.h',
   'u_debug_memory.c',
@@ -152,20 +158,27 @@ files_mesa_util = files(
   'u_cpu_detect.h',
   'u_printf.c',
   'u_printf.h',
+  'u_tristate.h',
   'u_worklist.c',
   'u_worklist.h',
   'vl_vlc.h',
   'vl_rbsp.h',
+  'vl_zscan_data.h',
+  'vl_zscan_data.c',
   'vma.c',
   'vma.h',
   'xxhash.h',
   'mesa_cache_db.c',
   'mesa_cache_db.h',
+  'mesa_cache_db_multipart.c',
+  'mesa_cache_db_multipart.h',
 )
 
 files_drirc = files('00-mesa-defaults.conf')
 
-install_data(files_drirc, install_dir : join_paths(get_option('datadir'), 'drirc.d'))
+if with_amd_vk
+  files_drirc += files('00-radv-defaults.conf')
+endif
 
 if with_tests
   prog_xmllint = find_program('xmllint', required : false, native : true)
@@ -186,10 +199,10 @@ files_xmlconfig = files(
 
 files_xmlconfig += custom_target(
   'driconf_static.h',
-  input: ['driconf_static.py', '00-mesa-defaults.conf'],
+  input: ['driconf_static.py'] + files_drirc,
   output: 'driconf_static.h',
   command: [
-    prog_python, '@INPUT0@', '@INPUT1@', '@OUTPUT@'
+    prog_python, '@INPUT@', '@OUTPUT@',
   ],
 )
 
@@ -200,6 +213,17 @@ format_srgb = custom_target(
   command : [prog_python, '@INPUT0@'],
   capture : true,
 )
+
+files_mesa_util += custom_target(
+  input : ['process_shader_stats.py', 'shader_stats.rnc', 'shader_stats.xml'],
+  output : 'shader_stats.h',
+  command : [prog_python, '@INPUT@'],
+  capture : true,
+)
+
+# subdir format provide files_mesa_format
+subdir('format')
+files_mesa_util += files_mesa_format
 
 deps_for_libmesa_util = [
   dep_zlib,
@@ -212,14 +236,22 @@ deps_for_libmesa_util = [
   dep_dl,
   dep_unwind,
   dep_futex,
-  idep_mesautilc11
+  idep_blake3,
+  idep_mesautilc11,
+  idep_mesautilformat,
 ]
+
+if dep_libdrm.found()
+  files_mesa_util += files('u_sync_provider.c', 'u_sync_provider.h')
+  deps_for_libmesa_util += dep_libdrm
+endif
 
 if with_platform_android
   deps_for_libmesa_util += dep_android
   files_debug_stack = files('u_debug_stack_android.cpp')
- else
+else
   files_debug_stack = files(
+    'dbghelp.h',
     'u_debug_stack.c',
     'u_debug_symbol.c',
     'u_debug_symbol.h',
@@ -238,22 +270,39 @@ if with_perfetto
   deps_for_libmesa_util += dep_perfetto
 endif
 
+if with_gpuvis
+  files_mesa_util += files(
+    'perf/u_gpuvis.c',
+    'perf/u_gpuvis.h',
+    'perf/gpuvis_trace_utils.h',
+  )
+endif
+
+if with_sysprof
+  files_mesa_util += files(
+    'perf/u_sysprof.c',
+    'perf/u_sysprof.h',
+  )
+  deps_for_libmesa_util += dep_sysprof
+endif
+
 u_trace_py = files('perf/u_trace.py')
 
-libmesa_util_sse41 = static_library(
-		'mesa_util_sse41',
-		files('streaming-load-memcpy.c'),
-		c_args : [c_msvc_compat_args, sse41_args],
-		include_directories : [inc_include, inc_src, inc_mesa],
-		gnu_symbol_visibility : 'hidden',
+libmesa_util_simd = static_library(
+  'mesa_util_simd',
+  files('streaming-load-memcpy.c'),
+  c_args : [c_msvc_compat_args, sse41_args],
+  include_directories : [inc_util],
+  gnu_symbol_visibility : 'hidden',
+  build_by_default : false,
 )
 
 _libmesa_util = static_library(
   'mesa_util',
   [files_mesa_util, files_debug_stack, format_srgb],
-  include_directories : [inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_gallium_aux],
-  dependencies : [ deps_for_libmesa_util ],
-  link_with: [libmesa_format, libmesa_util_sse41],
+  include_directories : [inc_util, include_directories('format')],
+  dependencies : deps_for_libmesa_util,
+  link_with: [libmesa_util_simd],
   c_args : [c_msvc_compat_args],
   gnu_symbol_visibility : 'hidden',
   build_by_default : false
@@ -261,23 +310,30 @@ _libmesa_util = static_library(
 
 idep_mesautil = declare_dependency(
   link_with : _libmesa_util,
-  include_directories : [inc_util, inc_gallium],
-  dependencies : [dep_zlib, dep_clock, dep_thread, dep_atomic, dep_m, dep_valgrind, dep_futex],
+  include_directories : [inc_util],
+  dependencies : deps_for_libmesa_util,
 )
 
+# Only install the drirc file if we build with support for parsing drirc files
+if use_xmlconfig
+   install_data(files_drirc, install_dir : join_paths(get_option('datadir'), 'drirc.d'), install_tag : 'runtime')
+endif
+
 xmlconfig_deps = []
-if not (with_platform_android or with_platform_windows)
+if use_xmlconfig
   xmlconfig_deps += dep_expat
 endif
 xmlconfig_deps += dep_regex
 
+c_xmlconfig_arg = '-DWITH_XMLCONFIG=@0@'.format(use_xmlconfig.to_int())
+
 _libxmlconfig = static_library(
   'xmlconfig',
   files_xmlconfig,
-  include_directories : [inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_gallium_aux],
   dependencies : [idep_mesautil, dep_m, xmlconfig_deps],
   c_args : [
     c_msvc_compat_args,
+    c_xmlconfig_arg,
     '-DSYSCONFDIR="@0@"'.format(
       join_paths(get_option('prefix'), get_option('sysconfdir'))
     ),
@@ -297,6 +353,19 @@ idep_xmlconfig = declare_dependency(
 files_xxd = files('xxd.py')
 glsl2spirv = files('glsl2spirv.py')
 
+devenv.set('DRIRC_CONFIGDIR', meson.current_source_dir())
+
+_libparson = static_library(
+  'parson',
+  ['parson.c', 'parson.h'],
+  gnu_symbol_visibility : 'hidden',
+  build_by_default : false,
+)
+
+idep_parson = declare_dependency(
+  link_with :  _libparson,
+)
+
 if with_tests
   # DRI_CONF macros use designated initializers (required for union
   # initializaiton), so we need c++2a since gtest forces us to use c++
@@ -304,17 +373,16 @@ if with_tests
     test('xmlconfig',
       executable('xmlconfig_test',
         files('tests/xmlconfig.cpp'),
-        include_directories : [inc_include, inc_src],
         dependencies : [idep_mesautil, idep_xmlconfig, idep_gtest],
         override_options : ['cpp_std=c++2a'],
-        cpp_args: ['-Wno-write-strings']
+        cpp_args: ['-Wno-write-strings', c_xmlconfig_arg]
       ),
       suite : ['util'],
       env: ['HOME=' + join_paths(meson.current_source_dir(),
                                  'tests', 'drirc_home'),
             'DRIRC_CONFIGDIR=' + join_paths(meson.current_source_dir(),
                                             'tests', 'drirc_configdir')],
-      protocol : gtest_test_protocol,
+      protocol : 'gtest',
     )
   endif
 
@@ -324,9 +392,14 @@ if with_tests
     'tests/dag_test.cpp',
     'tests/fast_idiv_by_const_test.cpp',
     'tests/fast_urem_by_const_test.cpp',
+    'tests/float8_test.cpp',
+    'tests/gc_alloc_tests.cpp',
     'tests/half_float_test.cpp',
     'tests/int_min_max.cpp',
+    'tests/linear_test.cpp',
     'tests/mesa-sha1_test.cpp',
+    'tests/os_mman_test.cpp',
+    'tests/perf/u_trace_test.cpp',
     'tests/rb_tree_test.cpp',
     'tests/register_allocate_test.cpp',
     'tests/roundeven_test.cpp',
@@ -337,6 +410,7 @@ if with_tests
     'tests/u_call_once_test.cpp',
     'tests/u_debug_stack_test.cpp',
     'tests/u_debug_test.cpp',
+    'tests/u_memstream_test.cpp',
     'tests/u_printf_test.cpp',
     'tests/u_qsort_test.cpp',
     'tests/vector_test.cpp',
@@ -360,18 +434,17 @@ if with_tests
     executable(
       'util_tests',
       files_util_tests,
-      include_directories : [inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_gallium_aux],
       dependencies : [idep_mesautil, idep_gtest],
     ),
     suite : ['util'],
-    protocol : gtest_test_protocol,
+    protocol : 'gtest',
+    is_parallel : false,
     timeout : 180,
   )
 
   process_test_exe = executable(
     'process_test',
     files('tests/process_test.c'),
-    include_directories : [inc_include, inc_src, inc_mapi, inc_mesa, inc_gallium, inc_gallium_aux],
     dependencies : idep_mesautil,
     c_args : [c_msvc_compat_args],
   )
@@ -393,6 +466,16 @@ if with_tests
     process_test_exe,
     suite : ['util'],
     env: ['BUILD_FULL_PATH='+process_test_exe_full_path]
+  )
+
+  test(
+    'process_with_overrides',
+    process_test_exe,
+    suite : ['util'],
+    env: [
+      'BUILD_FULL_PATH='+process_test_exe_full_path,
+      'MESA_PROCESS_NAME=hello',
+    ]
   )
 
   subdir('tests/hash_table')

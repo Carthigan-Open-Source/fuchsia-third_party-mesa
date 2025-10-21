@@ -109,6 +109,30 @@ update_unused_writes(struct util_dynarray *unused_writes,
 }
 
 static bool
+ends_program(nir_block *block)
+{
+   /* Avoid back-edges */
+   if (block->cf_node.parent->type == nir_cf_node_loop)
+      return false;
+
+   /* Avoid called functions */
+   if (!nir_cf_node_get_function(&block->cf_node)->function->is_entrypoint)
+      return false;
+
+   if (block->successors[0] == NULL) {
+      /* This is the end block */
+      assert(block->successors[1] == NULL);
+      return true;
+   }
+
+   if (block->successors[1] != NULL)
+      return false;
+
+   return exec_list_is_empty(&block->successors[0]->instr_list) &&
+          ends_program(block->successors[0]);
+}
+
+static bool
 remove_dead_write_vars_local(void *mem_ctx, nir_shader *shader, nir_block *block)
 {
    bool progress = false;
@@ -119,11 +143,11 @@ remove_dead_write_vars_local(void *mem_ctx, nir_shader *shader, nir_block *block
    nir_foreach_instr_safe(instr, block) {
       if (instr->type == nir_instr_type_call) {
          clear_unused_for_modes(&unused_writes, nir_var_shader_out |
-                                                nir_var_shader_temp |
-                                                nir_var_function_temp |
-                                                nir_var_mem_ssbo |
-                                                nir_var_mem_shared |
-                                                nir_var_mem_global);
+                                                   nir_var_shader_temp |
+                                                   nir_var_function_temp |
+                                                   nir_var_mem_ssbo |
+                                                   nir_var_mem_shared |
+                                                   nir_var_mem_global);
          continue;
       }
 
@@ -132,30 +156,7 @@ remove_dead_write_vars_local(void *mem_ctx, nir_shader *shader, nir_block *block
 
       nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(instr);
       switch (intrin->intrinsic) {
-      case nir_intrinsic_control_barrier:
-      case nir_intrinsic_group_memory_barrier:
-      case nir_intrinsic_memory_barrier: {
-         clear_unused_for_modes(&unused_writes, nir_var_shader_out |
-                                                nir_var_mem_ssbo |
-                                                nir_var_mem_shared |
-                                                nir_var_mem_global);
-         break;
-      }
-
-      case nir_intrinsic_memory_barrier_buffer:
-         clear_unused_for_modes(&unused_writes, nir_var_mem_ssbo |
-                                                nir_var_mem_global);
-         break;
-
-      case nir_intrinsic_memory_barrier_shared:
-         clear_unused_for_modes(&unused_writes, nir_var_mem_shared);
-         break;
-
-      case nir_intrinsic_memory_barrier_tcs_patch:
-         clear_unused_for_modes(&unused_writes, nir_var_shader_out);
-         break;
-
-      case nir_intrinsic_scoped_barrier: {
+      case nir_intrinsic_barrier: {
          if (nir_intrinsic_memory_semantics(intrin) & NIR_MEMORY_RELEASE) {
             clear_unused_for_modes(&unused_writes,
                                    nir_intrinsic_memory_modes(intrin));
@@ -243,7 +244,19 @@ remove_dead_write_vars_local(void *mem_ctx, nir_shader *shader, nir_block *block
 
    /* All unused writes at the end of the block are kept, since we can't be
     * sure they'll be overwritten or not with local analysis only.
+    *
+    * However, if the next block is the end of the program, then we can
+    * eliminate any shared writes, since no one will ever read it again.
     */
+   if (ends_program(block)) {
+      util_dynarray_foreach_reverse(&unused_writes, struct write_entry, entry) {
+         if (nir_deref_mode_may_be(entry->dst, nir_var_mem_shared) &&
+             nir_deref_mode_is(entry->dst, nir_var_mem_shared)) {
+            nir_instr_remove(&entry->intrin->instr);
+            progress = true;
+         }
+      }
+   }
 
    return progress;
 }
@@ -258,14 +271,7 @@ remove_dead_write_vars_impl(void *mem_ctx, nir_shader *shader, nir_function_impl
    nir_foreach_block(block, impl)
       progress |= remove_dead_write_vars_local(mem_ctx, shader, block);
 
-   if (progress) {
-      nir_metadata_preserve(impl, nir_metadata_block_index |
-                                  nir_metadata_dominance);
-   } else {
-      nir_metadata_preserve(impl, nir_metadata_all);
-   }
-
-   return progress;
+   return nir_progress(progress, impl, nir_metadata_control_flow);
 }
 
 bool
@@ -274,10 +280,8 @@ nir_opt_dead_write_vars(nir_shader *shader)
    void *mem_ctx = ralloc_context(NULL);
    bool progress = false;
 
-   nir_foreach_function(function, shader) {
-      if (!function->impl)
-         continue;
-      progress |= remove_dead_write_vars_impl(mem_ctx, shader, function->impl);
+   nir_foreach_function_impl(impl, shader) {
+      progress |= remove_dead_write_vars_impl(mem_ctx, shader, impl);
    }
 
    ralloc_free(mem_ctx);

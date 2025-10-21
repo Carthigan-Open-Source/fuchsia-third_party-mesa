@@ -37,7 +37,7 @@
 #ifndef LP_RAST_H
 #define LP_RAST_H
 
-#include "pipe/p_compiler.h"
+#include "util/compiler.h"
 #include "util/u_pack_color.h"
 #include "util/u_rect.h"
 #include "lp_jit.h"
@@ -86,6 +86,7 @@ struct lp_rast_state {
     * the fragment shader, such as blend color and alpha ref value.
     */
    struct lp_jit_context jit_context;
+   struct lp_jit_resources jit_resources;
 
    /* The shader itself.  Probably we also need to pass a pointer to
     * the tile color/z/stencil data somehow
@@ -146,7 +147,7 @@ struct lp_rast_plane {
  * Objects of this type are put into the lp_setup_context::data buffer.
  */
 struct lp_rast_triangle {
-#ifdef DEBUG
+#if MESA_DEBUG
    float v[3][2];
    float pad0;
    float pad1;
@@ -170,7 +171,7 @@ struct lp_rast_triangle {
  * Objects of this type are put into the lp_setup_context::data buffer.
  */
 struct lp_rast_rectangle {
-#ifdef DEBUG
+#if MESA_DEBUG
    float v[2][2]; /**< diagonal corners */
 #endif
 

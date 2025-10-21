@@ -24,7 +24,9 @@
 #ifndef NIR_XFB_INFO_H
 #define NIR_XFB_INFO_H
 
-#include "nir.h"
+#include "nir_defines.h"
+#include <stddef.h>
+#include <stdio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,6 +44,10 @@ typedef struct {
    uint8_t buffer;
    uint16_t offset;
    uint8_t location;
+   bool data_is_16bit;  /* whether the src data has bit_size=16 */
+   bool high_16bits;    /* whether the src data comes from high 16 bits */
+   bool mediump;        /* whether 16-bit data must be upconverted to 32 bits before memory stores */
+   nir_alu_type mediump_upconvert_type; /* the type of upconversion (float, int, or uint) */
    uint8_t component_mask;
    uint8_t component_offset;
 } nir_xfb_output_info;
@@ -81,9 +87,8 @@ nir_gather_xfb_info_with_varyings(nir_shader *shader,
                                   void *mem_ctx,
                                   nir_xfb_varyings_info **varyings_info);
 
-nir_xfb_info *
-nir_gather_xfb_info_from_intrinsics(nir_shader *nir,
-                                    int slot_to_register[NUM_TOTAL_VARYING_SLOTS]);
+void
+nir_gather_xfb_info_from_intrinsics(nir_shader *nir);
 
 void
 nir_print_xfb_info(nir_xfb_info *info, FILE *fp);

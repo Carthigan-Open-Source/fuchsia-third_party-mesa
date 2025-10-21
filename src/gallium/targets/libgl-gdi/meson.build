@@ -1,23 +1,5 @@
 # Copyright © 2018 Intel Corporation
-
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
-
-# The above copyright notice and this permission notice shall be included in
-# all copies or substantial portions of the Software.
-
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-# SOFTWARE.
-
+# SPDX-License-Identifier: MIT
 
 opengl32_link_args = []
 
@@ -33,10 +15,10 @@ libopengl32 = shared_library(
   ['stw_wgl.c'],
   vs_module_defs : opengl32_def,
   include_directories : [
-    inc_include, inc_wgl, inc_src,
+    inc_include, inc_wgl, inc_src, inc_gallium,
   ],
   link_with : [
-    libgallium_wgl, libglapi_bridge, libglapi
+    libgallium_wgl, libglapi_bridge
   ],
   dependencies : [
     idep_mesautil
@@ -68,9 +50,7 @@ if with_tests
 
   wgl_test_env = environment()
   wgl_test_env.append('PATH', libgallium_wgl_build_dir)
-  if with_shared_glapi
-    wgl_test_env.append('PATH', libglapi_build_dir)
-  endif
+  wgl_test_env.append('PATH', libglapi_build_dir)
 
   test(
     'wgl',
@@ -78,6 +58,6 @@ if with_tests
     suite : ['wgl'],
     env : wgl_test_env,
     depends : [libopengl32],
-    protocol : gtest_test_protocol,
+    protocol : 'gtest',
   )
 endif

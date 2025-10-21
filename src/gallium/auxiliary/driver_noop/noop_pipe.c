@@ -269,7 +269,7 @@ static void noop_texture_subdata(struct pipe_context *pipe,
                                  const struct pipe_box *box,
                                  const void *data,
                                  unsigned stride,
-                                 unsigned layer_stride)
+                                 uintptr_t layer_stride)
 {
 }
 
@@ -309,6 +309,17 @@ static void noop_resource_copy_region(struct pipe_context *ctx,
                                       struct pipe_resource *src,
                                       unsigned src_level,
                                       const struct pipe_box *src_box)
+{
+}
+
+static void noop_image_copy_buffer(struct pipe_context *pipe,
+                                   struct pipe_resource *dst,
+                                   struct pipe_resource *src,
+                                   unsigned buffer_offset,
+                                   unsigned buffer_stride,
+                                   unsigned buffer_layer_stride,
+                                   unsigned level,
+                                   const struct pipe_box *box)
 {
 }
 
@@ -427,6 +438,7 @@ static struct pipe_context *noop_create_context(struct pipe_screen *screen,
    ctx->clear_render_target = noop_clear_render_target;
    ctx->clear_depth_stencil = noop_clear_depth_stencil;
    ctx->resource_copy_region = noop_resource_copy_region;
+   ctx->image_copy_buffer = noop_image_copy_buffer;
    ctx->generate_mipmap = noop_generate_mipmap;
    ctx->blit = noop_blit;
    ctx->flush_resource = noop_flush_resource;
@@ -477,7 +489,7 @@ static void noop_flush_frontbuffer(struct pipe_screen *_screen,
                                    struct pipe_context *ctx,
                                    struct pipe_resource *resource,
                                    unsigned level, unsigned layer,
-                                   void *context_private, struct pipe_box *box)
+                                   void *context_private, unsigned nboxes, struct pipe_box *box)
 {
 }
 
@@ -494,40 +506,6 @@ static const char *noop_get_device_vendor(struct pipe_screen* pscreen)
 static const char *noop_get_name(struct pipe_screen* pscreen)
 {
    return "NOOP";
-}
-
-static int noop_get_param(struct pipe_screen* pscreen, enum pipe_cap param)
-{
-   struct pipe_screen *screen = ((struct noop_pipe_screen*)pscreen)->oscreen;
-
-   return screen->get_param(screen, param);
-}
-
-static float noop_get_paramf(struct pipe_screen* pscreen,
-                             enum pipe_capf param)
-{
-   struct pipe_screen *screen = ((struct noop_pipe_screen*)pscreen)->oscreen;
-
-   return screen->get_paramf(screen, param);
-}
-
-static int noop_get_shader_param(struct pipe_screen* pscreen,
-                                 enum pipe_shader_type shader,
-                                 enum pipe_shader_cap param)
-{
-   struct pipe_screen *screen = ((struct noop_pipe_screen*)pscreen)->oscreen;
-
-   return screen->get_shader_param(screen, shader, param);
-}
-
-static int noop_get_compute_param(struct pipe_screen *pscreen,
-                                  enum pipe_shader_ir ir_type,
-                                  enum pipe_compute_cap param,
-                                  void *ret)
-{
-   struct pipe_screen *screen = ((struct noop_pipe_screen*)pscreen)->oscreen;
-
-   return screen->get_compute_param(screen, ir_type, param, ret);
 }
 
 static bool noop_is_format_supported(struct pipe_screen* pscreen,
@@ -593,16 +571,15 @@ static struct disk_cache *noop_get_disk_shader_cache(struct pipe_screen *pscreen
    return screen->get_disk_shader_cache(screen);
 }
 
-static const void *noop_get_compiler_options(struct pipe_screen *pscreen,
-                                             enum pipe_shader_ir ir,
-                                             enum pipe_shader_type shader)
+static const struct nir_shader_compiler_options *noop_get_compiler_options(
+   struct pipe_screen *pscreen, enum pipe_shader_type shader)
 {
    struct pipe_screen *screen = ((struct noop_pipe_screen*)pscreen)->oscreen;
 
-   return screen->get_compiler_options(screen, ir, shader);
+   return screen->get_compiler_options(screen, shader);
 }
 
-static char *noop_finalize_nir(struct pipe_screen *pscreen, void *nir)
+static char *noop_finalize_nir(struct pipe_screen *pscreen, struct nir_shader *nir)
 {
    struct pipe_screen *screen = ((struct noop_pipe_screen*)pscreen)->oscreen;
 
@@ -657,6 +634,30 @@ static unsigned int noop_get_dmabuf_modifier_planes(struct pipe_screen *screen,
    struct pipe_screen *oscreen = noop_screen->oscreen;
 
    return oscreen->get_dmabuf_modifier_planes(oscreen, modifier, format);
+}
+
+static void noop_query_compression_rates(struct pipe_screen *screen,
+                                         enum pipe_format format, int max,
+                                         uint32_t *rates, int *count)
+{
+   struct noop_pipe_screen *noop_screen = (struct noop_pipe_screen*)screen;
+   struct pipe_screen *oscreen = noop_screen->oscreen;
+
+   *count = 0;
+   if (oscreen->query_compression_rates)
+      oscreen->query_compression_rates(oscreen, format, max, rates, count);
+}
+
+static void noop_query_compression_modifiers(struct pipe_screen *screen,
+                                             enum pipe_format fmt, uint32_t rate,
+                                             int max, uint64_t *mods, int *count)
+{
+   struct noop_pipe_screen *noop_screen = (struct noop_pipe_screen*)screen;
+   struct pipe_screen *oscreen = noop_screen->oscreen;
+
+   *count = 0;
+   if (oscreen->query_compression_modifiers)
+      oscreen->query_compression_modifiers(oscreen, fmt, rate, max, mods, count);
 }
 
 static void noop_get_driver_uuid(struct pipe_screen *screen, char *uuid)
@@ -743,13 +744,13 @@ static void noop_vertex_state_destroy(struct pipe_screen *screen,
    FREE(state);
 }
 
-static void noop_set_fence_timeline_value(struct pipe_screen *screen,
-                                          struct pipe_fence_handle *fence,
-                                          uint64_t value)
+static struct pipe_screen * noop_get_driver_pipe_screen(struct pipe_screen *_screen)
 {
-   struct noop_pipe_screen *noop_screen = (struct noop_pipe_screen *)screen;
-   struct pipe_screen *oscreen = noop_screen->oscreen;
-   oscreen->set_fence_timeline_value(oscreen, fence, value);
+   struct pipe_screen * screen = ((struct noop_pipe_screen*)_screen)->oscreen;
+
+   if (screen->get_driver_pipe_screen)
+      return screen->get_driver_pipe_screen(screen);
+   return screen;
 }
 
 struct pipe_screen *noop_screen_create(struct pipe_screen *oscreen)
@@ -772,10 +773,6 @@ struct pipe_screen *noop_screen_create(struct pipe_screen *oscreen)
    screen->get_name = noop_get_name;
    screen->get_vendor = noop_get_vendor;
    screen->get_device_vendor = noop_get_device_vendor;
-   screen->get_param = noop_get_param;
-   screen->get_shader_param = noop_get_shader_param;
-   screen->get_compute_param = noop_get_compute_param;
-   screen->get_paramf = noop_get_paramf;
    screen->is_format_supported = noop_is_format_supported;
    screen->context_create = noop_create_context;
    screen->resource_create = noop_resource_create;
@@ -809,8 +806,14 @@ struct pipe_screen *noop_screen_create(struct pipe_screen *oscreen)
    screen->vertex_state_destroy = noop_vertex_state_destroy;
    if (oscreen->get_sparse_texture_virtual_page_size)
       screen->get_sparse_texture_virtual_page_size = noop_get_sparse_texture_virtual_page_size;
-   if (oscreen->set_fence_timeline_value)
-      screen->set_fence_timeline_value = noop_set_fence_timeline_value;
+   screen->query_compression_rates = noop_query_compression_rates;
+   screen->query_compression_modifiers = noop_query_compression_modifiers;
+   screen->get_driver_pipe_screen = noop_get_driver_pipe_screen;
+
+   /* copy all caps */
+   *(struct pipe_caps *)&screen->caps = oscreen->caps;
+   *(struct pipe_compute_caps *)&screen->compute_caps = oscreen->compute_caps;
+   memcpy((void *)screen->shader_caps, oscreen->shader_caps, sizeof(screen->shader_caps));
 
    slab_create_parent(&noop_screen->pool_transfers,
                       sizeof(struct pipe_transfer), 64);

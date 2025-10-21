@@ -28,6 +28,7 @@ from os import path
 from xml.etree import ElementTree
 from zink_extensions import Extension,Layer,ExtensionRegistry,Version
 import sys
+import platform
 
 # constructor: Extension(name, conditions=[], nonstandard=False)
 # The attributes:
@@ -44,10 +45,14 @@ EXTENSIONS = [
     Extension("VK_KHR_surface"),
     Extension("VK_EXT_headless_surface"),
     Extension("VK_KHR_wayland_surface"),
-    Extension("VK_KHR_xcb_surface",
-              conditions=["!instance_info->disable_xcb_surface"]),
+    Extension("VK_KHR_xcb_surface"),
     Extension("VK_KHR_win32_surface"),
 ]
+
+if platform.system() == "Darwin":
+    EXTENSIONS += [
+        Extension("VK_KHR_portability_enumeration"),
+    ]
 
 # constructor: Layer(name, conditions=[])
 # - conditions: See documentation of EXTENSIONS.
@@ -67,21 +72,21 @@ header_code = """
 #ifndef ZINK_INSTANCE_H
 #define ZINK_INSTANCE_H
 
-#include "os/os_process.h"
+#include "util/u_process.h"
 
-#include <vulkan/vulkan.h>
+#include <vulkan/vulkan_core.h>
 
-#if defined(__APPLE__)
+#ifdef __APPLE__
+#include "MoltenVK/mvk_vulkan.h"
 // Source of MVK_VERSION
-#include "MoltenVK/vk_mvk_moltenvk.h"
-#endif
+#include "MoltenVK/mvk_config.h"
+#endif /* __APPLE__ */
 
 struct pipe_screen;
 struct zink_screen;
 
 struct zink_instance_info {
    uint32_t loader_version;
-   bool disable_xcb_surface;
 
 %for ext in extensions:
    bool have_${ext.name_with_vendor()};
@@ -92,8 +97,8 @@ struct zink_instance_info {
 %endfor
 };
 
-bool
-zink_create_instance(struct zink_screen *screen);
+VkInstance
+zink_create_instance(struct zink_screen *screen, struct zink_instance_info *instance_info);
 
 void
 zink_verify_instance_extensions(struct zink_screen *screen);
@@ -102,14 +107,14 @@ zink_verify_instance_extensions(struct zink_screen *screen);
  * properly loaded.
  */
 %for ext in extensions:
-%if registry.in_registry(ext.name):
-%for cmd in registry.get_registry_entry(ext.name).instance_commands:
-void zink_stub_${cmd.lstrip("vk")}(void);
-%endfor
-%for cmd in registry.get_registry_entry(ext.name).pdevice_commands:
-void zink_stub_${cmd.lstrip("vk")}(void);
-%endfor
-%endif
+   %if registry.in_registry(ext.name):
+      %for cmd in registry.get_registry_entry(ext.name).instance_commands:
+         void VKAPI_PTR zink_stub_${cmd.name()}(void);
+      %endfor
+      %for cmd in registry.get_registry_entry(ext.name).pdevice_commands:
+         void VKAPI_PTR zink_stub_${cmd.name()}(void);
+      %endfor
+   %endif
 %endfor
 
 struct pipe_screen;
@@ -123,11 +128,9 @@ impl_code = """
 #include "zink_instance.h"
 #include "zink_screen.h"
 
-bool
-zink_create_instance(struct zink_screen *screen)
+VkInstance
+zink_create_instance(struct zink_screen *screen, struct zink_instance_info *instance_info)
 {
-   struct zink_instance_info *instance_info = &screen->instance_info;
-
    /* reserve one slot for MoltenVK */
    const char *layers[${len(layers) + 1}] = {0};
    uint32_t num_layers = 0;
@@ -156,12 +159,14 @@ zink_create_instance(struct zink_screen *screen)
    // Build up the extensions from the reported ones but only for the unnamed layer
    uint32_t extension_count = 0;
    if (vk_EnumerateInstanceExtensionProperties(NULL, &extension_count, NULL) != VK_SUCCESS) {
-       mesa_loge("ZINK: vkEnumerateInstanceExtensionProperties failed");
+       if (!screen->driver_name_is_inferred)
+           mesa_loge("ZINK: vkEnumerateInstanceExtensionProperties failed");
    } else {
        VkExtensionProperties *extension_props = malloc(extension_count * sizeof(VkExtensionProperties));
        if (extension_props) {
            if (vk_EnumerateInstanceExtensionProperties(NULL, &extension_count, extension_props) != VK_SUCCESS) {
-              mesa_loge("ZINK: vkEnumerateInstanceExtensionProperties failed");
+               if (!screen->driver_name_is_inferred)
+                   mesa_loge("ZINK: vkEnumerateInstanceExtensionProperties failed");
            } else {
               for (uint32_t i = 0; i < extension_count; i++) {
         %for ext in extensions:
@@ -179,12 +184,14 @@ zink_create_instance(struct zink_screen *screen)
     uint32_t layer_count = 0;
 
     if (vk_EnumerateInstanceLayerProperties(&layer_count, NULL) != VK_SUCCESS) {
-        mesa_loge("ZINK: vkEnumerateInstanceLayerProperties failed");
+        if (!screen->driver_name_is_inferred)
+           mesa_loge("ZINK: vkEnumerateInstanceLayerProperties failed");
     } else {
         VkLayerProperties *layer_props = malloc(layer_count * sizeof(VkLayerProperties));
         if (layer_props) {
             if (vk_EnumerateInstanceLayerProperties(&layer_count, layer_props) != VK_SUCCESS) {
-                mesa_loge("ZINK: vkEnumerateInstanceLayerProperties failed");
+                if (!screen->driver_name_is_inferred)
+                    mesa_loge("ZINK: vkEnumerateInstanceLayerProperties failed");
             } else {
                for (uint32_t i = 0; i < layer_count; i++) {
 %for layer in layers:
@@ -235,17 +242,19 @@ zink_create_instance(struct zink_screen *screen)
    VkApplicationInfo ai = {0};
    ai.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
 
-   char proc_name[128];
-   if (os_get_process_name(proc_name, ARRAY_SIZE(proc_name)))
-      ai.pApplicationName = proc_name;
-   else
-      ai.pApplicationName = "unknown";
+   const char *proc_name = util_get_process_name();
+   if (!proc_name)
+      proc_name = "unknown";
 
+   ai.pApplicationName = proc_name;
    ai.pEngineName = "mesa zink";
    ai.apiVersion = instance_info->loader_version;
 
    VkInstanceCreateInfo ici = {0};
    ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+#ifdef __APPLE__
+   ici.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+#endif
    ici.pApplicationInfo = &ai;
    ici.ppEnabledExtensionNames = extensions;
    ici.enabledExtensionCount = num_extensions;
@@ -255,47 +264,50 @@ zink_create_instance(struct zink_screen *screen)
    GET_PROC_ADDR_INSTANCE_LOCAL(screen, NULL, CreateInstance);
    assert(vk_CreateInstance);
 
-   VkResult err = vk_CreateInstance(&ici, NULL, &screen->instance);
+   VkInstance instance;
+   VkResult err = vk_CreateInstance(&ici, NULL, &instance);
    if (err != VK_SUCCESS) {
-      mesa_loge("ZINK: vkCreateInstance failed (%s)", vk_Result_to_str(err));
-      return false;
-   }
+      if (!screen->driver_name_is_inferred)
+          mesa_loge("ZINK: vkCreateInstance failed (%s)", vk_Result_to_str(err));
 
-   return true;
+      return NULL;
+   } else {
+      return instance;
+   }
 }
 
 void
 zink_verify_instance_extensions(struct zink_screen *screen)
 {
 %for ext in extensions:
-%if registry.in_registry(ext.name):
-%if ext.platform_guard:
-#ifdef ${ext.platform_guard}
-%endif
-   if (screen->instance_info.have_${ext.name_with_vendor()}) {
-%for cmd in registry.get_registry_entry(ext.name).instance_commands:
-      if (!screen->vk.${cmd.lstrip("vk")}) {
-#ifndef NDEBUG
-         screen->vk.${cmd.lstrip("vk")} = (PFN_${cmd})zink_stub_${cmd.lstrip("vk")};
-#else
-         screen->vk.${cmd.lstrip("vk")} = (PFN_${cmd})zink_stub_function_not_loaded;
-#endif
-      }
-%endfor
-%for cmd in registry.get_registry_entry(ext.name).pdevice_commands:
-      if (!screen->vk.${cmd.lstrip("vk")}) {
-#ifndef NDEBUG
-         screen->vk.${cmd.lstrip("vk")} = (PFN_${cmd})zink_stub_${cmd.lstrip("vk")};
-#else
-         screen->vk.${cmd.lstrip("vk")} = (PFN_${cmd})zink_stub_function_not_loaded;
-#endif
-      }
-%endfor
-   }
-%endif
-%if ext.platform_guard:
-#endif
-%endif
+   %if registry.in_registry(ext.name):
+      %if ext.platform_guard:
+      #ifdef ${ext.platform_guard}
+      %endif
+         if (screen->instance_info->have_${ext.name_with_vendor()}) {
+      %for cmd in registry.get_registry_entry(ext.name).instance_commands:
+            if (!screen->vk.${cmd.name()}) {
+      #ifndef NDEBUG
+               screen->vk.${cmd.name()} = (PFN_${cmd.full_name})zink_stub_${cmd.name()};
+      #else
+               screen->vk.${cmd.name()} = (PFN_${cmd.full_name})zink_stub_function_not_loaded;
+      #endif
+            }
+      %endfor
+      %for cmd in registry.get_registry_entry(ext.name).pdevice_commands:
+            if (!screen->vk.${cmd.name()}) {
+      #ifndef NDEBUG
+               screen->vk.${cmd.name()} = (PFN_${cmd.full_name})zink_stub_${cmd.name()};
+      #else
+               screen->vk.${cmd.name()} = (PFN_${cmd.full_name})zink_stub_function_not_loaded;
+      #endif
+            }
+      %endfor
+         }
+      %if ext.platform_guard:
+         #endif
+      %endif
+   %endif
 %endfor
 }
 
@@ -305,27 +317,27 @@ zink_verify_instance_extensions(struct zink_screen *screen)
 <% generated_funcs = set() %>
 
 %for ext in extensions:
-%if registry.in_registry(ext.name):
-%for cmd in registry.get_registry_entry(ext.name).instance_commands + registry.get_registry_entry(ext.name).pdevice_commands:
-%if cmd in generated_funcs:
-   <% continue %>
-%else:
-   <% generated_funcs.add(cmd) %>
-%endif
-%if ext.platform_guard:
-#ifdef ${ext.platform_guard}
-%endif
-void
-zink_stub_${cmd.lstrip("vk")}()
-{
-   mesa_loge("ZINK: ${cmd} is not loaded properly!");
-   abort();
-}
-%if ext.platform_guard:
-#endif
-%endif
-%endfor
-%endif
+   %if registry.in_registry(ext.name):
+      %for cmd in registry.get_registry_entry(ext.name).instance_commands + registry.get_registry_entry(ext.name).pdevice_commands:
+         %if cmd.name in generated_funcs:
+            <% continue %>
+         %else:
+            <% generated_funcs.add(cmd.full_name) %>
+         %endif
+         %if ext.platform_guard:
+         #ifdef ${ext.platform_guard}
+         %endif
+            void VKAPI_PTR
+            zink_stub_${cmd.name()}()
+            {
+               mesa_loge("ZINK: ${cmd.full_name} is not loaded properly!");
+               abort();
+            }
+         %if ext.platform_guard:
+         #endif
+         %endif
+      %endfor
+   %endif
 %endfor
 
 #endif
@@ -387,12 +399,12 @@ if __name__ == "__main__":
         print("zink_instance.py: Found {} error(s) in total. Quitting.".format(error_count))
         exit(1)
 
-    with open(header_path, "w") as header_file:
+    with open(header_path, "w", encoding='utf-8') as header_file:
         header = Template(header_code).render(extensions=extensions, layers=layers, registry=registry).strip()
         header = replace_code(header, replacement)
         print(header, file=header_file)
 
-    with open(impl_path, "w") as impl_file:
+    with open(impl_path, "w", encoding='utf-8') as impl_file:
         impl = Template(impl_code).render(extensions=extensions, layers=layers, registry=registry).strip()
         impl = replace_code(impl, replacement)
         print(impl, file=impl_file)

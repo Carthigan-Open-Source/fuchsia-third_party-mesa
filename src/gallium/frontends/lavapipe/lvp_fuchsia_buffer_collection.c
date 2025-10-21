@@ -25,7 +25,6 @@
 
 #include "lib/magma/magma_common_defs.h"
 #include "lvp_fuchsia.h"
-#include "lvp_fuchsia_memory.h"
 #include "lvp_private.h"
 #include "lp_rast.h"
 
@@ -706,12 +705,11 @@ VkResult lvp_image_params_from_buffer_collection(
 }
 
 VkResult
-fuchsia_allocate_memory_from_buffer_collection(
-    const struct lvp_device* device,
+lvp_fuchsia_get_vmo_from_buffer_collection(
     const struct lvp_buffer_collection* buffer_collection,
     uint32_t index,
-    uint64_t alloc_size,
-    struct lvp_device_memory* memory_out)
+    zx_handle_t* vmo_out,
+    uint32_t* coherency_domain_out)
 {
    {
       magma_collection_info_t collection_info;
@@ -720,28 +718,19 @@ fuchsia_allocate_memory_from_buffer_collection(
       if (status != MAGMA_STATUS_OK)
          return LVP_LOG_VK_ERROR(VK_ERROR_UNKNOWN);
 
-      uint32_t coherency_domain;
-      status = magma_collection_info_get_coherency_domain(collection_info, &coherency_domain);
+      status = magma_collection_info_get_coherency_domain(collection_info, coherency_domain_out);
       magma_collection_info_release(collection_info);
 
       if (status != MAGMA_STATUS_OK)
          return LVP_LOG_VK_ERROR(VK_ERROR_FORMAT_NOT_SUPPORTED);
-
-      memory_out->sysmem_coherency_domain = coherency_domain;
    }
 
-   uint32_t vmo_handle;
    {
       uint32_t offset;
       if (magma_buffer_collection_get_buffer_handle(buffer_collection->buffer_collection, index,
-                                                    &vmo_handle, &offset) != MAGMA_STATUS_OK) {
+                                                    vmo_out, &offset) != MAGMA_STATUS_OK) {
          return LVP_LOG_VK_ERROR(VK_ERROR_UNKNOWN);
       }
-   }
-
-   VkResult error = lvp_fuchsia_import_vmo(vmo_handle, alloc_size, memory_out);
-   if (error != VK_SUCCESS) {
-      return LVP_LOG_VK_ERROR(error);
    }
 
    return VK_SUCCESS;
