@@ -23,6 +23,7 @@
 
 #include "lvp_fuchsia.h"
 
+#include "lvp_fuchsia_signaller.h"
 #include "macros.h"
 
 #include "os/fuchsia.h"
@@ -30,7 +31,13 @@
 #include "vulkan/vulkan_core.h"
 
 VkResult lvp_fuchsia_device_init(struct lvp_device *device) {
+    device->fuchsia_signaller = fuchsia_signaller_new();
+
     return lvp_fuchsia_get_magma_sysmem_connection(&device->sysmem_connection);
+}
+
+void lvp_fuchsia_device_destroy(struct lvp_device *device) {
+    fuchsia_signaller_delete(device->fuchsia_signaller);
 }
 
 /* Called by Vulkan-Loader. */

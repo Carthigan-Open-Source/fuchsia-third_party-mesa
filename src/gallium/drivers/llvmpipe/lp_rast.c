@@ -108,6 +108,12 @@ lp_rast_end(struct lp_rasterizer *rast)
 {
    lp_rast_cache_flush_color_buffers(rast->curr_scene);
 
+   if (rast->curr_scene->fence) {
+      /* Added by Fuchsia - to ensure fence is signaled only after
+       * color buffer cache flush. */
+      lp_fence_signal(rast->curr_scene->fence);
+   }
+
    rast->curr_scene = NULL;
 }
 

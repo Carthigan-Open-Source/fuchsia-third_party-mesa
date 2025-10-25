@@ -228,8 +228,10 @@ begin_binning(struct lp_setup_context *setup)
    assert(scene->fence == NULL);
 
    /* Always create a fence:
+    * Fuchsia: add one to the rank to allow for a final signal when the rast is done
+    * (see lp_rast_end), to allow for cache flushing.
     */
-   scene->fence = lp_fence_create(MAX2(1, setup->num_threads));
+   scene->fence = lp_fence_create(MAX2(1, setup->num_threads) + 1);
    if (!scene->fence)
       return false;
 

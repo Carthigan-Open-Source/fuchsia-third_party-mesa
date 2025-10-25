@@ -26,5 +26,6 @@
 #include "lvp_private.h"
 
 VkResult lvp_fuchsia_device_init(struct lvp_device *device);
+void lvp_fuchsia_device_destroy(struct lvp_device *device);
 
 VkResult lvp_fuchsia_get_magma_sysmem_connection(uint64_t* connection_out);

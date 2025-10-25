@@ -29,6 +29,7 @@
 #include "pipe/p_screen.h"
 #include "util/u_memory.h"
 #include "util/os_file.h"
+#include "util/log.h"
 #include "lp_debug.h"
 #include "lp_fence.h"
 #include "lp_screen.h"
@@ -45,6 +46,15 @@
 #include <poll.h>
 #include "util/libsync.h"
 #include "util/list.h"
+#endif
+
+#if DETECT_OS_FUCHSIA
+#include <zircon/errors.h>
+#include <zircon/rights.h>
+#include <zircon/time.h>
+#include <zircon/types.h>
+
+const zx_signals_t kZirconSignal = ZX_EVENT_SIGNALED;
 #endif
 
 static unsigned fence_id = 0;
@@ -101,8 +111,23 @@ lp_fence_create(unsigned rank)
       return NULL;
 
    pipe_reference_init(&fence->reference, 1);
-   fence->type = LP_FENCE_TYPE_SW;
 
+#if DETECT_OS_FUCHSIA
+   fence->type = LP_FENCE_TYPE_ZIRCON_HANDLE;
+   {
+      zx_status_t status = zx_event_create(0, &fence->zx_handle);
+      if (status != ZX_OK) {
+         free(fence);
+         return NULL;
+      }
+      if (rank == 0) {
+         zx_status_t status = zx_object_signal(fence->zx_handle, 0u, kZirconSignal);
+         assert(status == ZX_OK);
+      }
+   }
+#else
+   fence->type = LP_FENCE_TYPE_SW;
+#endif
    (void) mtx_init(&fence->mutex, mtx_plain);
    cnd_init(&fence->signalled);
 
@@ -126,7 +151,7 @@ lp_fence_destroy(struct lp_fence *fence)
    if (LP_DEBUG & DEBUG_FENCE)
       debug_printf("%s %d\n", __func__, fence->id);
 
-   if (fence->type == LP_FENCE_TYPE_SW) {
+   if (fence->type == LP_FENCE_TYPE_SW || fence->type == LP_FENCE_TYPE_ZIRCON_HANDLE) {
       mtx_destroy(&fence->mutex);
       cnd_destroy(&fence->signalled);
    }
@@ -134,6 +159,8 @@ lp_fence_destroy(struct lp_fence *fence)
    else {
       close(fence->sync_fd);
    }
+#elif DETECT_OS_FUCHSIA
+   zx_handle_close(fence->zx_handle);
 #endif
 
    FREE(fence);
@@ -150,7 +177,7 @@ lp_fence_signal(struct lp_fence *fence)
    if (LP_DEBUG & DEBUG_FENCE)
       debug_printf("%s %d\n", __func__, fence->id);
 
-   if (fence->type == LP_FENCE_TYPE_SW) {
+   if (fence->type == LP_FENCE_TYPE_SW || fence->type == LP_FENCE_TYPE_ZIRCON_HANDLE) {
       mtx_lock(&fence->mutex);
 
       fence->count++;
@@ -160,10 +187,20 @@ lp_fence_signal(struct lp_fence *fence)
          debug_printf("%s count=%u rank=%u\n", __func__,
                fence->count, fence->rank);
 
-      /* Wakeup all threads waiting on the mutex:
-      */
-      cnd_broadcast(&fence->signalled);
-
+      if (fence->type == LP_FENCE_TYPE_SW) {
+         /* Wakeup all threads waiting on the mutex:
+         */
+         cnd_broadcast(&fence->signalled);
+      }
+#if DETECT_OS_FUCHSIA
+      else if (fence->type == LP_FENCE_TYPE_ZIRCON_HANDLE) {
+         if (fence->count == fence->rank) {
+            assert(fence->zx_handle != ZX_HANDLE_INVALID);
+            zx_status_t status = zx_object_signal(fence->zx_handle, 0u, kZirconSignal);
+            assert(status == ZX_OK);
+         }
+      }
+#endif
       mtx_unlock(&fence->mutex);
    }
 
@@ -178,7 +215,14 @@ lp_fence_signalled(struct lp_fence *f)
 {
    if (f->type == LP_FENCE_TYPE_SW)
       return f->count == f->rank;
-#ifdef HAVE_LIBDRM
+#if DETECT_OS_FUCHSIA
+   else if (f->type == LP_FENCE_TYPE_ZIRCON_HANDLE) {
+      const zx_instant_mono_t deadline = 0;
+      zx_status_t status = zx_object_wait_one(f->zx_handle, kZirconSignal, deadline, NULL);
+      assert(status == ZX_OK || status == ZX_ERR_TIMED_OUT);
+      return status == ZX_OK;
+   }
+#elif defined(HAVE_LIBDRM)
    else {
       return sync_wait(f->sync_fd, 0) == 0;
    }
@@ -203,7 +247,13 @@ lp_fence_wait(struct lp_fence *f)
       }
       mtx_unlock(&f->mutex);
    }
-#ifdef HAVE_LIBDRM
+#if DETECT_OS_FUCHSIA
+   else if (f->type == LP_FENCE_TYPE_ZIRCON_HANDLE) {
+      const zx_instant_mono_t deadline = ZX_TIME_INFINITE;
+      zx_status_t status = zx_object_wait_one(f->zx_handle, kZirconSignal, deadline, NULL);
+      assert(status == ZX_OK);
+   }
+#elif defined(HAVE_LIBDRM)
    else {
       assert(f->sync_fd != -1);
       sync_wait(f->sync_fd, -1);
@@ -241,7 +291,20 @@ lp_fence_timedwait(struct lp_fence *f, uint64_t timeout)
       mtx_unlock(&f->mutex);
       return result;
    }
-#ifdef HAVE_LIBDRM
+#if DETECT_OS_FUCHSIA
+   else if (f->type == LP_FENCE_TYPE_ZIRCON_HANDLE) {
+      assert(f->zx_handle != ZX_HANDLE_INVALID);
+      uint64_t abs_timeout_ns = (uint64_t)abs_ts.tv_sec * 1000000000 + abs_ts.tv_nsec;
+      const zx_instant_mono_t deadline = abs_timeout_ns > ZX_TIME_INFINITE ?
+         ZX_TIME_INFINITE : (int64_t)abs_timeout_ns;
+      zx_status_t status = zx_object_wait_one(f->zx_handle, kZirconSignal, deadline, NULL);
+      assert(status == ZX_OK || ZX_ERR_TIMED_OUT);
+      if (status == ZX_OK) {
+         return true;
+      }
+      return false;
+   }
+#elif defined(HAVE_LIBDRM)
    else {
       assert(f->sync_fd != -1);
       return sync_fd_wait(f->sync_fd, timeout) == 0;
@@ -353,4 +416,39 @@ llvmpipe_init_fence_funcs(struct pipe_context *pipe)
 {
    pipe->create_fence_fd = lp_create_fence_fd;
 }
+
+#elif DETECT_OS_FUCHSIA
+
+static uint32_t
+lp_fence_get_zircon_handle(struct pipe_screen *_pscreen, struct pipe_fence_handle *fence)
+{
+   struct lp_fence *lp_fence = (struct lp_fence *)fence;
+
+   if (!lp_fence || lp_fence->zx_handle == ZX_HANDLE_INVALID) {
+      return ZX_HANDLE_INVALID;
+   }
+
+   zx_handle_t dupe_handle;
+   zx_status_t status = zx_handle_duplicate(
+      lp_fence->zx_handle, ZX_RIGHT_SAME_RIGHTS, &dupe_handle);
+   if (status != ZX_OK) {
+      return ZX_HANDLE_INVALID;
+   }
+
+   return dupe_handle;
+}
+
+void
+llvmpipe_init_screen_fence_funcs(struct pipe_screen *pscreen)
+{
+   struct llvmpipe_screen *screen = llvmpipe_screen(pscreen);
+   pscreen->fence_get_zircon_handle = lp_fence_get_zircon_handle;
+}
+
+void
+llvmpipe_init_fence_funcs(struct pipe_context *pipe)
+{
+   // No fence funcs currently.
+}
+
 #endif

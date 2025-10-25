@@ -1751,17 +1751,18 @@ lvp_queue_submit(struct vk_queue *vk_queue,
    if (submit->command_buffer_count > 0)
       queue->ctx->flush(queue->ctx, &queue->last_fence, 0);
 
-   for (uint32_t i = 0; i < submit->signal_count; i++) {
 #if DETECT_OS_FUCHSIA
-      struct lvp_pipe_sync_fuchsia *sync =
-         vk_sync_as_lvp_pipe_sync_fuchsia(submit->signals[i].sync);
-      lvp_pipe_sync_fuchsia_signal_with_fence(queue->device, sync, queue->last_fence);
+   if (submit->signal_count) {
+      lvp_pipe_sync_fuchsia_signal_many_with_fence(queue->device,
+         queue->last_fence, submit->signal_count, submit->signals);
+   }
 #else
+   for (uint32_t i = 0; i < submit->signal_count; i++) {
       struct lvp_pipe_sync *sync =
          vk_sync_as_lvp_pipe_sync(submit->signals[i].sync);
       lvp_pipe_sync_signal_with_fence(queue->device, sync, queue->last_fence);
-#endif
    }
+#endif
    destroy_pipelines(queue);
 
    return VK_SUCCESS;
@@ -1921,6 +1922,10 @@ VKAPI_ATTR void VKAPI_CALL lvp_DestroyDevice(
 
 #if USE_ACCELERATION_STRUCTURE
    lvp_device_finish_accel_struct_state(device);
+#endif
+
+#if DETECT_OS_FUCHSIA
+   lvp_fuchsia_device_destroy(device);
 #endif
 
    vk_meta_device_finish(&device->vk, &device->meta);

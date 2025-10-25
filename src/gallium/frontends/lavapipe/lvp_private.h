@@ -47,6 +47,7 @@
 #if defined(HAVE_LIBDRM) || DETECT_OS_FUCHSIA
 #include <drm-uapi/drm.h>
 #include "drm-uapi/drm_fourcc.h"
+#include "lvp_fuchsia_signaller.h"
 #endif
 
 #if DETECT_OS_ANDROID
@@ -234,6 +235,7 @@ struct lvp_device {
    /* This is really a magma_sysmem_connection_t,
       but we want to limit the proliferation of Magma types. */
    uint64_t sysmem_connection;
+   fuchsia_signaller_t* fuchsia_signaller;
 #endif
 };
 
@@ -284,14 +286,14 @@ struct lvp_pipe_sync_fuchsia {
   zx_handle_t signaled;
 
   mtx_t lock;
-  struct pipe_fence_handle *fence;
 };
 
 extern const struct vk_sync_type lvp_pipe_sync_fuchsia_type;
 
-void lvp_pipe_sync_fuchsia_signal_with_fence(struct lvp_device *device,
-                                             struct lvp_pipe_sync_fuchsia *sync,
-                                             struct pipe_fence_handle *fence);
+void lvp_pipe_sync_fuchsia_signal_many_with_fence(struct lvp_device *device,
+                                             struct pipe_fence_handle *fence,
+                                             uint32_t signal_count,
+                                             struct vk_sync_signal *signals);
 
 static inline struct lvp_pipe_sync_fuchsia *
 vk_sync_as_lvp_pipe_sync_fuchsia(struct vk_sync *sync)

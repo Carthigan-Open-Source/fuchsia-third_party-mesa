@@ -33,6 +33,7 @@
 #include "draw/draw_context.h"
 #include "draw/draw_vbuf.h"
 #include "pipe/p_defines.h"
+#include "util/detect_os.h"
 #include "util/u_inlines.h"
 #include "util/u_math.h"
 #include "util/u_memory.h"
@@ -255,7 +256,7 @@ llvmpipe_create_context(struct pipe_screen *screen, void *priv,
 
    llvmpipe_init_sampler_matrix(llvmpipe);
 
-#ifdef HAVE_LIBDRM
+#if defined(HAVE_LIBDRM) || DETECT_OS_FUCHSIA
    llvmpipe_init_fence_funcs(&llvmpipe->pipe);
 #endif
 

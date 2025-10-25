@@ -26,6 +26,7 @@
  **************************************************************************/
 
 
+#include "util/detect_os.h"
 #include "util/u_memory.h"
 #include "util/u_math.h"
 #include "util/u_cpu_detect.h"
@@ -995,6 +996,8 @@ llvmpipe_create_screen(struct sw_winsys *winsys)
 
 #if defined(HAVE_LIBDRM) && defined(HAVE_LINUX_UDMABUF_H)
    screen->udmabuf_fd = open("/dev/udmabuf", O_RDWR);
+   llvmpipe_init_screen_fence_funcs(&screen->base);
+#elif DETECT_OS_FUCHSIA
    llvmpipe_init_screen_fence_funcs(&screen->base);
 #endif
 

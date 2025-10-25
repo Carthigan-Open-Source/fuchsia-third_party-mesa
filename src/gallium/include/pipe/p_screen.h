@@ -414,6 +414,12 @@ struct pipe_screen {
    int (*fence_get_fd)(struct pipe_screen *screen,
                        struct pipe_fence_handle *fence);
 
+   /* On success, returns a duplicate zircon handle (ownership is transferred);
+    * otherwise, returns ZX_HANDLE_INVALID.
+    */
+   uint32_t (*fence_get_zircon_handle)(struct pipe_screen *screen,
+                       struct pipe_fence_handle *fence);
+
    /**
     * Retrieves the Win32 shared handle from the fence.
     * Note that Windows fences are pretty much all timeline semaphores,

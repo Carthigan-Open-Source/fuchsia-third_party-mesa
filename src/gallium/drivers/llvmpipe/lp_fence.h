@@ -33,7 +33,12 @@
 #include "util/u_thread.h"
 #include "pipe/p_state.h"
 #include "util/u_inlines.h"
+#include "util/detect_os.h"
 
+#if DETECT_OS_FUCHSIA
+#include <zircon/syscalls.h>
+#include <zircon/types.h>
+#endif
 
 struct pipe_screen;
 
@@ -41,6 +46,7 @@ enum lp_fence_type
 {
    LP_FENCE_TYPE_SW,
    LP_FENCE_TYPE_SYNC_FD,
+   LP_FENCE_TYPE_ZIRCON_HANDLE,
 };
 
 
@@ -57,7 +63,13 @@ struct lp_fence
    unsigned rank;
    unsigned count;
 
-   int sync_fd;
+   union {
+#if DETECT_OS_FUCHSIA
+      zx_handle_t zx_handle;
+#else
+      int sync_fd;
+#endif
+   };
 };
 
 
@@ -103,7 +115,7 @@ lp_fence_issued(const struct lp_fence *fence)
    return fence->issued;
 }
 
-#ifdef HAVE_LIBDRM
+#if defined(HAVE_LIBDRM) || DETECT_OS_FUCHSIA
 void
 llvmpipe_init_screen_fence_funcs(struct pipe_screen *pscreen);
 
