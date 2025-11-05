@@ -213,23 +213,36 @@ lp_fence_signal(struct lp_fence *fence)
 bool
 lp_fence_signalled(struct lp_fence *f)
 {
+   /* Added by Fuchsia:
+    * Lock the mutex to prevent use-after-free in case a render thread is in
+    * the middle of lp_fence_signal when another thread calls lp_fence_signalled
+    * (returns true) then destroys the mutex (lp_scene_end_rasterization),
+    * before the first thread unlocks it.
+    */
+   mtx_lock(&f->mutex);
+
+   bool signalled = false;
    if (f->type == LP_FENCE_TYPE_SW)
-      return f->count == f->rank;
+      signalled = f->count == f->rank;
 #if DETECT_OS_FUCHSIA
    else if (f->type == LP_FENCE_TYPE_ZIRCON_HANDLE) {
       const zx_instant_mono_t deadline = 0;
       zx_status_t status = zx_object_wait_one(f->zx_handle, kZirconSignal, deadline, NULL);
       assert(status == ZX_OK || status == ZX_ERR_TIMED_OUT);
-      return status == ZX_OK;
+      signalled = status == ZX_OK;
    }
 #elif defined(HAVE_LIBDRM)
    else {
-      return sync_wait(f->sync_fd, 0) == 0;
+      signalled = sync_wait(f->sync_fd, 0) == 0;
    }
 #endif
+   else {
+      unreachable("Fence is an unknown type");
+      return false;
+   }
 
-   unreachable("Fence is an unknown type");
-   return false;
+   mtx_unlock(&f->mutex);
+   return signalled;
 }
 
 
