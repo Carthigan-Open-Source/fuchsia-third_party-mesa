@@ -84,9 +84,7 @@ static void
 initialize()
 {
    initialize_logging();
-   // b/383016717: tracing disabled to workaround hang during process shutdown
-   mesa_logd("magma tracing disabled");
-   //initialize_tracing();
+   initialize_tracing();
 }
 
 void
