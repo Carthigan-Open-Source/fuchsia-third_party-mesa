@@ -72,7 +72,10 @@ mediafoundation_files = files(
 
 mediafoundation_wpp_args = ''
 foreach f : mediafoundation_files
-  mediafoundation_wpp_args += fs.relative_to(f, 'a:\\').replace('/', '\\') + '\r\n'
+  # TODO(https://fxbug.dev/466435940) - remove meson_to_hermetic workaround
+  arg = fs.relative_to(f, 'a:\\')
+  arg += '\r\n'
+  mediafoundation_wpp_args += arg
 endforeach
 
 mediafoundation_wpp_rsp = configure_file(
