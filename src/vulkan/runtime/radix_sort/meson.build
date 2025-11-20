@@ -26,6 +26,7 @@ radix_sort_files = files(
   'common/macros.h',
   'common/util.c',
   'common/util.h',
+  'shaders/config.h',
   'shaders/push.h',
   'radix_sort_u64.c',
   'radix_sort_u64.h',
