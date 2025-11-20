@@ -35,23 +35,10 @@
 #define UTIL_FUTEX_SUPPORTED 1
 #elif defined(_WIN32) && !defined(WINDOWS_NO_FUTEX)
 #define UTIL_FUTEX_SUPPORTED 1
-#else
+#elif defined(__Fuchsia)
 #define UTIL_FUTEX_SUPPORTED 1
-
-#include <stdint.h>
-#include <sys/time.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-int futex_wake(uint32_t *addr, int count);
-int futex_wait(uint32_t *addr, int32_t value, const struct timespec *timeout);
-
-#ifdef __cplusplus
-} // extern "C"
-#endif
-
+#else
+#define UTIL_FUTEX_SUPPORTED 0
 #endif
 #endif
 
