@@ -1,0 +1,65 @@
+import sys
+import tomllib
+###
+########################################################################################################################
+###
+### Pull in the definitions meson is expecting
+###
+from meson_common import *
+from meson_to_hermetic.meson_to_hermetic import *
+###
+########################################################################################################################
+{{ meson_options }}
+###
+### Process command line arguments for setting options
+config_data = {}
+
+if __name__ == "__main__":
+  for arg in sys.argv[1:]:
+    flag, value = arg.split('=')  # args form follows a: -flag=value
+    match flag:
+      case ('--buildtype'):
+        set_project_option_override('buildtype', value)
+      case ('--config' | '-c'):
+        if not value.endswith('.toml'):
+          exit(f'File format for {value} not supported. Please provide a valid file (toml).')
+        with open(value, 'rb') as f:
+          data = tomllib.load(f)
+          if 'project_config' in config_data:
+            # Expect lists of one element which is the dict
+            assert len(config_data['project_config']) == 1
+            assert len(data['project_config']) == 1
+            config_data['project_config'][0] |= data['project_config'][0]
+          else:
+            config_data = data
+      case _:
+        exit(f'Unhandled arg={flag} with value={value}')
+
+# Data entry point of meson_translator global
+load_meson_data(config_data)
+meson_options = meson_translator.config.meson_options
+for key in meson_options:
+  set_option(key, meson_options[key])
+
+###
+### These definitions must be inside the module
+def get_variable(name: str):
+  return globals()[name]
+
+
+meson = impl.Meson(meson_translator.generator)
+host_machine = impl.Machine(meson_translator.host_machine, meson_translator.config.cpu, meson_translator.config.cpu_family)
+build_machine = impl.Machine(meson_translator.build_machine, meson_translator.config.cpu, meson_translator.config.cpu_family)
+
+### Open the build definition file
+open_output_file()
+
+
+### Load dependencies
+load_dependencies()
+
+
+{{ meson_build }}
+### Close the build definition file
+close_output_file()
+{# Newline Placeholder #}

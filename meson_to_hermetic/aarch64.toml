@@ -1,0 +1,9 @@
+# Copyright 2024 Google LLC
+# SPDX-License-Identifier: Apache-2.0
+[[project_config]]
+
+[project_config.host_machine]
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+host_machine = 'android'
+build_machine = 'linux'
