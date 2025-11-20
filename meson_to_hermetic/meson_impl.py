@@ -147,13 +147,19 @@ class Program:
 
     # Running commands from the ambient system may give wrong/misleading results, since
     # some build systems use hermetic installations of tools like python.
-    def run_command(self, *commands, capture_output=False):
+    def run_command(self, commands):
         command_line = [self.command]
+        assert type(commands) is tuple
         for command in commands:
-            command_line += command
+            if type(command) is list:
+                command_line.extend(command)
+            elif type(command) is str:
+                command_line.append(command)
+            else:
+                raise RuntimeError('Unhandled command type: ' + str(type(command)))
 
         completed_process = subprocess.run(
-            command_line, check=False, capture_output=capture_output
+            command_line, check=False, capture_output=True, text=True
         )
         return CommandReturn(completed_process)
 
@@ -169,6 +175,10 @@ class PythonModule:
         if name == 'python3':
             return Program(name, found=True)
         exit('Unhandled python installation: ' + name)
+
+class FsModule:
+    def relative_to(self, a: str, b:str):
+        return os.path.relpath(a, b)
 
 
 class EnableState(Enum):
@@ -195,6 +205,13 @@ class FeatureOption:
         if value and self.state == EnableState.AUTO:
             self.state = EnableState.DISABLED
         return self
+
+    def enable_if(self, value: bool, error_message: str):
+        if value:
+            return self
+        if self.state == EnableState.DISABLED:
+            exit(error_message)
+        return FeatureOption(self.name, state=EnableState.ENABLED)
 
     def disable_if(self, value: bool, error_message: str):
         if not value:
@@ -439,6 +456,8 @@ class Compiler(ABC):
             header == 'xlocale.h'
             or header == 'pthread_np.h'
             or header == 'renderdoc_app.h'
+            or header == 'sched.h'
+            or header == 'linux/futex.h'
         ):
             return False
         return True

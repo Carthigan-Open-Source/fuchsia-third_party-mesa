@@ -67,11 +67,11 @@ def declare_dependency(
     )
 
 
-def find_program(name: str, required=False, native=False, disabler=False, version=''):
+def find_program(name: str, fallback='', required=True, native=False, disabler=False, version=''):
     if type(required) is impl.FeatureOption:
         required = required.state == impl.EnableState.ENABLED
     if type(required) is not bool:
-        exit('Unhandled required type: ' + str(type(required)))
+        raise RuntimeError('Unhandled required type: ' + str(type(required)) + ' >> ' + required)
 
     maybe_filename = impl.get_relative_dir(name)
 
@@ -89,8 +89,9 @@ def find_program(name: str, required=False, native=False, disabler=False, versio
         or name == 'install_megadrivers.py'
         or name == 'nm'
         or name == 'python'
-        or name == 'symbols-check.py'
+        or name == 'python3'
         or name == 'sphinx-build'
+        or name == 'symbols-check.py'
     ):
         return impl.Program(name, found=required)
 
@@ -105,7 +106,7 @@ def add_project_link_arguments(args, language=[], native=False):
     return
 
 
-# Used by meson_options.txt to define an option
+# Used by meson.options to define an option
 def option(
     name: str,
     type: str,
@@ -225,7 +226,7 @@ def get_option(name):
     if name == 'debug':
         return True
     if name == 'b_sanitize':
-        return False
+        return 'none'
     if name == 'backend':
         return 'custom'
 

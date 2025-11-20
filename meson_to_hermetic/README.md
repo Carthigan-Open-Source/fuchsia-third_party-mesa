@@ -39,4 +39,4 @@ constructs.  A config file is read to determine some build parameters such as
 
 ## Limitations
 
-Meson build options must be set by modifying the defaults in meson_options.txt.
+Meson build options must be set by modifying the defaults in meson.options

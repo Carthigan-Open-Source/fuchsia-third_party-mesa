@@ -100,7 +100,15 @@ def generate(target: str):
     output_file_name = 'generate_%s_build.py' % target
     print('Writing to: ' + output_file_name)
 
-    meson_options = process_meson('meson_options.txt')
+    primary_file = 'meson.options'
+    fallback_file = 'meson_options.txt'
+    if os.path.exists(primary_file):
+        meson_options = process_meson(primary_file)
+    elif os.path.exists(fallback_file):
+        meson_options = process_meson(fallback_file)
+    else:
+        print('No meson options file found')
+        sys.exit()
     meson_build = process_meson('meson.build')
     content = generator_template.render(
         meson_options=meson_options,

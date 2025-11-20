@@ -255,6 +255,11 @@ class TreeToCode(Interpreter):
                     r"\g<1>.replace('.', '_').replace('/', '_')",
                     subtree,
                 )
+                subtree = re.sub(
+                    r'(.+)\.version_compare\((.+)\)',
+                    r"semver.match(\g<1>.splitlines()[0], \g<2>.replace(' ', ''))",
+                    subtree
+                )
                 string += subtree
             elif child is not None:
                 string += child

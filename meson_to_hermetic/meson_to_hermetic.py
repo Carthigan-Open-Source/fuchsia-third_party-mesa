@@ -288,7 +288,7 @@ def include_directories(*paths, is_system=False):
 
         # HACK: For special cases we go down two levels:
         # - Mesa vulkan runtime does #include "vulkan/wsi/..."
-        paths_needing_two_levels = ['src/vulkan']
+        paths_needing_two_levels = ['src/vulkan', 'src/util']
         for dir_ in list(dir_set):
             if dir_ in paths_needing_two_levels:
                 add_subdirs_to_set(dir_, dir_set)
@@ -322,6 +322,8 @@ def include_directories(*paths, is_system=False):
 def module_import(name: str):
     if name == 'python':
         return impl.PythonModule()
+    if name == 'fs':
+        return impl.FsModule()
     if name == 'pkgconfig' and meson_translator.host_machine.lower() == 'fuchsia':
         return BazelPkgConfigModule()
     if name == 'pkgconfig' and meson_translator.host_machine.lower() == 'android':
@@ -564,8 +566,7 @@ def _emit_builtin_target_fuchsia(
         entry = os.path.join(impl.get_relative_dir(), entry)
         if os.path.isdir(entry):
             subdir_entries = os.listdir(entry)
-            if 'meson.build' not in subdir_entries:
-                local_include_dirs.append(entry)
+            local_include_dirs.append(entry)
 
     impl.fprint(
         '  # hdrs are our files that might be included; listed here so Bazel will'
@@ -1099,7 +1100,7 @@ def _process_wrapped_args_for_python(
 
 # TODO(bpnguyen): merge custom_target
 def custom_target(
-    target_name: str,
+    target_name='custom_target',
     build_always=False,
     build_always_stale=False,
     build_by_default=False,

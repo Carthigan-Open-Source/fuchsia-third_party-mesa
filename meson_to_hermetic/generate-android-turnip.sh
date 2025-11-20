@@ -2,7 +2,7 @@
 
 set -e
 
-if [ ! -f meson_options.txt ]; then
+if [ ! -f meson.options ]; then
   echo "Run this script from the repo root"
   exit 1
 fi
