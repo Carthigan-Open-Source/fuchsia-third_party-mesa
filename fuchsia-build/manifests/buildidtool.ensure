@@ -1,0 +1,3 @@
+$ResolvedVersions buildidtool.resolved
+$VerifiedPlatform linux-amd64
+fuchsia/tools/buildidtool/${os=linux}-${arch} latest

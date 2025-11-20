@@ -1,0 +1,6 @@
+Name: libvulkan_freedreno
+License File: CREDITS.fuchsia
+License File URL: https://fuchsia.googlesource.com/third_party/mesa/+/refs/heads/sandbox/turnip/CREDITS.fuchsia
+Description: Vulkan ICD packages generated from the Mesa project
+
+Credits generated using a process based on http://go/license-classifier, see b/385205646.
