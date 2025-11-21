@@ -45,16 +45,30 @@
 #endif
 
 #if DETECT_OS_FUCHSIA
-#include <lib/syslog/structured_backend/fuchsia_syslog.h>
+/* For Fuchsia we use the magma client library for logging, even in cases (like Lavapipe)
+ * where Magma isn't used as a driver backend, because Fuchsia logging requires a shared
+ * library dependency which isn't guaranteed ABI stable, on which Fuchsia ICDs may not depend.
+ */
+#include <lib/magma/magma_logging.h>
 
-static FuchsiaLogSeverity level_to_fuchsia(enum mesa_log_level l) {
-  switch (l) {
-    case MESA_LOG_ERROR: return FUCHSIA_LOG_ERROR;
-    case MESA_LOG_WARN: return FUCHSIA_LOG_WARNING;
-    case MESA_LOG_INFO: return FUCHSIA_LOG_INFO;
-    case MESA_LOG_DEBUG: return FUCHSIA_LOG_DEBUG;
+static magma_log_severity_t level_to_magma(enum mesa_log_level level) {
+  switch (level) {
+    case MESA_LOG_ERROR: return MAGMA_LOG_ERROR;
+    case MESA_LOG_WARN: return MAGMA_LOG_WARNING;
+    case MESA_LOG_INFO: return MAGMA_LOG_INFO;
+    case MESA_LOG_DEBUG: return MAGMA_LOG_DEBUG;
   }
 }
+
+static void
+logger_fuchsia(enum mesa_log_level level,
+               const char *tag,
+               const char *format,
+               va_list va)
+{
+   magma_log(level_to_magma(level), tag, __FILE__, __LINE__, format, va);
+}
+
 #endif
 
 enum mesa_log_control {
@@ -63,6 +77,7 @@ enum mesa_log_control {
    MESA_LOG_CONTROL_SYSLOG = 1 << 2,
    MESA_LOG_CONTROL_ANDROID = 1 << 3,
    MESA_LOG_CONTROL_WINDBG = 1 << 4,
+   MESA_LOG_CONTROL_FUCHSIA = 1 << 5,
    MESA_LOG_CONTROL_LOGGER_MASK = 0xff,
 
    MESA_LOG_CONTROL_WAIT = 1 << 8,
@@ -93,6 +108,8 @@ mesa_log_init_once(void)
       /* pick the default loggers */
 #if DETECT_OS_ANDROID
       mesa_log_control |= MESA_LOG_CONTROL_ANDROID;
+#elif DETECT_OS_FUCHSIA
+      mesa_log_control |= MESA_LOG_CONTROL_FUCHSIA;
 #else
       mesa_log_control |= MESA_LOG_CONTROL_FILE;
 #endif
@@ -413,6 +430,9 @@ mesa_log_v(enum mesa_log_level level, const char *tag, const char *format,
 #endif
 #if DETECT_OS_WINDOWS
       { MESA_LOG_CONTROL_WINDBG, logger_windbg },
+#endif
+#if DETECT_OS_FUCHSIA
+      { MESA_LOG_CONTROL_FUCHSIA, logger_fuchsia },
 #endif
    };
 

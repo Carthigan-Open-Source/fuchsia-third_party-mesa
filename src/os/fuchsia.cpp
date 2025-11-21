@@ -22,16 +22,30 @@
  */
 
 #include "fuchsia.h"
+#include "util/log.h"
 
 #include <pthread.h>
 #include <zircon/syscalls.h>
+
+#include <lib/magma/magma.h>
 
 static fuchsia_open_callback_t g_open_callback;
 static pthread_once_t g_initialize_flag = PTHREAD_ONCE_INIT;
 
 static bool initialize_logging()
 {
-   FUCHSIA_DLOG("initialize_logging: not implemented");
+   zx_handle_t channel;
+   if (!fuchsia_open("/svc/fuchsia.logger.LogSink", &channel)) {
+      // This may go nowhere
+      mesa_loge("Connecting to log sink failed");
+      return false;
+   }
+   magma_status_t status = magma_initialize_logging(channel);
+   if (status != MAGMA_STATUS_OK) {
+      // This may go nowhere
+      mesa_loge("magma_initialize_logging failed: %d", status);
+      return false;
+   }
    return true;
 }
 
