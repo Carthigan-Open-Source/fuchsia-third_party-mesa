@@ -286,6 +286,11 @@ if with_sysprof
   deps_for_libmesa_util += dep_sysprof
 endif
 
+if host_machine.system() == 'fuchsia'
+  files_mesa_util += files('fuchsia/fuchsia.c')
+  deps_for_libmesa_util += magma_dep
+endif
+
 u_trace_py = files('perf/u_trace.py')
 
 libmesa_util_simd = static_library(

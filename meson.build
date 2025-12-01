@@ -425,6 +425,12 @@ with_platform_haiku = _platforms.contains('haiku')
 with_platform_windows = _platforms.contains('windows')
 with_platform_macos = _platforms.contains('macos')
 
+if host_machine.system() == 'fuchsia'
+  magma_dep = dependency('libmagma', required: true)
+else
+  magma_dep = dependency('libmagma_virt', required: false)
+endif
+
 with_glx = get_option('glx')
 if with_glx == 'auto'
   if not with_opengl

@@ -49,6 +49,7 @@
  * where Magma isn't used as a driver backend, because Fuchsia logging requires a shared
  * library dependency which isn't guaranteed ABI stable, on which Fuchsia ICDs may not depend.
  */
+#if __Fuchsia_API_level__ >= 30
 #include <lib/magma/magma_logging.h>
 
 static magma_log_severity_t level_to_magma(enum mesa_log_level level) {
@@ -59,6 +60,7 @@ static magma_log_severity_t level_to_magma(enum mesa_log_level level) {
     case MESA_LOG_DEBUG: return MAGMA_LOG_DEBUG;
   }
 }
+#endif
 
 static void
 logger_fuchsia(enum mesa_log_level level,
@@ -66,7 +68,13 @@ logger_fuchsia(enum mesa_log_level level,
                const char *format,
                va_list va)
 {
+#if __Fuchsia_API_level__ >= 30
    magma_log(level_to_magma(level), tag, __FILE__, __LINE__, format, va);
+#else
+   vfprintf(stderr, format, va);
+   fprintf(stderr, "\n");
+   fflush(stderr);
+#endif
 }
 
 #endif
