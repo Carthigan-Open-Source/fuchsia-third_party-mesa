@@ -34,6 +34,10 @@
 #include "util/u_atomic.h"
 #include "util/u_sync_provider.h"
 
+#if defined(USE_MAGMA)
+#include <lib/magma/magma.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -241,6 +245,9 @@ struct vk_device {
                                       bool signal_memory,
                                       struct vk_sync **sync_out);
 
+#if defined(USE_MAGMA)
+   magma_connection_t magma_connection;
+#endif
    /* Set by vk_device_set_drm_fd() */
    struct util_sync_provider *sync;
 

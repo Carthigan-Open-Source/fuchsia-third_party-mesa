@@ -310,6 +310,8 @@ with_vdrm = [
   with_asahi_vk,
 ].contains(true)
 
+with_vk_magma = freedreno_kmds.contains('magma')
+
 with_dri = false
 if with_gallium and system_has_kms_drm
   _glx = get_option('glx')
@@ -425,11 +427,20 @@ with_platform_haiku = _platforms.contains('haiku')
 with_platform_windows = _platforms.contains('windows')
 with_platform_macos = _platforms.contains('macos')
 
+# Magma is a system driver interface, used by drivers on Fuchsia, and also
+# by drivers running in virtualized Linux/Android.  Details on Magma:
+# https://fuchsia.dev/fuchsia-src/development/graphics/magma
+inc_magma_extras=[]
 if host_machine.system() == 'fuchsia'
   magma_dep = dependency('libmagma', required: true)
+  inc_magma_extras+=include_directories('fuchsia-build/sysroot_extra/include')
 else
-  magma_dep = dependency('libmagma_virt', required: false)
+  magma_dep = dependency('libmagma_virt', required: with_vk_magma)
 endif
+
+dep_magma = declare_dependency(compile_args: ['-DUSE_MAGMA=1'],
+  include_directories: [inc_magma_extras],
+  dependencies: magma_dep)
 
 with_glx = get_option('glx')
 if with_glx == 'auto'
