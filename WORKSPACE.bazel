@@ -29,6 +29,16 @@ local_repository(
     path = "fuchsia-build/third_party/platforms",
 )
 
+local_repository(
+    name = "rules_cc",
+    path = "fuchsia-build/third_party/rules_cc",
+)
+
+local_repository(
+    name = "com_google_protobuf",
+    path = "fuchsia-build/third_party/protobuf",
+)
+
 load("@platforms//host:extension.bzl", "host_platform_repo")
 
 host_platform_repo(

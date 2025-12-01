@@ -1,3 +1,18 @@
+# Reference
+
+This build structure is mirrored from:
+
+https://fuchsia.googlesource.com/sdk-samples/drivers
+
+To incorporate updates:
+
+- check out the reference repo
+- in WORKSPACE.bazel, check instances of 'local_repository' match (NOTE, our version includes fuchsia-build in the path)
+- for each local_repository, build.sh clones each repo into fuchsia-build (with SETUP_BAZEL=true)
+- run `git submodule` in the reference reop to see the hashes to be used in build.sh
+- for cipd based dependencies (bazel_sdk, rules_fuchsia, clang), sync manifests/* to fuchsia-build/manifests
+- update fuchsia_api_level in fuchsia-build/sdk/package_utils.bzl
+
 # Build
 
 Run the following command:
