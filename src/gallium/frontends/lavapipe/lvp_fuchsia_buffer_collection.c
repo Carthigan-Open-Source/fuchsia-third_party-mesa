@@ -29,7 +29,7 @@
 #include "lp_rast.h"
 
 #include "drm-uapi/drm_fourcc.h"
-#include "os/fuchsia.h"
+#include "util/fuchsia/fuchsia.h"
 #include "vk_alloc.h"
 #include "vk_object.h"
 #include "vulkan/vulkan_core.h"

@@ -32,12 +32,6 @@
 extern "C" {
 #endif
 
-#if DEBUG
-#define FUCHSIA_DLOG(format, ...) fprintf(stderr, format "\n", ##__VA_ARGS__)
-#else
-#define FUCHSIA_DLOG(...)
-#endif
-
 typedef int (*fuchsia_open_callback_t)(const char* name, zx_handle_t handle);
 
 void fuchsia_init(fuchsia_open_callback_t open_callback);

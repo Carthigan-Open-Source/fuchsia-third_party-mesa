@@ -26,7 +26,7 @@
 #include "lvp_fuchsia_signaller.h"
 #include "macros.h"
 
-#include "os/fuchsia.h"
+#include "util/fuchsia/fuchsia.h"
 
 #include "vulkan/vulkan_core.h"
 

@@ -29,7 +29,7 @@
 #include <zircon/status.h>
 #include <zircon/syscalls.h>
 #include "lib/zx/vmo.h"
-#include "os/fuchsia.h"
+#include "util/fuchsia/fuchsia.h"
 
 #include "llvm/Support/Process.h"
 

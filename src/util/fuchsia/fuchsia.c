@@ -32,7 +32,7 @@
 static fuchsia_open_callback_t g_open_callback;
 static pthread_once_t g_initialize_flag = PTHREAD_ONCE_INIT;
 
-static bool initialize_logging()
+static bool initialize_logging(void)
 {
    zx_handle_t channel;
    if (!fuchsia_open("/svc/fuchsia.logger.LogSink", &channel)) {
@@ -49,12 +49,21 @@ static bool initialize_logging()
    return true;
 }
 
-static void initialize_tracing()
+static void initialize_tracing(void)
 {
-   FUCHSIA_DLOG("initialize_tracing: not implemented");
+   zx_handle_t channel;
+   if (!fuchsia_open("/svc/fuchsia.tracing.provider.Registry", &channel)) {
+      mesa_loge("Connecting to trace provider failed");
+      return;
+   }
+   magma_status_t status = magma_initialize_tracing(channel);
+   if (status != MAGMA_STATUS_OK) {
+      mesa_loge("magma_initialize_tracing failed: %d", status);
+      return;
+   }
 }
 
-static void initialize()
+static void initialize(void)
 {
    initialize_logging();
    initialize_tracing();
@@ -71,20 +80,20 @@ void fuchsia_init(fuchsia_open_callback_t open_callback)
 bool fuchsia_open(const char* name, zx_handle_t* channel_out)
 {
    if (!g_open_callback) {
-      FUCHSIA_DLOG("g_open_callback is null");
+      mesa_loge("g_open_callback is null");
       return false;
    }
 
    zx_handle_t client_handle, service_handle;
    zx_status_t status = zx_channel_create(0, &client_handle, &service_handle);
    if (status != ZX_OK) {
-      FUCHSIA_DLOG("zx_channel_create failed: %d", status);
+      mesa_loge("zx_channel_create failed: %d", status);
       return false;
    }
 
    int result = g_open_callback(name, service_handle);
    if (result != 0) {
-      FUCHSIA_DLOG("g_open_callback failed: %d", result);
+      mesa_loge("g_open_callback failed: %d", result);
       return false;
    }
 
