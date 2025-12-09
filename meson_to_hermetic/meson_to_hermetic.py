@@ -1170,11 +1170,7 @@ def custom_target(
             impl.fprint('  libs: ["mako", "pyyaml"],')
             # For the PYTHONPATH to work in our genrules command, we need the python interpreter,
             # not a compiled binary, so disable embedded_launcher.
-            impl.fprint('  version: {')
-            impl.fprint('    py3: {')
-            impl.fprint('      embedded_launcher: false,')
-            impl.fprint('    },')
-            impl.fprint('  },')
+            impl.fprint('  embedded_launcher: false,')
             impl.fprint('}')
         else:  # is_bazel
             impl.fprint('py_binary(')
