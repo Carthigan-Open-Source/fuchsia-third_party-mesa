@@ -207,7 +207,7 @@ class FeatureOption:
         return self
 
     def enable_if(self, value: bool, error_message: str):
-        if value:
+        if not value:
             return self
         if self.state == EnableState.DISABLED:
             exit(error_message)

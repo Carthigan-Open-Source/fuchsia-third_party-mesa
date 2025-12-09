@@ -13,11 +13,12 @@ build_machine = 'linux'
 
 [project_config.meson_options]
 platforms = 'android'
+egl = 'disabled'
 android-libbacktrace = 'disabled'
 gallium-drivers = ''
 vulkan-drivers = 'freedreno'
 freedreno-kmds = 'kgsl'
-platform-sdk-version = 33
+platform-sdk-version = 35
 
 [project_config.header_not_supported]
 headers = []
@@ -62,6 +63,11 @@ sync = [
     { target_name = 'android.hardware.graphics.mapper@4.0', target_type = 2 },
     { target_name = 'libhidlbase', target_type = 1 },
     { target_name = 'libutils', target_type = 1 }
+]
+ui = [
+    { target_name = 'libhidlbase', target_type = 1 },
+    { target_name = 'libui', target_type = 1 },
+    { target_name = 'libutils', target_type = 1 },
 ]
 
 # Define new project configs

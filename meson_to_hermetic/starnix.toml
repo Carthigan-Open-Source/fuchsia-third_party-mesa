@@ -7,6 +7,7 @@ name = 'starnix'
 
 [project_config.meson_options]
 platforms = 'android'
+egl = 'disabled'
 android-libbacktrace = 'disabled'
 gallium-drivers = ''
 vulkan-drivers = 'freedreno'

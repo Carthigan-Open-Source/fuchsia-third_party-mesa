@@ -749,6 +749,12 @@ def _emit_builtin_target_android(
         static_lib.generated_headers.append(generated)
     impl.fprint('  ],')
 
+    impl.fprint('  export_generated_headers: [')
+    for generated in generated_headers:
+        impl.fprint('    "%s",' % generated)
+        static_lib.generated_headers.append(generated)
+    impl.fprint('  ],')
+
     impl.fprint('  generated_sources: [')
     for generated in generated_sources:
         impl.fprint('    "%s",' % generated)
@@ -1064,11 +1070,13 @@ def _get_python_path(deps):
 
 
 def _get_export_include_dirs():
-    dirs = [impl.get_relative_dir()]
+    path = Path(impl.get_relative_dir())
+    dirs = []
     # HACK for source files that expect that include generated files like:
-    # include "vulkan/runtime/...h"
-    if impl.get_relative_dir().startswith('src'):
-        dirs.append('src')
+    # include "vulkan/runtime/...h" (and other relative include cases)
+    while path.parent != path:
+        dirs.append(path)
+        path = path.parent
     return dirs
 
 
@@ -1171,11 +1179,7 @@ def custom_target(
             impl.fprint('  libs: ["mako", "pyyaml"],')
             # For the PYTHONPATH to work in our genrules command, we need the python interpreter,
             # not a compiled binary, so disable embedded_launcher.
-            impl.fprint('  version: {')
-            impl.fprint('    py3: {')
-            impl.fprint('      embedded_launcher: false,')
-            impl.fprint('    },')
-            impl.fprint('  },')
+            impl.fprint('  embedded_launcher: false,')
             impl.fprint('}')
         else:  # is_bazel
             impl.fprint('py_binary(')
@@ -1242,6 +1246,8 @@ def custom_target(
             program_command_arg = 'M4=$(location m4) $(location flex)'
         elif program_command.endswith('.py'):
             program_command_arg = _location_wrapper(program_command)
+        elif program_command == 'glslangValidator':
+            program_command_arg = _location_wrapper(program_command)
         else:
             program_command_arg = program_command
 
@@ -1305,6 +1311,9 @@ def custom_target(
                 impl.fprint('    "%s",' % 'm4')
                 impl.fprint('    "%s",' % program_command)
                 ct.tools.append('m4')
+                ct.tools.append(program_command)
+            if program_command == 'glslangValidator':
+                impl.fprint('    "%s",' % program_command)
                 ct.tools.append(program_command)
             impl.fprint('  ],')
             impl.fprint('  export_include_dirs: [')
@@ -1377,6 +1386,9 @@ def custom_target(
                 impl.fprint('    "%s",' % 'm4')
                 impl.fprint('    "%s",' % program_command)
                 ct_.tools.append(python_script_target_name)
+            if program_command == 'glslangValidator':
+                impl.fprint('    "%s",' % program_command)
+                ct.tools.append(program_command)
             impl.fprint('  ],')
             impl.fprint('  cmd: "%s"' % command_line)
             ct_.cmd = command_line
@@ -1423,6 +1435,9 @@ def custom_target(
                 impl.fprint('    "%s",' % 'm4')
                 impl.fprint('    "%s",' % program_command)
                 ct.tools.append('m4')
+                ct.tools.append(program_command)
+            if program_command == 'glslangValidator':
+                impl.fprint('    "%s",' % program_command)
                 ct.tools.append(program_command)
             impl.fprint('  ],')
             impl.fprint('  export_include_dirs: [')
