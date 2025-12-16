@@ -46,8 +46,8 @@ public:
 
 private:
    zx::resource vmex_;
-   // TODO(https://fxbug.dev/321122796): temporary debugging to find potential memory leaks.
-   // Can be removed.
+#if DEBUG
    size_t allocation_count_ = 0;
    size_t release_count_ = 0;
+#endif
 };

@@ -2252,8 +2252,6 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
          goto fail;
       case ZX_ERR_NO_MEMORY:
       case ZX_ERR_OUT_OF_RANGE:
-         /* TODO(https://fxbug.dev/321122796): would it more correct to use
-            VK_ERROR_OUT_OF_HOST_MEMORY?... since in Lavapipe the device memory *is* host memory? */
          error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
          goto fail;
       default:

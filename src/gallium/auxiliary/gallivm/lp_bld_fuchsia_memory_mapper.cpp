@@ -30,13 +30,12 @@
 #include <zircon/syscalls.h>
 #include "lib/zx/vmo.h"
 #include "util/fuchsia/fuchsia.h"
+#include "util/log.h"
 
 #include "llvm/Support/Process.h"
 
 using llvm::sys::MemoryBlock;
 using llvm::sys::Process;
-
-// TODO(https://fxbug.dev/321122796): Replace fprintf() with Mesa-idiomatic logging.
 
 namespace {
 
@@ -58,8 +57,7 @@ int getZirconProtectionFlags(unsigned Flags)
    case llvm::sys::Memory::MF_EXEC:
       return ZX_VM_FLAG_PERM_EXECUTE;
    default:
-      // TODO(https://fxbug.dev/321122796): use Mesa-idiomatic logging.
-      llvm_unreachable("Illegal memory protection flag specified!");
+      mesa_loge("Illegal memory protection flag specified!");
    }
    // Provide a default return value as required by some compilers.
    return 0;
@@ -74,7 +72,7 @@ LavapipeMemoryMapper::LavapipeMemoryMapper()
 
     zx::channel channel;
     if (!fuchsia_open(kServicePath, channel.reset_and_get_address())) {
-        fprintf(stderr, "LavapipeMemoryMapper failed to connect to Vulkan Loader");
+        mesa_loge("LavapipeMemoryMapper failed to connect to Vulkan Loader");
         return;
     }
 
@@ -90,7 +88,7 @@ LavapipeMemoryMapper::LavapipeMemoryMapper()
 
     vmex_ = std::move(result.value()->resource);
     if (!vmex_) {
-        fprintf(stderr, "LavapipeMemoryMapper VMEX request succeeded but it is NULL!\n");
+        mesa_loge("LavapipeMemoryMapper VMEX request succeeded but it is NULL!\n");
     }
 }
 
@@ -100,16 +98,18 @@ LavapipeMemoryMapper::allocateMappedMemory(llvm::SectionMemoryManager::Allocatio
                                            const llvm::sys::MemoryBlock* const NearBlock,
                                            unsigned Flags, std::error_code& EC)
 {
+#if DEBUG
     allocation_count_++;
 
     if (allocation_count_ % 100 == 0) {
-        fprintf(stderr, "Lavapipe-LLVM allocations: %zu  releases: %zu  outstanding: %zi\n",
+        mesa_logi("Lavapipe-LLVM allocations: %zu  releases: %zu  outstanding: %zi\n",
                 allocation_count_, release_count_, allocation_count_ - release_count_);
     }
+#endif
 
     EC = std::error_code();
     if (NumBytes == 0) {
-        fprintf(stderr, "LavapipeMemoryManager::allocateMappedMemory: NumBytes == 0\n");
+        mesa_loge("LavapipeMemoryManager::allocateMappedMemory: NumBytes == 0\n");
 
         return MemoryBlock();
     }
@@ -161,7 +161,7 @@ LavapipeMemoryMapper::allocateMappedMemory(llvm::SectionMemoryManager::Allocatio
     status = zx_object_set_property(VMO, ZX_PROP_NAME, vmo_name, strlen(vmo_name));
     if (status != ZX_OK) {
         // Handle error.  This isn't good, but it's not a show-stopper.
-        fprintf(stderr, "LavapipeMemoryManager::allocateMappedMemory: failed to set VMO name");
+        mesa_loge("LavapipeMemoryManager::allocateMappedMemory: failed to set VMO name");
     }
 
     uintptr_t Addr;
@@ -208,7 +208,7 @@ std::error_code
 LavapipeMemoryMapper::protectMappedMemory(const llvm::sys::MemoryBlock& Block, unsigned Flags)
 {
     if (!Flags) {
-        fprintf(stderr, "LavapipeMemoryManager::protectMappedMemory failed because no flags set\n");
+        mesa_loge("LavapipeMemoryManager::protectMappedMemory failed because no flags set\n");
 
         return std::error_code(EINVAL, std::generic_category());
     }
@@ -258,7 +258,9 @@ LavapipeMemoryMapper::protectMappedMemory(const llvm::sys::MemoryBlock& Block, u
 
 std::error_code LavapipeMemoryMapper::releaseMappedMemory(llvm::sys::MemoryBlock& M)
 {
+#if DEBUG
     release_count_++;
+#endif
 
     return llvm::sys::Memory::releaseMappedMemory(M);
 }
