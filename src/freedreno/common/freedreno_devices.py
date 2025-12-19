@@ -836,9 +836,9 @@ add_gpus([
         [a6xx_base, a6xx_gen1_low, A6XXProps(
             has_cp_reg_write = False,
             has_gmem_fast_clear = True,
-            sysmem_per_ccu_depth_cache_size = 8 * 1024, # ??????
-            sysmem_per_ccu_color_cache_size = 8 * 1024, # ??????
-            gmem_ccu_color_cache_fraction = CCUColorCacheFraction.HALF.value,
+            sysmem_per_ccu_depth_cache_size = 128 * 1024, # ??????
+            sysmem_per_ccu_color_cache_size = 128 * 1024, # ??????
+            gmem_ccu_color_cache_fraction = CCUColorCacheFraction.FULL.value,
             supports_double_threadsize = True,
             prim_alloc_threshold = 0x1,
             storage_16bit = True,
