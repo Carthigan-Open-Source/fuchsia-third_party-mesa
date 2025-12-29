@@ -50,6 +50,10 @@
 #include <vndk/hardware_buffer.h>
 #endif
 
+#if DETECT_OS_FUCHSIA
+#include <zircon/syscalls.h>
+#endif
+
 #ifdef TU_HAS_MAGMA
 #include "util/magma/u_magma.h"
 #endif
@@ -3217,6 +3221,9 @@ tu_AllocateMemory(VkDevice _device,
    const VkImportMemoryFdInfoKHR *fd_info =
       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_FD_INFO_KHR);
 
+   const struct VkImportMemoryZirconHandleInfoFUCHSIA *zircon_handle_info =
+      vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_ZIRCON_HANDLE_INFO_FUCHSIA);
+
    const struct VkImportMemoryBufferCollectionFUCHSIA* fuchsia_buffer_collection =
       vk_find_struct_const(pAllocateInfo->pNext, IMPORT_MEMORY_BUFFER_COLLECTION_FUCHSIA);
 
@@ -3243,6 +3250,16 @@ tu_AllocateMemory(VkDevice _device,
       assert(handle->numFds > 0);
       size_t size = lseek(handle->data[0], 0, SEEK_END);
       result = tu_bo_init_dmabuf(device, &mem->bo, size, handle->data[0]);
+#else
+      result = VK_ERROR_FEATURE_NOT_PRESENT;
+#endif
+   } else if (zircon_handle_info) {
+#if DETECT_OS_FUCHSIA
+      assert(zircon_handle_info->handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
+
+      result = tu_bo_init_dmabuf(device, &mem->bo,
+                                     pAllocateInfo->allocationSize,
+                                     zircon_handle_info->handle);
 #else
       result = VK_ERROR_FEATURE_NOT_PRESENT;
 #endif
@@ -3536,14 +3553,34 @@ tu_DestroyFramebuffer(VkDevice _device,
    vk_object_free(&device->vk, pAllocator, fb);
 }
 
+
+#if DETECT_OS_FUCHSIA
+VKAPI_ATTR VkResult VKAPI_CALL
+tu_GetMemoryZirconHandleFUCHSIA(
+   VkDevice _device,
+   const VkMemoryGetZirconHandleInfoFUCHSIA *pGetZirconHandleInfo,
+   zx_handle_t *pHandle)
+#else
 VKAPI_ATTR VkResult VKAPI_CALL
 tu_GetMemoryFdKHR(VkDevice _device,
                   const VkMemoryGetFdInfoKHR *pGetFdInfo,
                   int *pFd)
+#endif
 {
    VK_FROM_HANDLE(tu_device, device, _device);
-   VK_FROM_HANDLE(tu_device_memory, memory, pGetFdInfo->memory);
 
+#if DETECT_OS_FUCHSIA
+   VK_FROM_HANDLE(tu_device_memory, memory, pGetZirconHandleInfo->memory);
+   assert(pGetZirconHandleInfo->sType == VK_STRUCTURE_TYPE_MEMORY_GET_ZIRCON_HANDLE_INFO_FUCHSIA);
+   assert(pGetZirconHandleInfo->handleType ==
+          VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA);
+
+   *pHandle = tu_bo_export_dmabuf(device, memory->bo);
+   if (*pHandle == ZX_HANDLE_INVALID) {
+      return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+   }
+#else
+   VK_FROM_HANDLE(tu_device_memory, memory, pGetFdInfo->memory);
    assert(pGetFdInfo->sType == VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR);
 
    /* At the moment, we support only the below handle types. */
@@ -3557,6 +3594,7 @@ tu_GetMemoryFdKHR(VkDevice _device,
       return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
 
    *pFd = prime_fd;
+#endif
 
    if (memory->image) {
       struct fdl_layout *l = &memory->image->layout[0];
@@ -3580,6 +3618,44 @@ tu_GetMemoryFdKHR(VkDevice _device,
    return VK_SUCCESS;
 }
 
+#if DETECT_OS_FUCHSIA
+VKAPI_ATTR VkResult VKAPI_CALL
+tu_GetMemoryZirconHandlePropertiesFUCHSIA(VkDevice _device,
+                            VkExternalMemoryHandleTypeFlagBits handleType,
+                            zx_handle_t handle,
+                            VkMemoryZirconHandlePropertiesFUCHSIA *pMemoryZirconHandleProperties)
+{
+   VK_FROM_HANDLE(tu_device, device, _device);
+
+   assert(pMemoryZirconHandleProperties->sType ==
+          VK_STRUCTURE_TYPE_MEMORY_ZIRCON_HANDLE_PROPERTIES_FUCHSIA);
+
+   if (handleType != VK_EXTERNAL_MEMORY_HANDLE_TYPE_ZIRCON_VMO_BIT_FUCHSIA) {
+      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+   }
+
+   struct zx_info_handle_basic handle_info;
+   zx_status_t status = zx_object_get_info(handle, ZX_INFO_HANDLE_BASIC, &handle_info,
+                                           sizeof(handle_info), NULL, NULL);
+
+   if (status != ZX_OK) {
+      mesa_logd("tu_GetMemoryZirconHandlePropertiesFUCHSIA zx_object_get_info failed: %d", status);
+      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+   }
+
+   const uint32_t kNeededFlags = ZX_RIGHT_MAP | ZX_RIGHT_READ | ZX_RIGHT_WRITE;
+   bool is_mappable = (handle_info.rights & kNeededFlags) == kNeededFlags ? true : false;
+
+   if (!is_mappable) {
+      pMemoryZirconHandleProperties->memoryTypeBits = 0;
+   } else {
+      pMemoryZirconHandleProperties->memoryTypeBits =
+         (1 << device->physical_device->memory.type_count) - 1;
+   }
+
+   return VK_SUCCESS;
+}
+#else
 VKAPI_ATTR VkResult VKAPI_CALL
 tu_GetMemoryFdPropertiesKHR(VkDevice _device,
                             VkExternalMemoryHandleTypeFlagBits handleType,
@@ -3592,6 +3668,7 @@ tu_GetMemoryFdPropertiesKHR(VkDevice _device,
       (1 << device->physical_device->memory.type_count) - 1;
    return VK_SUCCESS;
 }
+#endif
 
 VKAPI_ATTR void VKAPI_CALL
 tu_GetPhysicalDeviceMultisamplePropertiesEXT(

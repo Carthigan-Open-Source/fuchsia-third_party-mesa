@@ -457,9 +457,25 @@ knl_bo_init_dmabuf(struct tu_device *dev,
 static int
 knl_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo)
 {
-   tu_stub();
+#if DETECT_OS_FUCHSIA
+   const magma_handle_t kInvalidHandle = ZX_HANDLE_INVALID;
+#else
+   const int kInvalidHandle = -1;
+#endif
 
-   return -0;
+   tu_magma_buffer* buffer = lookup_handle(&dev->magma_buffer_map,
+      bo->gem_handle);
+   if (!buffer) {
+      return kInvalidHandle;
+   }
+
+   magma_handle_t magma_handle = 0;
+   magma_status_t status = magma_buffer_export(buffer->buffer_, &magma_handle);
+   if (status != MAGMA_STATUS_OK) {
+      return kInvalidHandle;
+   }
+
+   return magma_handle;
 }
 
 static void
