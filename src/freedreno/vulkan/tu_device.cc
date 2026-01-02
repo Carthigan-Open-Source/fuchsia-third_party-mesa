@@ -316,7 +316,8 @@ get_device_extensions(const struct tu_physical_device *device,
       .EXT_global_priority_query = tu_is_vk_1_1(device),
       .EXT_graphics_pipeline_library = true,
       .EXT_hdr_metadata = true,
-      .EXT_host_image_copy = true,
+      // TODO(b/533417296) - this extension causing rendering issues with the boot animation
+      // .EXT_host_image_copy = true,
       .EXT_host_query_reset = true,
       .EXT_image_2d_view_of_3d = true,
 #if DETECT_OS_POSIX
