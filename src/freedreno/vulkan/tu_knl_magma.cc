@@ -162,7 +162,7 @@ knl_submitqueue_close(struct tu_device *dev, uint32_t queue_id)
 static void
 knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
 {
-   mesa_logd("knl_bo_finish gem_handle %u", bo->gem_handle);
+   mesa_logd("knl_bo_finish gem_handle %u iova 0x%" PRIx64 " size 0x%" PRIx64, bo->gem_handle, bo->iova, bo->size);
 
    if (!p_atomic_dec_zero(&bo->refcnt))
       return;
@@ -188,19 +188,25 @@ knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
       dev->submit_bo_list[bo_list_idx]->submit_bo_list_idx = bo_list_idx;
    }
 
-   {
-      uint32_t gem_handle = bo->gem_handle;
-      bo->gem_handle = 0;
-      u_magma_map_put(&dev->magma_buffer_map, gem_handle);
-   }
-
    // Release the vma after releasing the buffer so if another thread reuses the address,
    // the system driver will see the release first.
    magma_connection_release_buffer(dev->vk.magma_connection.connection, buffer->buffer_);
 
+   if (bo->map) {
+      u_magma_munmap(bo->map, bo->size);
+   }
+
    {
       scope_lock lock(&dev->vma_mutex);
       util_vma_heap_free(&dev->vma, bo->iova, bo->size);
+   }
+
+   {
+      uint32_t gem_handle = bo->gem_handle;
+      bo->gem_handle = 0;
+      // This gem handle may immediately be reused by another thread, which may then start
+      // initializing the struct tu_bo memory.
+      u_magma_map_put(&dev->magma_buffer_map, gem_handle);
    }
 
    vk_free(&dev->instance->vk.alloc, buffer);
@@ -343,6 +349,10 @@ knl_bo_init(struct tu_device *dev,
 
    auto buffer = (tu_magma_buffer *)vk_alloc(&dev->instance->vk.alloc,
       sizeof(tu_magma_buffer), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+   if (!buffer) {
+      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
 
    buffer->buffer_ = magma_buffer;
    buffer->buffer_id_ = magma_buffer_id;
@@ -356,13 +366,15 @@ knl_bo_init(struct tu_device *dev,
 
    VkResult result = tu_bo_init(dev, bo, gem_handle, buffer->buffer_, size, flags, name);
    if (result != VK_SUCCESS) {
-      knl_bo_finish(dev, bo);
+      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      u_magma_map_put(&dev->magma_buffer_map, gem_handle);
+      vk_free(&dev->instance->vk.alloc, buffer);
       return result;
    }
 
    *out_bo = bo;
 
-   mesa_logd("knl_bo_init gem_handle %u id %" PRIu64, bo->gem_handle, buffer->buffer_id_);
+   mesa_logd("knl_bo_init gem_handle %u iova 0x%" PRIx64 " id %" PRIu64, bo->gem_handle, bo->iova, buffer->buffer_id_);
 
    return result;
 }
@@ -386,7 +398,7 @@ knl_bo_map(struct tu_device *dev, struct tu_bo *bo, void *placed_addr)
 
    void *map = u_magma_mmap_handle(magma_handle, /*offset=*/0, bo->size);
 
-   close(magma_handle);
+   u_magma_close_handle(magma_handle);
 
    if (map == MAP_FAILED) {
       return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
@@ -431,6 +443,10 @@ knl_bo_init_dmabuf(struct tu_device *dev,
 
    auto buffer = (tu_magma_buffer *)vk_alloc(&dev->instance->vk.alloc,
       sizeof(tu_magma_buffer), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+   if (!buffer) {
+      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
+   }
 
    buffer->buffer_ = magma_buffer;
    buffer->buffer_id_ = magma_buffer_id;
@@ -445,7 +461,9 @@ knl_bo_init_dmabuf(struct tu_device *dev,
    VkResult result = tu_bo_init(dev, bo, gem_handle, buffer->buffer_, import_size,
       TU_BO_ALLOC_DMABUF, "import");
    if (result != VK_SUCCESS) {
-      knl_bo_finish(dev, bo);
+      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      u_magma_map_put(&dev->magma_buffer_map, gem_handle);
+      vk_free(&dev->instance->vk.alloc, buffer);
       return result;
    }
 
