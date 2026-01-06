@@ -703,6 +703,10 @@ display(struct decode_scope *scope)
 		return;
 	}
 
+	if (!scope->state->print.out) {
+		return;
+	}
+
 	const char *p = display;
 
 	while (*p != '\0') {
@@ -973,10 +977,9 @@ isa_disasm(void *bin, int sz, FILE *out, const struct isa_decode_options *option
 				sizeof(BITSET_WORD) * BITSET_WORDS(state->num_instr));
 
 		/* Do a pre-pass to find all the branch targets: */
-		state->print.out = fopen("/dev/null", "w");
+		state->print.out = NULL;
 		state->options = &default_options;   /* skip hooks for prepass */
 		disasm(state, bin, sz);
-		fclose(state->print.out);
 		if (options) {
 			state->options = options;
 		}
