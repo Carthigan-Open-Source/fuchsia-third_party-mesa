@@ -491,7 +491,7 @@ knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
 
       assert(queue->device->implicit_sync_bo_count == 0);
 
-      uint32_t magma_resource_count = queue->device->bo_count;
+      uint32_t magma_resource_count = magma_command_count + queue->device->bo_count;
       uint32_t wait_count = vk_submit->wait_count;
       uint32_t signal_count = vk_submit->signal_count;
 
@@ -514,8 +514,6 @@ knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
             queue->device->bo_list[i]->gem_handle);
          assert(buffer);
 
-         // Initialize offset/length to the whole buffer.
-         // Command buffers may update offset/length when processed below.
          magma_resources[i] = {
             .buffer_id = buffer->buffer_id_,
             .offset = 0,
@@ -530,14 +528,17 @@ knl_queue_submit(struct tu_queue *queue, struct vk_queue_submit *vk_submit)
                entry_idx++) {
             struct tu_cs_entry *entry = &tu_command_buffers[i]->cs.entries[entry_idx];
 
-            uint32_t resource_index = entry->bo->bo_list_idx;
-            assert(resource_index < magma_resource_count);
-            assert(magma_resources[resource_index].offset == 0);
+            tu_magma_buffer* buffer = lookup_handle(&queue->device->magma_buffer_map,
+               entry->bo->gem_handle);
+            assert(buffer);
 
-            magma_resources[resource_index].offset = entry->offset;
+            uint32_t resource_index = queue->device->bo_count + magma_command_index;
 
-            assert(entry->size <= magma_resources[resource_index].length);
-            magma_resources[resource_index].length = entry->size;
+            magma_resources[resource_index] = {
+               .buffer_id = buffer->buffer_id_,
+               .offset = entry->offset,
+               .length = entry->size,
+            };
 
             assert(magma_command_index < magma_command_count);
             magma_command_buffers[magma_command_index] = {
