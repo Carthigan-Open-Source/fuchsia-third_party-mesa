@@ -542,7 +542,7 @@ knl_queue_submit(struct tu_queue *queue, void *submit_ptr,
 
       assert(queue->device->implicit_sync_bo_count == 0);
 
-      uint32_t magma_resource_count = queue->device->submit_bo_count;
+      uint32_t magma_resource_count = command_buffer_count + queue->device->submit_bo_count;
 
       void* tmp_alloc = vk_zalloc(&queue->device->vk.alloc,
          magma_resource_count * sizeof(magma_exec_resource_t) +
@@ -560,8 +560,6 @@ knl_queue_submit(struct tu_queue *queue, void *submit_ptr,
             queue->device->submit_bo_list[i]->gem_handle);
          assert(buffer);
 
-         // Initialize offset/length to the whole buffer.
-         // Command buffers may update offset/length when processed below.
          magma_resources[i] = {
             .buffer_id = buffer->buffer_id_,
             .offset = 0,
@@ -571,17 +569,23 @@ knl_queue_submit(struct tu_queue *queue, void *submit_ptr,
 
       auto command_buffers = util_dynarray_element(&submit->commands, magma_exec_command_buffer_t, 0);
 
-      // Update the resource index for each command buffer.
+      // Add a resource and update the resource index for each command buffer.
       util_dynarray_foreach (&submit->commands, magma_exec_command_buffer_t, command_buffer) {
          unsigned i = command_buffer - command_buffers;
 
          tu_cs_entry* entry = util_dynarray_element(&submit->command_entries, tu_cs_entry, i);
 
-         uint32_t resource_index = entry->bo->submit_bo_list_idx;
-         command_buffer->resource_index = resource_index;
+         tu_magma_buffer* buffer = lookup_handle(&queue->device->magma_buffer_map,
+            entry->bo->gem_handle);
+         assert(buffer);
 
-         magma_resources[resource_index].offset = entry->offset;
-         magma_resources[resource_index].length = entry->size;
+         command_buffer->resource_index = queue->device->submit_bo_count + i;
+
+         magma_resources[command_buffer->resource_index] = {
+            .buffer_id = buffer->buffer_id_,
+            .offset = entry->offset,
+            .length = entry->size,
+         };
 
          mesa_logd("command buffer %u resource_index %u offset %u size %u", i, command_buffer->resource_index, entry->offset, entry->size);
       }
