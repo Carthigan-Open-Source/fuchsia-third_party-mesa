@@ -113,6 +113,9 @@ export M4=$PWD/fuchsia-build/tools/m4/bin/m4
 
 # setup the meson_to_hermetic build environment
 if ${EXECUTE_BUILD}; then
+    # Workaround for corp Airlock provider of python packages (b/466163538)
+    gpkg setup
+
     pushd meson_to_hermetic
     ./setup-venv.sh
     source venv/bin/activate
