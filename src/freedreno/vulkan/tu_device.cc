@@ -278,7 +278,9 @@ get_device_extensions(const struct tu_physical_device *device,
       .KHR_swapchain_mutable_format = true,
 #endif
       .KHR_synchronization2 = true,
+#ifndef TU_HAS_MAGMA /* TODO(b/476512183) */
       .KHR_timeline_semaphore = true,
+#endif
       .KHR_unified_image_layouts = true,
       .KHR_uniform_buffer_standard_layout = true,
       .KHR_variable_pointers = true,
@@ -501,7 +503,11 @@ tu_get_features(struct tu_physical_device *pdevice,
    features->shaderSubgroupExtendedTypes         = true;
    features->separateDepthStencilLayouts         = true;
    features->hostQueryReset                      = true;
+#ifdef TU_HAS_MAGMA /* TODO(b/476512183)*/
+   features->timelineSemaphore                   = false;
+#else
    features->timelineSemaphore                   = true;
+#endif
    features->bufferDeviceAddress                 = true;
    features->bufferDeviceAddressCaptureReplay    = pdevice->has_set_iova;
    features->bufferDeviceAddressMultiDevice      = false;
