@@ -721,6 +721,7 @@ tu_knl_magma_load(struct tu_instance *instance, int fd)
    device->heap.size = tu_get_system_heap_size(device);
    device->heap.used = 0u;
    device->heap.flags = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+   device->uche_trap_base = 0; /* TODO(b/477619052)*/
    device->syncobj_type = vk_magma_syncobj_get_type();
    device->timeline_type = vk_sync_timeline_type {};
 
