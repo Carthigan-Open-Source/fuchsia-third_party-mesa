@@ -13,7 +13,7 @@
 #include "vk_object.h"
 #include "vulkan/vulkan.h"
 #include "util/fuchsia/fuchsia.h"
-#include <zircon/syscalls.h>
+#include <lib/zx/vmo.h>
 
 #define MAX_FORMAT_INDICES 128
 static const uint32_t kMaxFormatIndices = MAX_FORMAT_INDICES;
@@ -272,17 +272,17 @@ static VkFormat sysmem_to_vk_format(uint32_t sysmem_format)
 }
 
 static zx_status_t is_cached(magma_buffer_collection_t collection, bool* is_cached_out) {
-   zx_handle_t vmo;
+   zx::vmo vmo;
    uint32_t vmo_offset;
 
    magma_status_t status = magma_buffer_collection_get_buffer_handle(collection,
-      /*index=*/0, &vmo, &vmo_offset);
+      /*index=*/0, vmo.reset_and_get_address(), &vmo_offset);
    if (status != ZX_OK) {
       return status;
    }
 
    zx_info_vmo_t vmo_info;
-   status = zx_object_get_info(vmo, ZX_INFO_VMO, &vmo_info, sizeof(vmo_info), nullptr, 0);
+   status = vmo.get_info(ZX_INFO_VMO, &vmo_info, sizeof(vmo_info), nullptr, 0);
    if (status != ZX_OK) {
       return status;
    }
