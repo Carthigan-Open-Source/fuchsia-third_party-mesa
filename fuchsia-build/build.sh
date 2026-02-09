@@ -59,13 +59,19 @@ cd "${SCRIPT_DIR}/../"
 
 mkdir -p out
 
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+if [[ "${BRANCH}" != "main" && "${BRANCH}" != "magma-dev" ]]; then
+  echo "Branch must be main or magma-dev: ${BRANCH}"
+  exit 1
+fi
+
 # Don't allow uploading if there are local changes
 if "${UPLOAD_PACKAGES}"; then
   if [[ -n "$(git status -uno --porcelain)" ]]; then
     echo "Please don't upload local changes to CIPD, use --dry to build without uploading."
     exit 1
   fi
-  if [[ -n "$(git log origin/magma-dev..HEAD)" ]]; then
+  if [[ -n "$(git log origin/${BRANCH}..HEAD)" ]]; then
     echo "Please don't upload local commits to CIPD, use --dry to build without uploading."
     exit 1
   fi
