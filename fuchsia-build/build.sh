@@ -21,6 +21,8 @@ UPLOAD_PACKAGES=false
 SDK_OVERRIDE=""
 # If specified, infra uses this to upload the packages created here.
 CIPD_YAML_MANIFEST=""
+# For infra to specify the magma-dev branch, since they use a minimal git checkout.
+MAGMA_DEV_OVERRIDE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -46,6 +48,11 @@ while [[ $# -gt 0 ]]; do
       shift
       shift
       ;;
+    --magma-dev)
+      echo "Overriding branch to magma-dev"
+      MAGMA_DEV_OVERRIDE="magma-dev"
+      shift
+      ;;
     *)
       exit "Unrecognized argument: $1"
       shift
@@ -59,10 +66,16 @@ cd "${SCRIPT_DIR}/../"
 
 mkdir -p out
 
-BRANCH=$(git rev-parse --abbrev-ref HEAD)
-if [[ "${BRANCH}" != "main" && "${BRANCH}" != "magma-dev" ]]; then
-  echo "Branch must be main or magma-dev: ${BRANCH}"
-  exit 1
+BRANCH="$(git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null || echo "unknown")"
+if [ "${MAGMA_DEV_OVERRIDE}" != "" ]; then
+  BRANCH='magma-dev'
+elif [ "${BRANCH}" == "origin/main" ]; then
+  BRANCH='main'
+elif [ "${BRANCH}" == "origin/magma-dev" ]; then
+  BRANCH='magma-dev'
+else
+  echo "Upstream branch not recognized (${BRANCH}); defaulting to main"
+  BRANCH='main'
 fi
 
 # Don't allow uploading if there are local changes
@@ -120,7 +133,8 @@ export M4=$PWD/fuchsia-build/tools/m4/bin/m4
 # setup the meson_to_hermetic build environment
 if ${EXECUTE_BUILD}; then
     # Workaround for corp Airlock provider of python packages (b/466163538)
-    gpkg setup
+    # Infra doesn't seem to have or need this.
+    gpkg setup || true
 
     pushd meson_to_hermetic
     ./setup-venv.sh
