@@ -59,9 +59,13 @@ cd "${SCRIPT_DIR}/../"
 
 mkdir -p out
 
-BRANCH=$(git rev-parse --abbrev-ref HEAD)
-if [[ "${BRANCH}" != "main" && "${BRANCH}" != "magma-dev" ]]; then
-  echo "Branch must be main or magma-dev: ${BRANCH}"
+BRANCH=''
+if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+  BRANCH='main'
+elif [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/magma-dev)" ]; then
+  BRANCH='magma-dev'
+else
+  echo "Branch must be main or magma-dev"
   exit 1
 fi
 
