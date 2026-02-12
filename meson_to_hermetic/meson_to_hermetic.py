@@ -1452,6 +1452,8 @@ def custom_target(
     else:  # is_bazel
         if program_command.endswith('.py'):
             program_command_arg = _location_wrapper(program_command)
+        elif program_command == 'glslangValidator':
+            program_command_arg = _location_wrapper('//fuchsia-build/tools:glslangValidator')
         else:
             program_command_arg = program_command
 
@@ -1489,9 +1491,14 @@ def custom_target(
             impl.fprint('    "%s",' % out)
             ct.out.append(out)
         impl.fprint('  ],')
+        impl.fprint('  tools = [')
         if python_script_target_name != '':
-            impl.fprint('  tools = [ "%s" ],' % python_script_target_name)
+            impl.fprint('    "%s",' % python_script_target_name)
             ct.tools.append(python_script_target_name)
+        elif program_command == 'glslangValidator':
+            impl.fprint('    "//fuchsia-build/tools:%s",' % program_command)
+            ct.tools.append(program_command)
+        impl.fprint('  ],')
         impl.fprint('  cmd = "%s"' % command_line)
         ct.cmd = command_line
         impl.fprint(')')

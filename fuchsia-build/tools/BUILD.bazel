@@ -7,3 +7,9 @@ filegroup(
     srcs = ["buildidtool/buildidtool"],
     visibility = ["//visibility:public"],
 )
+
+filegroup(
+    name = "glslangValidator",
+    srcs = ["aemu/lib64/vulkan/glslangValidator"],
+    visibility = ["//visibility:public"],
+)

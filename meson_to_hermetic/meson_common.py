@@ -83,9 +83,11 @@ def find_program(name: str, fallback='', required=True, native=False, disabler=F
     if name == 'bison' or name == 'flex' or name == 'gzip':
         return impl.Program(name, found=True)
 
+    if name == 'glslangValidator':
+        return impl.Program(name, found=True, full_path='fuchsia-build/tools/aemu/lib64/vulkan/glslangValidator')
+
     if (
         name == 'byacc'
-        or name == 'glslangValidator'
         or name == 'install_megadrivers.py'
         or name == 'nm'
         or name == 'python'

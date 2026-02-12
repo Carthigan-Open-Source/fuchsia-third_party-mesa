@@ -121,6 +121,8 @@ if ${SETUP_BAZEL}; then
     $CIPD_CLIENT ensure -root fuchsia-build/tools/bison -ensure-file fuchsia-build/manifests/bison.ensure
     $CIPD_CLIENT ensure -root fuchsia-build/tools/flex -ensure-file fuchsia-build/manifests/flex.ensure
     $CIPD_CLIENT ensure -root fuchsia-build/tools/m4 -ensure-file fuchsia-build/manifests/m4.ensure
+    $CIPD_CLIENT ensure -root fuchsia-build/tools/aemu -ensure-file fuchsia-build/manifests/aemu.ensure
+    chmod +x fuchsia-build/tools/aemu/lib64/vulkan/glslangValidator
 fi
 
 export PATH=$PWD/fuchsia-build/tools/bison/bin/:$PATH

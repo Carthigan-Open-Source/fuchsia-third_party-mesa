@@ -1,0 +1,3 @@
+$ResolvedVersions aemu.resolved
+$VerifiedPlatform linux-amd64
+fuchsia/third_party/android/aemu/release/${os=linux}-${arch} bid:12929531

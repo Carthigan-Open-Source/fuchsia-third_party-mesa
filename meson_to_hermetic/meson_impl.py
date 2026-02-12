@@ -141,14 +141,15 @@ class CommandReturn:
 
 
 class Program:
-    def __init__(self, command, found: bool):
+    def __init__(self, command, found: bool, full_path=''):
         self.command = command
+        self._full_path = full_path if full_path != '' else command
         self._found = found
 
     # Running commands from the ambient system may give wrong/misleading results, since
     # some build systems use hermetic installations of tools like python.
     def run_command(self, commands):
-        command_line = [self.command]
+        command_line = [self._full_path]
         assert type(commands) is tuple
         for command in commands:
             if type(command) is list:
@@ -167,7 +168,7 @@ class Program:
         return self._found
 
     def full_path(self):
-        return 'full_path'
+        return self._full_path
 
 
 class PythonModule:
