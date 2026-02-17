@@ -329,9 +329,9 @@ with_any_broadcom = [
 
 intel_vk_can_rt = host_machine.cpu_family() == 'x86_64' or \
                   host_machine.cpu_family() == 'aarch64'
+# TODO(https://fxbug.dev/466435940) - remove meson_to_hermetic workaround
 with_intel_vk_rt = get_option('intel-rt') \
    .disable_auto_if(not with_intel_vk) \
-   # TODO(https://fxbug.dev/466435940) - remove meson_to_hermetic workaround
    .disable_if(not intel_vk_can_rt,
                error_message: 'Intel Ray Tracing requires 64-bit architectures') \
   .allowed()
