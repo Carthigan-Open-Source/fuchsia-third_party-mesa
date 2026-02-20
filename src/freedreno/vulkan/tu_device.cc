@@ -1930,7 +1930,10 @@ tu_get_system_heap_size(struct tu_physical_device *physical_device)
     * or less, we use at most half.  If they have more than 4GiB, we use 3/4.
     */
    uint64_t available_ram;
-   if (total_ram <= 4ull * 1024ull * 1024ull * 1024ull)
+   // Skia configures a 'large heap block size' that is much smaller than the
+   // default; the AMD allocator uses that block size if the heap is > 1GB.
+   constexpr bool kUseBigHeap = true;
+   if (!kUseBigHeap && total_ram <= 4ull * 1024ull * 1024ull * 1024ull)
       available_ram = total_ram / 2;
    else
       available_ram = total_ram * 3 / 4;
