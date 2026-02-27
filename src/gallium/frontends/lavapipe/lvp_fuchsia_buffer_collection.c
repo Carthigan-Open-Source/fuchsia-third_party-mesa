@@ -348,7 +348,7 @@ VkResult lvp_SetBufferCollectionBufferConstraintsFUCHSIA(
 static VkResult get_image_format_constraints(
     VkDevice vk_device, VkFormat format, const VkImageCreateInfo* image_create_info,
     bool aux_buffer, const VkImageFormatConstraintsInfoFUCHSIA* format_constraints,
-    magma_image_format_constraints_t* image_constraints_out)
+    magma_image_format_constraints2_t* image_constraints_out)
 {
    LVP_FROM_HANDLE(lvp_device, device, vk_device);
 
@@ -427,19 +427,16 @@ static VkResult get_image_format_constraints(
    const uint32_t min_bytes_per_row = util_align_npot(unaligned_bytes_per_row,
       kBytesPerRowDivisor);
 
-   /* Ensure there's adequate padding for Lavapipe's LP_RASTER_BLOCK_SIZE in height. */
-   /* TODO(https://fxbug.dev/450520328) - replace this workaround */
-   const uint32_t max_required_height = align((int)image_create_info->extent.height,
-      LP_RASTER_BLOCK_SIZE);
-
    assert(image_create_info->extent.width);
-   magma_image_format_constraints_t image_constraints = {
+   magma_image_format_constraints2_t image_constraints = {
       .width = image_create_info->extent.width,
-      .height = max_required_height,
+      .height = image_create_info->extent.height,
       .image_format = magma_format,
-      .layers = 1,
+      .plane_count = 1,
       .bytes_per_row_divisor = kBytesPerRowDivisor,
       .min_bytes_per_row = min_bytes_per_row,
+      .pad_for_block_width = is_yuv_format ? 0 : LP_RASTER_BLOCK_SIZE,
+      .pad_for_block_height = is_yuv_format ? 0 : LP_RASTER_BLOCK_SIZE,
    };
 
    image_constraints.has_format_modifier = false;
@@ -539,7 +536,7 @@ VkResult lvp_SetBufferCollectionImageConstraintsFUCHSIA(
          color_spaces[j] = format_constraints->pColorSpaces[j].colorSpace;
       }
 
-      magma_image_format_constraints_t image_constraints = {};
+      magma_image_format_constraints2_t image_constraints = {};
       bool image_constraints_valid = false;
 
       status = get_image_format_constraints(vk_device, format, pCreateInfo,
@@ -563,8 +560,8 @@ VkResult lvp_SetBufferCollectionImageConstraintsFUCHSIA(
 
       collection->format_index_input_index_map[format_index] = i;
 
-      status = magma_buffer_constraints_set_format2(buffer_constraints, format_index,
-                                                    &image_constraints);
+      status = magma_buffer_constraints_set_format(buffer_constraints, format_index,
+                                                   &image_constraints);
       if (status != MAGMA_STATUS_OK) {
          magma_buffer_constraints_release2(buffer_constraints);
          return LVP_LOG_VK_ERROR(VK_ERROR_FORMAT_NOT_SUPPORTED);
