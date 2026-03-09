@@ -396,6 +396,10 @@ get_device_extensions(const struct tu_physical_device *device,
 #endif
 }
 
+static bool enable_subgroup_support(struct tu_physical_device *pdevice) {
+   return !pdevice->info->a6xx.is_a702;
+}
+
 static void
 tu_get_features(struct tu_physical_device *pdevice,
                 struct vk_features *features)
@@ -812,8 +816,8 @@ tu_get_features(struct tu_physical_device *pdevice,
    features->shaderRelaxedExtendedInstruction = true;
 
    /* VK_KHR_subgroup_rotate */
-   features->shaderSubgroupRotate = true;
-   features->shaderSubgroupRotateClustered = true;
+   features->shaderSubgroupRotate = enable_subgroup_support(pdevice);
+   features->shaderSubgroupRotateClustered = enable_subgroup_support(pdevice);
 
    /* VK_EXT_fragment_density_map_offset */
    features->fragmentDensityMapOffset = true;
@@ -851,6 +855,9 @@ tu_get_physical_device_properties_1_1(struct tu_physical_device *pdevice,
    if (pdevice->info->a6xx.has_getfiberid) {
       p->subgroupSupportedStages |= VK_SHADER_STAGE_ALL_GRAPHICS;
       p->subgroupSupportedOperations |= VK_SUBGROUP_FEATURE_QUAD_BIT;
+   }
+   if (!enable_subgroup_support(pdevice)) {
+      p->subgroupSupportedOperations = 0;
    }
 
    p->subgroupQuadOperationsInAllStages = false;
