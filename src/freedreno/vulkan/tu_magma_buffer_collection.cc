@@ -32,11 +32,11 @@ static magma_status_t
 get_sysmem_connection(vk_device* device, magma_sysmem_connection_t* sysmem_connection_out) {
    if (!device->magma_connection.sysmem_connection) {
       zx_handle_t client_handle;
-      if (!fuchsia_open("/svc/fuchsia.sysmem.Allocator", &client_handle)) {
+      if (!fuchsia_open("/svc/fuchsia.sysmem2.Allocator", &client_handle)) {
          return MAGMA_STATUS_INTERNAL_ERROR;
       }
 
-      magma_status_t status = magma_sysmem_connection_import(client_handle, &device->magma_connection.sysmem_connection);
+      magma_status_t status = magma_sysmem2_connection_import(client_handle, &device->magma_connection.sysmem_connection);
       if (status != MAGMA_STATUS_OK) {
          return status;
       }
