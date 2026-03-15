@@ -118,9 +118,9 @@ static VkResult lvp_image_init(struct lvp_device* device, const VkImageCreateInf
       }
 
       if (pCreateInfo->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) {
-         if (!is_ds)
+         if (!is_ds && image->plane_count == 1)
             template.bind |= PIPE_BIND_RENDER_TARGET;
-         else
+         else if (is_ds)
             template.bind |= PIPE_BIND_DEPTH_STENCIL;
       }
 
