@@ -335,6 +335,39 @@ def module_import(name: str):
     )
 
 
+def find_program(name: str, fallback='', required=True, native=False, disabler=False, version=''):
+    if type(required) is impl.FeatureOption:
+        required = required.state == impl.EnableState.ENABLED
+    if type(required) is not bool:
+        raise RuntimeError('Unhandled required type: ' + str(type(required)) + ' >> ' + required)
+
+    maybe_filename = impl.get_relative_dir(name)
+
+    # may be a script in the current directory
+    if os.path.isfile(maybe_filename):
+        return impl.Program(maybe_filename, found=True)
+
+    # These are required for building turnip though not tagged as such
+    if name == 'bison' or name == 'flex' or name == 'gzip':
+        return impl.Program(name, found=True)
+
+    if name == 'glslangValidator':
+        return impl.Program(name, found=True, full_path='fuchsia-build/tools/aemu/lib64/vulkan/glslangValidator')
+
+    if (
+        name == 'byacc'
+        or name == 'install_megadrivers.py'
+        or name == 'nm'
+        or name == 'python'
+        or name == 'python3'
+        or name == 'sphinx-build'
+        or name == 'symbols-check.py'
+    ):
+        return impl.Program(name, found=required)
+
+    exit('Unhandled program check: ' + name)
+
+
 def load_dependencies():
     impl.load_dependencies(meson_translator._config_data)
 
