@@ -351,8 +351,13 @@ def find_program(name: str, fallback='', required=True, native=False, disabler=F
     if name == 'bison' or name == 'flex' or name == 'gzip':
         return impl.Program(name, found=True)
 
+    # glslangValidator binaries are made available at the following paths, and should be
+    # the same version as the tool used by the hermetic build system.
     if name == 'glslangValidator':
-        return impl.Program(name, found=True, full_path='fuchsia-build/tools/aemu/lib64/vulkan/glslangValidator')
+        if meson_translator.is_soong():
+            return impl.Program(name, found=True, full_path='prebuilts/glslangValidator')
+        else:
+            return impl.Program(name, found=True, full_path='fuchsia-build/tools/aemu/lib64/vulkan/glslangValidator')
 
     if (
         name == 'byacc'
