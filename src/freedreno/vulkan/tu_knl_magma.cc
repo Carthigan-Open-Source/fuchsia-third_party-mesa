@@ -732,6 +732,7 @@ tu_knl_magma_load(struct tu_instance *instance, int fd)
    device->gmem_size = debug_get_num_option("TU_GMEM", gmem_size);
    device->gmem_base = gmem_base;
    device->has_set_iova = true;
+   device->has_preemption = false;
    device->va_start = va_start;
    device->va_size = va_size;
    device->submitqueue_priority_count = 3;
