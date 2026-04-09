@@ -4,6 +4,7 @@
  */
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifndef U_SYNC_PROVIDER_H
 #define U_SYNC_PROVIDER_H

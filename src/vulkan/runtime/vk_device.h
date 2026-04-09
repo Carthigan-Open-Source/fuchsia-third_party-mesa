@@ -34,10 +34,6 @@
 #include "util/u_atomic.h"
 #include "util/u_sync_provider.h"
 
-#if defined(USE_MAGMA)
-#include <lib/magma/magma.h>
-#endif /* USE_MAGMA */
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -101,17 +97,6 @@ struct vk_device_memory_report {
    PFN_vkDeviceMemoryReportCallbackEXT callback;
    void *data;
 };
-
-#if defined(USE_MAGMA)
-struct vk_magma_connection {
-   magma_connection_t connection;
-   magma_handle_t notification_channel;
-   magma_sysmem_connection_t sysmem_connection;
-
-   /* A callback to service the notification channel while waiting for syncobjs. */
-   void (*notification_callback)(void* context);
-};
-#endif
 
 /** Base struct for VkDevice */
 struct vk_device {
@@ -256,9 +241,6 @@ struct vk_device {
                                       bool signal_memory,
                                       struct vk_sync **sync_out);
 
-#if defined(USE_MAGMA)
-   struct vk_magma_connection magma_connection;
-#endif
    /* Set by vk_device_set_drm_fd() */
    struct util_sync_provider *sync;
 

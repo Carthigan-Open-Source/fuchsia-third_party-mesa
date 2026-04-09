@@ -249,6 +249,10 @@ if dep_libdrm.found()
   files_mesa_util += files('u_sync_provider.c', 'u_sync_provider.h')
   deps_for_libmesa_util += dep_libdrm
 endif
+if magma_dep.found()
+  files_mesa_util += files('u_sync_provider_magma.c')
+  deps_for_libmesa_util += magma_dep
+endif
 
 if with_platform_android
   deps_for_libmesa_util += dep_android

@@ -3,8 +3,15 @@
  * SPDX-License-Identifier: MIT
  */
 
-#include <lib/magma/magma.h>
 #include "magma-qcom-adreno-defs.h"
+#include <lib/magma/magma.h>
+#include <util/magma/u_magma_map.h>
+#include <util/magma/u_magma_mmap.h>
+
+#include "util/log.h"
+#include "util/magma/u_magma.h"
+#include "util/u_sync_provider_magma.h"
+#include "vk_magma_syncobj.h"
 
 #include "tu_cmd_buffer.h"
 #include "tu_device.h"
@@ -12,12 +19,6 @@
 #include "tu_knl.h"
 #include "tu_queue.h"
 #include "tu_util.h"
-#include "util/magma/u_magma.h"
-#include "util/log.h"
-#include "vk_magma_syncobj.h"
-
-#include <util/magma/u_magma_map.h>
-#include <util/magma/u_magma_mmap.h>
 
 static constexpr char* kLogTag = "tu_knl_magma";
 
@@ -71,17 +72,19 @@ static void notification_callback(void* context) {}
 static VkResult
 knl_device_init(struct tu_device *dev)
 {
+   magma_connection_t connection;
    magma_status_t status = magma_device_create_connection(
-      u_magma_device_from_fd(dev->physical_device->local_fd),
-      &dev->vk.magma_connection.connection);
+      u_magma_device_from_fd(dev->physical_device->local_fd), &connection);
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_device_create_connection failed: %d", status);
       return VK_ERROR_INITIALIZATION_FAILED;
    }
 
-   dev->vk.magma_connection.notification_channel =
-      magma_connection_get_notification_channel_handle(dev->vk.magma_connection.connection);
-   dev->vk.magma_connection.notification_callback = notification_callback;
+   magma_handle_t notification_channel =
+      magma_connection_get_notification_channel_handle(connection);
+
+   dev->vk.sync = util_sync_provider_magma(connection, notification_channel,
+                                           notification_callback);
 
    u_magma_map_init(&dev->magma_buffer_map);
 
@@ -96,7 +99,7 @@ knl_device_init(struct tu_device *dev)
 static void
 knl_device_finish(struct tu_device *dev)
 {
-   // Magma connection released by vulkan runtime.
+   // dev->sync is finalized by vk_device
    u_magma_map_release(&dev->magma_buffer_map);
 }
 
@@ -144,7 +147,8 @@ knl_submitqueue_new(struct tu_device *dev,
    }
 
    magma_status_t status = magma_connection_create_context2(
-      dev->vk.magma_connection.connection, magma_priority, queue_id);
+      get_sync_provider_magma(dev->vk.sync)->connection, magma_priority,
+      queue_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_context2 failed: %d", status);
       return -1;
@@ -156,7 +160,8 @@ knl_submitqueue_new(struct tu_device *dev,
 static void
 knl_submitqueue_close(struct tu_device *dev, uint32_t queue_id)
 {
-   magma_connection_release_context(dev->vk.magma_connection.connection, queue_id);
+   magma_connection_release_context(
+      get_sync_provider_magma(dev->vk.sync)->connection, queue_id);
 }
 
 static void
@@ -190,7 +195,8 @@ knl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
 
    // Release the vma after releasing the buffer so if another thread reuses the address,
    // the system driver will see the release first.
-   magma_connection_release_buffer(dev->vk.magma_connection.connection, buffer->buffer_);
+   magma_connection_release_buffer(
+      get_sync_provider_magma(dev->vk.sync)->connection, buffer->buffer_);
 
    if (bo->map) {
       u_magma_munmap(bo->map, bo->size);
@@ -236,8 +242,9 @@ allocate_userspace_iova(struct tu_device *dev,
       ((flags & TU_BO_ALLOC_GPU_READ_ONLY) ? 0 : MAGMA_MAP_FLAG_WRITE);
    constexpr uint64_t kOffset = 0;
 
-   magma_status_t status = magma_connection_map_buffer(dev->vk.magma_connection.connection, *iova,
-      magma_buffer, kOffset, size, kMapFlags);
+   magma_status_t status = magma_connection_map_buffer(
+      get_sync_provider_magma(dev->vk.sync)->connection, *iova, magma_buffer,
+      kOffset, size, kMapFlags);
 
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_map_buffer failed: %d", status);
@@ -323,17 +330,18 @@ knl_bo_init(struct tu_device *dev,
    magma_buffer_id_t magma_buffer_id = {};
    uint64_t actual_size = 0;
 
-   if (magma_status_t status = magma_connection_create_buffer(dev->vk.magma_connection.connection,
-      size, &actual_size, &magma_buffer, &magma_buffer_id);
-      status != MAGMA_STATUS_OK) {
+   if (magma_status_t status = magma_connection_create_buffer(
+          get_sync_provider_magma(dev->vk.sync)->connection, size,
+          &actual_size, &magma_buffer, &magma_buffer_id);
+       status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_buffer failed: %d", status);
       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
    }
 
    if (magma_status_t status = magma_connection_perform_buffer_op(
-      dev->vk.magma_connection.connection, magma_buffer, MAGMA_BUFFER_RANGE_OP_COMMIT, 0,
-      actual_size);
-      status != MAGMA_STATUS_OK) {
+          get_sync_provider_magma(dev->vk.sync)->connection, magma_buffer,
+          MAGMA_BUFFER_RANGE_OP_COMMIT, 0, actual_size);
+       status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_WARN, kLogTag, "magma_connection_perform_buffer_op failed: %d", status);
    }
 
@@ -350,7 +358,8 @@ knl_bo_init(struct tu_device *dev,
    auto buffer = (tu_magma_buffer *)vk_alloc(&dev->instance->vk.alloc,
       sizeof(tu_magma_buffer), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
    if (!buffer) {
-      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      magma_connection_release_buffer(
+         get_sync_provider_magma(dev->vk.sync)->connection, magma_buffer);
       return VK_ERROR_OUT_OF_HOST_MEMORY;
    }
 
@@ -366,7 +375,8 @@ knl_bo_init(struct tu_device *dev,
 
    VkResult result = tu_bo_init(dev, bo, gem_handle, buffer->buffer_, size, flags, name);
    if (result != VK_SUCCESS) {
-      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      magma_connection_release_buffer(
+         get_sync_provider_magma(dev->vk.sync)->connection, magma_buffer);
       u_magma_map_put(&dev->magma_buffer_map, gem_handle);
       vk_free(&dev->instance->vk.alloc, buffer);
       return result;
@@ -434,8 +444,9 @@ knl_bo_init_dmabuf(struct tu_device *dev,
    magma_buffer_id_t magma_buffer_id = 0;
    uint64_t import_size;
 
-   magma_status_t status = magma_connection_import_buffer(dev->vk.magma_connection.connection,
-      magma_handle, &import_size, &magma_buffer, &magma_buffer_id);
+   magma_status_t status = magma_connection_import_buffer(
+      get_sync_provider_magma(dev->vk.sync)->connection, magma_handle,
+      &import_size, &magma_buffer, &magma_buffer_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_import_buffer failed: %d", status);
       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
@@ -444,7 +455,8 @@ knl_bo_init_dmabuf(struct tu_device *dev,
    auto buffer = (tu_magma_buffer *)vk_alloc(&dev->instance->vk.alloc,
       sizeof(tu_magma_buffer), 8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
    if (!buffer) {
-      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      magma_connection_release_buffer(
+         get_sync_provider_magma(dev->vk.sync)->connection, magma_buffer);
       return VK_ERROR_OUT_OF_HOST_MEMORY;
    }
 
@@ -461,7 +473,8 @@ knl_bo_init_dmabuf(struct tu_device *dev,
    VkResult result = tu_bo_init(dev, bo, gem_handle, buffer->buffer_, import_size,
       TU_BO_ALLOC_DMABUF, "import");
    if (result != VK_SUCCESS) {
-      magma_connection_release_buffer(dev->vk.magma_connection.connection, magma_buffer);
+      magma_connection_release_buffer(
+         get_sync_provider_magma(dev->vk.sync)->connection, magma_buffer);
       u_magma_map_put(&dev->magma_buffer_map, gem_handle);
       vk_free(&dev->instance->vk.alloc, buffer);
       return result;
@@ -632,7 +645,8 @@ knl_queue_submit(struct tu_queue *queue, void *submit_ptr,
       };
 
       magma_status_t status = magma_connection_execute_command(
-         queue->device->vk.magma_connection.connection, queue->msm_queue_id, &command_desc);
+         get_sync_provider_magma(queue->device->vk.sync)->connection,
+         queue->msm_queue_id, &command_desc);
 
       if (status != MAGMA_STATUS_OK) {
          mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_execute_command failed: %d", status);

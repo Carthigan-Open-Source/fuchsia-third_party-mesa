@@ -39,10 +39,6 @@
 #include "util/ralloc.h"
 #include "util/timespec.h"
 
-#if defined(USE_MAGMA) && DETECT_OS_FUCHSIA
-#include <lib/magma/magma_sysmem.h>
-#endif /* DETECT_OS_FUCHSIA */
-
 static enum vk_device_timeline_mode
 get_timeline_mode(struct vk_physical_device *physical_device)
 {
@@ -295,17 +291,6 @@ vk_device_finish(struct vk_device *device)
       ralloc_free(device->swapchain_private);
    }
 #endif /* DETECT_OS_ANDROID */
-
-#if defined(USE_MAGMA)
-   if (device->magma_connection.connection) {
-      magma_connection_release(device->magma_connection.connection);
-   }
-#if DETECT_OS_FUCHSIA
-   if (device->magma_connection.sysmem_connection) {
-      magma_sysmem_connection_release(device->magma_connection.sysmem_connection);
-   }
-#endif /* DETECT_OS_FUCHSIA */
-#endif /* USE_MAGMA */
 
    simple_mtx_destroy(&device->trace_mtx);
 

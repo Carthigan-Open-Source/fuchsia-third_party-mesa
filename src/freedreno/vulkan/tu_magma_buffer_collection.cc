@@ -6,14 +6,17 @@
 #include "tu_magma_buffer_collection.h"
 
 #include "drm-uapi/drm_fourcc.h"
+#include "vulkan/vulkan.h"
 #include <lib/magma/magma_sysmem.h>
+#include <lib/zx/vmo.h>
+
+#include "util/fuchsia/fuchsia.h"
+#include "util/u_sync_provider_magma.h"
+#include "vk_object.h"
+
 #include "tu_device.h"
 #include "tu_formats.h"
 #include "tu_image.h"
-#include "vk_object.h"
-#include "vulkan/vulkan.h"
-#include "util/fuchsia/fuchsia.h"
-#include <lib/zx/vmo.h>
 
 #define MAX_FORMAT_INDICES 128
 static const uint32_t kMaxFormatIndices = MAX_FORMAT_INDICES;
@@ -30,19 +33,22 @@ VK_DEFINE_HANDLE_CASTS(tu_buffer_collection, base, VkBufferCollectionFUCHSIA,
 
 static magma_status_t
 get_sysmem_connection(vk_device* device, magma_sysmem_connection_t* sysmem_connection_out) {
-   if (!device->magma_connection.sysmem_connection) {
+   auto provider = get_sync_provider_magma(device->sync);
+
+   if (!provider->sysmem_connection) {
       zx_handle_t client_handle;
       if (!fuchsia_open("/svc/fuchsia.sysmem2.Allocator", &client_handle)) {
          return MAGMA_STATUS_INTERNAL_ERROR;
       }
 
-      magma_status_t status = magma_sysmem2_connection_import(client_handle, &device->magma_connection.sysmem_connection);
+      magma_status_t status = magma_sysmem2_connection_import(
+         client_handle, &provider->sysmem_connection);
       if (status != MAGMA_STATUS_OK) {
          return status;
       }
    }
 
-   *sysmem_connection_out = device->magma_connection.sysmem_connection;
+   *sysmem_connection_out = provider->sysmem_connection;
 
    return MAGMA_STATUS_OK;
 }
