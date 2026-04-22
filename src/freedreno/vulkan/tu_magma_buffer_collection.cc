@@ -132,11 +132,21 @@ get_image_format_constraints(VkDevice vk_device, VkFormat format,
    unsigned level = 0;
    uint32_t min_bytes_per_row = fdl_pitch(&image->layout[0], level);
 
-   magma_image_format_constraints_t image_constraints = {.width = pImageCreateInfo->extent.width,
-                                                         .height = pImageCreateInfo->extent.height,
-                                                         .layers = 1,
-                                                         .bytes_per_row_divisor = 256,
-                                                         .min_bytes_per_row = min_bytes_per_row};
+   // Aligning in height is needed to prevent MMU faults due to GPU overreach
+   // with write transactions.  In qcom Linux gralloc the alignment is to 32
+   // and triggered by 'display' constraints rather than 'graphics'.  Since
+   // alignment to 32 would cause a non-trivial increase in memory for
+   // framebuffers, we choose instead a smaller number which appears to be
+   // sufficient to prevent MMU faults in known reproducible cases.
+   uint32_t height = ALIGN(pImageCreateInfo->extent.height, 4);
+
+   magma_image_format_constraints_t image_constraints = {
+      .width = pImageCreateInfo->extent.width,
+      .height = height,
+      .layers = 1,
+      .bytes_per_row_divisor = 256,
+      .min_bytes_per_row = min_bytes_per_row
+   };
 
    bool is_yuv_format = false;
    switch (format) {
