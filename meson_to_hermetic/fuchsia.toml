@@ -33,6 +33,8 @@ symbols = [
 functions = [
     'getrandom',
     'memfd_create',
+    '__builtin_add_overflow_p',
+    '__builtin_sub_overflow_p',
 ]
 
 [project_config.link_not_supported]

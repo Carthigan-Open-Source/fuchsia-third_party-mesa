@@ -298,6 +298,9 @@ class StaticLibrary:
         self.link_with = link_with
         self.link_whole = link_whole
 
+    def __iter__(self):
+        return iter([self])
+
 
 class SharedLibrary:
     name = ''
@@ -501,6 +504,8 @@ class Compiler(ABC):
         return 'gcc'
 
     def get_supported_arguments(self, args):
+        if type(args) is str:
+            args = [args]
         supported_args = []
         for arg in args:
             if (
@@ -698,6 +703,7 @@ def dependency(*names, required=True, version=''):
             or name == 'curses'
             or name == 'expat'
             or name == 'libconfig'
+            or name == 'libdisplay-info'
             or name == 'libmagma_virt'
             or name == 'libva'
             or name == 'libzstd'

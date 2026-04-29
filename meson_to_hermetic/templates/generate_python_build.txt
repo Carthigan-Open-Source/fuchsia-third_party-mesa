@@ -1,6 +1,37 @@
 import sys
 import tomllib
 import semver
+
+def safe_semver_compare(version_str, requirement_str):
+    """
+    Normalizes both sides to major.minor.patch and compares.
+    Handles: version_str="12.2", requirement_str=">= 11.3"
+    """
+    def canonicalize(v_s):
+        # Strip whitespace and 'v' prefix, then grab the first line
+        v_s = v_s.strip().lstrip('v').splitlines()[0]
+        # Split by dots and pad with '0' until we have 3 parts
+        parts = v_s.split('.')
+        while len(parts) < 3:
+            parts.append('0')
+        return '.'.join(parts[:3])
+
+    # 1. Clean the current version (e.g., "12.2" -> "12.2.0")
+    clean_v = canonicalize(version_str)
+
+    # 2. Clean the requirement (e.g., ">= 11.3" -> ">=11.3.0")
+    # This regex finds the number part of the requirement
+    match = re.search(r'([0-9.]+)', requirement_str)
+    if match:
+        version_part = match.group(1)
+        operator_part = requirement_str.replace(version_part, '').replace(' ', '')
+        clean_req = f"{operator_part}{canonicalize(version_part)}"
+    else:
+        # Fallback: just strip spaces if no numbers found
+        clean_req = requirement_str.replace(' ', '')
+
+    return semver.Version.parse(clean_v).match(clean_req)
+
 ###
 ########################################################################################################################
 ###

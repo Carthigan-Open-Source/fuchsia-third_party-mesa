@@ -39,6 +39,11 @@ class SoongGenerator(impl.Compiler):
         print("has_header_symbol '%s', '%s': %s" % (header, symbol, str(result)))
         return result
 
+    def is_function_supported(self, function):
+        if function in meson_translator.config.functions_not_supported:
+            return False
+        return super().is_function_supported(function)
+
     def check_header(self, header, prefix=''):
         result = self.is_header_supported(header)
         print("check_header '%s': %s" % (header, str(result)))

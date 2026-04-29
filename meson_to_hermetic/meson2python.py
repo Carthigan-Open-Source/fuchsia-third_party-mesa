@@ -113,7 +113,6 @@ meson_grammar = r"""
     %ignore COMMENT
 """
 
-
 class TreeToCode(Interpreter):
     indent = ''
 
@@ -257,7 +256,7 @@ class TreeToCode(Interpreter):
                 )
                 subtree = re.sub(
                     r'(.+)\.version_compare\((.+)\)',
-                    r"semver.match(\g<1>.splitlines()[0], \g<2>.replace(' ', ''))",
+                    r"safe_semver_compare(\g<1>, \g<2>)",
                     subtree
                 )
                 string += subtree
