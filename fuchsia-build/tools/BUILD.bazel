@@ -10,6 +10,6 @@ filegroup(
 
 filegroup(
     name = "glslangValidator",
-    srcs = ["aemu/lib64/vulkan/glslangValidator"],
+    srcs = ["glslang/build/StandAlone/glslangValidator"],
     visibility = ["//visibility:public"],
 )

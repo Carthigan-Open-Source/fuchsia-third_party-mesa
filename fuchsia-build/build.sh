@@ -133,8 +133,18 @@ if ${SETUP_BAZEL}; then
     $CIPD_CLIENT ensure -root fuchsia-build/tools/bison -ensure-file fuchsia-build/manifests/bison.ensure
     $CIPD_CLIENT ensure -root fuchsia-build/tools/flex -ensure-file fuchsia-build/manifests/flex.ensure
     $CIPD_CLIENT ensure -root fuchsia-build/tools/m4 -ensure-file fuchsia-build/manifests/m4.ensure
-    $CIPD_CLIENT ensure -root fuchsia-build/tools/aemu -ensure-file fuchsia-build/manifests/aemu.ensure
-    chmod +x fuchsia-build/tools/aemu/lib64/vulkan/glslangValidator
+    $CIPD_CLIENT ensure -root fuchsia-build/tools/cmake -ensure-file fuchsia-build/manifests/cmake.ensure
+    $CIPD_CLIENT ensure -root fuchsia-build/tools/ninja -ensure-file fuchsia-build/manifests/ninja.ensure
+
+    git clone https://fuchsia.googlesource.com/third_party/glslang fuchsia-build/tools/glslang
+    git clone https://fuchsia.googlesource.com/third_party/spirv-tools fuchsia-build/tools/glslang/External/spirv-tools
+    git clone https://fuchsia.googlesource.com/third_party/spirv-headers fuchsia-build/tools/glslang/External/spirv-tools/external/spirv-headers
+    mkdir fuchsia-build/tools/glslang/build
+    fuchsia-build/tools/cmake/bin/cmake -G Ninja \
+      -DCMAKE_MAKE_PROGRAM=$PWD/fuchsia-build/tools/ninja/bin/ninja \
+      -DCMAKE_C_COMPILER=$PWD/fuchsia-build/toolchain/clang/bin/clang \
+      -B fuchsia-build/tools/glslang/build fuchsia-build/tools/glslang
+    fuchsia-build/tools/ninja/bin/ninja -C fuchsia-build/tools/glslang/build
 fi
 
 export PATH=$PWD/fuchsia-build/tools/bison/bin/:$PATH

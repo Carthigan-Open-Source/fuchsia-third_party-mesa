@@ -357,7 +357,7 @@ def find_program(name: str, fallback='', required=True, native=False, disabler=F
         if meson_translator.is_soong():
             return impl.Program(name, found=True, full_path='prebuilts/glslangValidator')
         else:
-            return impl.Program(name, found=True, full_path='fuchsia-build/tools/aemu/lib64/vulkan/glslangValidator')
+            return impl.Program(name, found=True, full_path='fuchsia-build/tools/glslang/build/StandAlone/glslangValidator')
 
     if (
         name == 'byacc'

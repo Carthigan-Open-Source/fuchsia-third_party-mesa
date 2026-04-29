@@ -1,0 +1,3 @@
+$ResolvedVersions ninja.resolved
+$VerifiedPlatform linux-amd64
+fuchsia/third_party/ninja/${os=linux}-${arch} git_revision:6d743c5a8721094d0dae6256f171ddbc1a1f6c30
