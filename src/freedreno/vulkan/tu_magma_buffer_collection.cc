@@ -138,7 +138,14 @@ get_image_format_constraints(VkDevice vk_device, VkFormat format,
    // alignment to 32 would cause a non-trivial increase in memory for
    // framebuffers, we choose instead a smaller number which appears to be
    // sufficient to prevent MMU faults in known reproducible cases.
+   // Apparent overreach cases have also been observed when height is already
+   // aligned to (4/8), so we handle those by extending the height by an
+   // extra row.
    uint32_t height = ALIGN(pImageCreateInfo->extent.height, 4);
+
+   if (height == pImageCreateInfo->extent.height) {
+      height += 1;
+   }
 
    magma_image_format_constraints_t image_constraints = {
       .width = pImageCreateInfo->extent.width,
