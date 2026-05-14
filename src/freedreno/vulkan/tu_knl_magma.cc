@@ -106,21 +106,21 @@ knl_device_finish(struct tu_device *dev)
 static int
 knl_device_get_gpu_timestamp(struct tu_device *dev, uint64_t *ts)
 {
-   tu_stub();
+   mesa_logd("stub %s", __func__);
    return 0;
 }
 
 static int
 knl_device_get_suspend_count(struct tu_device *dev, uint64_t *suspend_count)
 {
-   tu_stub();
+   mesa_logd("stub %s", __func__);
    return 0;
 }
 
 static VkResult
 knl_device_check_status(struct tu_device *device)
 {
-   tu_stub();
+   mesa_logd("stub %s", __func__);
    return VK_SUCCESS;
 }
 
@@ -512,7 +512,7 @@ knl_bo_export_dmabuf(struct tu_device *dev, struct tu_bo *bo)
 static void
 knl_bo_allow_dump(struct tu_device *dev, struct tu_bo *bo)
 {
-    tu_stub();
+    mesa_logd("stub %s", __func__);
 }
 
 void *
