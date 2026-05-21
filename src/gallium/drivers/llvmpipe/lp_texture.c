@@ -771,7 +771,7 @@ llvmpipe_resource_from_handle(struct pipe_screen *_screen,
          void *data = (char*)alloc->cpu_addr + whandle->offset;
          lpr->dt = winsys->displaytarget_create_mapped(winsys, template->bind,
                                                        template->format, template->width0, template->height0,
-                                                       whandle->stride, data);
+                                                       whandle->stride, data, whandle);
          if (!lpr->dt)
             goto no_dt;
          lpr->dmabuf_alloc = alloc;
@@ -955,8 +955,8 @@ llvmpipe_transfer_map_ms(struct pipe_context *pipe,
    if ((usage & PIPE_MAP_WRITE) &&
        (resource->bind & PIPE_BIND_CONSTANT_BUFFER)) {
       unsigned i;
-      for (i = 0; i < ARRAY_SIZE(llvmpipe->constants[PIPE_SHADER_FRAGMENT]); ++i) {
-         if (resource == llvmpipe->constants[PIPE_SHADER_FRAGMENT][i].buffer) {
+      for (i = 0; i < ARRAY_SIZE(llvmpipe->constants[MESA_SHADER_FRAGMENT]); ++i) {
+         if (resource == llvmpipe->constants[MESA_SHADER_FRAGMENT][i].buffer) {
             /* constants may have changed */
             llvmpipe->dirty |= LP_NEW_FS_CONSTANTS;
             break;
@@ -1362,7 +1362,7 @@ llvmpipe_free_memory(struct pipe_screen *pscreen,
 #if DETECT_OS_LINUX
    struct llvmpipe_screen *screen = llvmpipe_screen(pscreen);
 
-   if (mem->fd) {
+   if (mem->fd >= 0) {
       mtx_lock(&screen->mem_mutex);
       util_vma_heap_free(&screen->mem_heap, mem->offset, mem->size);
       mtx_unlock(&screen->mem_mutex);
@@ -1420,8 +1420,7 @@ llvmpipe_resource_alloc_udmabuf(struct llvmpipe_screen *screen,
 
       struct pipe_memory_allocation *data =
          mmap(NULL, size, PROT_WRITE | PROT_READ, MAP_SHARED, mem_fd, 0);
-
-      if (!data)
+      if (data == MAP_FAILED)
          goto fail;
 
       alloc->mem_fd = mem_fd;
@@ -1491,6 +1490,9 @@ llvmpipe_import_memory_fd(struct pipe_screen *screen,
                           bool dmabuf)
 {
    struct llvmpipe_memory_allocation *alloc = CALLOC_STRUCT(llvmpipe_memory_allocation);
+   if (!alloc)
+      return false;
+
    alloc->mem_fd = -1;
    alloc->dmabuf_fd = -1;
 #if defined(HAVE_LIBDRM) && defined(HAVE_LINUX_UDMABUF_H)
@@ -1641,9 +1643,13 @@ llvmpipe_resource_bind_backing(struct pipe_screen *pscreen,
    if (!lpr->backable)
       return false;
 
-   if ((lpr->base.flags & PIPE_RESOURCE_FLAG_SPARSE) && offset < lpr->size_required) {
+   if (lpr->base.flags & PIPE_RESOURCE_FLAG_SPARSE) {
 #if DETECT_OS_LINUX
       struct llvmpipe_memory_allocation *mem = (struct llvmpipe_memory_allocation *)pmem;
+
+      if (offset >= lpr->size_required)
+         return false;
+
       if (mem) {
          if (llvmpipe_resource_is_texture(&lpr->base)) {
             mmap((char *)lpr->tex_data + offset, size, PROT_READ|PROT_WRITE,
@@ -1663,9 +1669,11 @@ llvmpipe_resource_bind_backing(struct pipe_screen *pscreen,
                  MAP_SHARED|MAP_FIXED|MAP_ANONYMOUS, -1, 0);
          }
       }
-#endif
 
       return true;
+#else
+      return false;
+#endif
    }
 
    addr = llvmpipe_map_memory(pscreen, pmem);
@@ -1694,7 +1702,8 @@ llvmpipe_resource_bind_backing(struct pipe_screen *pscreen,
                                                           lpr->base.format,
                                                           width, height,
                                                           lpr->row_stride[0],
-                                                          lpr->tex_data);
+                                                          lpr->tex_data,
+                                                          NULL);
          }
       }
    } else
@@ -1728,19 +1737,6 @@ llvmpipe_print_resources(void)
    debug_printf("LLVMPIPE: total size of %u resources: %u\n", n, total);
 }
 #endif
-
-
-static void
-llvmpipe_get_resource_info(struct pipe_screen *screen,
-                           struct pipe_resource *resource,
-                           unsigned *stride,
-                           unsigned *offset)
-{
-   struct llvmpipe_resource *lpr = llvmpipe_resource(resource);
-
-   *stride = lpr->row_stride[0];
-   *offset = 0;
-}
 
 
 static bool
@@ -1860,7 +1856,6 @@ llvmpipe_init_screen_resource_funcs(struct pipe_screen *screen)
    screen->memobj_create_from_handle = llvmpipe_memobj_create_from_handle;
    screen->memobj_destroy = llvmpipe_memobj_destroy;
 
-   screen->resource_get_info = llvmpipe_get_resource_info;
    screen->resource_get_param = llvmpipe_resource_get_param;
    screen->resource_from_user_memory = llvmpipe_resource_from_user_memory;
    screen->allocate_memory = llvmpipe_allocate_memory;

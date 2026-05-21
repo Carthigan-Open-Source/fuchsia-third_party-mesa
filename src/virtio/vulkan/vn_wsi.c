@@ -41,18 +41,6 @@
  * can be problematic when the memory is scanned out directly and special
  * requirements (e.g., alignments) must be met.
  *
- * The common WSI support makes other assumptions about the driver to support
- * implicit fencing.  In wsi_create_native_image and wsi_create_prime_image,
- * it assumes wsi_memory_allocate_info can be chained to VkMemoryAllocateInfo.
- * In wsi_common_queue_present, it assumes wsi_memory_signal_submit_info can
- * be chained to VkSubmitInfo.  Finally, in wsi_common_acquire_next_image2, it
- * calls wsi_device::signal_semaphore_for_memory, and
- * wsi_device::signal_fence_for_memory if the driver provides them.
- *
- * Some drivers use wsi_memory_allocate_info to set up implicit fencing.
- * Others use wsi_memory_signal_submit_info to set up implicit IN-fences and
- * use wsi_device::signal_*_for_memory to set up implicit OUT-fences.
- *
  * For venus, implicit fencing is broken (and there is no explicit fencing
  * support yet).  The kernel driver assumes everything is in the same fence
  * context and no synchronization is needed.  It should be fixed for
@@ -151,11 +139,110 @@ vn_wsi_create_image(struct vn_device *dev,
    if (result != VK_SUCCESS)
       return result;
 
-   img->wsi.is_wsi = true;
    img->wsi.is_prime_blit_src = wsi_info->blit_src;
 
    *out_img = img;
    return VK_SUCCESS;
+}
+
+static uint32_t
+vn_modifier_plane_count(struct vn_physical_device *physical_dev,
+                        VkFormat format,
+                        uint64_t modifier)
+{
+   VkPhysicalDevice physical_dev_handle =
+      vn_physical_device_to_handle(physical_dev);
+
+   VkDrmFormatModifierPropertiesListEXT modifier_list = {
+      .sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT,
+      .pDrmFormatModifierProperties = NULL,
+   };
+   VkFormatProperties2 format_props = {
+      .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2,
+      .pNext = &modifier_list,
+   };
+   vn_GetPhysicalDeviceFormatProperties2(physical_dev_handle, format,
+                                         &format_props);
+
+   STACK_ARRAY(VkDrmFormatModifierPropertiesEXT, modifier_props,
+               modifier_list.drmFormatModifierCount);
+   if (!modifier_props)
+      return 0;
+   modifier_list.pDrmFormatModifierProperties = modifier_props;
+
+   vn_GetPhysicalDeviceFormatProperties2(physical_dev_handle, format,
+                                         &format_props);
+
+   uint32_t plane_count = 0;
+   for (uint32_t i = 0; i < modifier_list.drmFormatModifierCount; i++) {
+      const VkDrmFormatModifierPropertiesEXT *props =
+         &modifier_list.pDrmFormatModifierProperties[i];
+      if (modifier == props->drmFormatModifier) {
+         plane_count = props->drmFormatModifierPlaneCount;
+         break;
+      }
+   }
+
+   STACK_ARRAY_FINISH(modifier_props);
+   return plane_count;
+}
+
+bool
+vn_wsi_validate_image_format_info(struct vn_physical_device *physical_dev,
+                                  const VkPhysicalDeviceImageFormatInfo2 *info)
+{
+   const VkPhysicalDeviceImageDrmFormatModifierInfoEXT *modifier_info =
+      vk_find_struct_const(
+         info->pNext, PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT);
+
+   /* force common wsi into choosing DRM_FORMAT_MOD_LINEAR or else fall back
+    * to the legacy path, for which Venus also forces LINEAR for wsi images.
+    */
+   if (VN_PERF(NO_TILED_WSI_IMAGE)) {
+      if (modifier_info &&
+          modifier_info->drmFormatModifier != DRM_FORMAT_MOD_LINEAR) {
+         if (VN_DEBUG(WSI)) {
+            vn_log(physical_dev->instance,
+                   "rejecting non-linear wsi image format modifier %" PRIu64,
+                   modifier_info->drmFormatModifier);
+         }
+         return false;
+      }
+   }
+
+   /* Integration with Xwayland (using virgl-backed gbm) may only use
+    * modifiers for which `memory_plane_count == format_plane_count` with the
+    * distinction defined in the spec for VkDrmFormatModifierPropertiesEXT.
+    *
+    * The spec also states that:
+    *   If an image is non-linear, then the partition of the image’s memory
+    *   into memory planes is implementation-specific and may be unrelated to
+    *   the partition of the image’s content into format planes.
+    *
+    * A modifier like I915_FORMAT_MOD_Y_TILED_CCS with an extra CCS
+    * metadata-only _memory_ plane is not supported by virgl. In general,
+    * since the partition of format planes into memory planes (even when their
+    * counts match) cannot be guarantably known, the safest option is to limit
+    * both plane counts to 1 while virgl may be involved.
+    */
+   if (modifier_info &&
+       !physical_dev->instance->enable_wsi_multi_plane_modifiers &&
+       modifier_info->drmFormatModifier != DRM_FORMAT_MOD_LINEAR) {
+      const uint32_t plane_count = vn_modifier_plane_count(
+         physical_dev, info->format, modifier_info->drmFormatModifier);
+      if (plane_count != 1) {
+         if (VN_DEBUG(WSI)) {
+            vn_log(physical_dev->instance,
+                   "rejecting multi-plane (%u) modifier %" PRIu64
+                   " for wsi image with format %u",
+                   plane_count, modifier_info->drmFormatModifier,
+                   info->format);
+         }
+         return false;
+      }
+   }
+
+   return true;
 }
 
 /* swapchain commands */
@@ -189,10 +276,12 @@ vn_AcquireNextImage2KHR(VkDevice device,
          .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
          .fd = -1,
       };
-      result = vn_ImportSemaphoreFdKHR(device, &info);
+      VkResult ret = vn_ImportSemaphoreFdKHR(device, &info);
+      if (ret != VK_SUCCESS)
+         return vn_error(dev->instance, ret);
    }
 
-   if (result == VK_SUCCESS && pAcquireInfo->fence != VK_NULL_HANDLE) {
+   if (pAcquireInfo->fence != VK_NULL_HANDLE) {
       const VkImportFenceFdInfoKHR info = {
          .sType = VK_STRUCTURE_TYPE_IMPORT_FENCE_FD_INFO_KHR,
          .fence = pAcquireInfo->fence,
@@ -200,7 +289,9 @@ vn_AcquireNextImage2KHR(VkDevice device,
          .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
          .fd = -1,
       };
-      result = vn_ImportFenceFdKHR(device, &info);
+      VkResult ret = vn_ImportFenceFdKHR(device, &info);
+      if (ret != VK_SUCCESS)
+         return vn_error(dev->instance, ret);
    }
 
    return vn_result(dev->instance, result);

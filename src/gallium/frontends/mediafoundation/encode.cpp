@@ -35,6 +35,8 @@ HRESULT
 CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12EncodeContext )
 {
    HRESULT hr = S_OK;
+   struct pipe_fence_handle *pPipeEncoderInputFenceHandle = nullptr;
+   UINT64 pipeEncoderInputFenceHandleValue = 0u;
    UINT unDiscontinuity = 0;
    LPDX12EncodeContext pDX12EncodeContext;
    UINT uiSubresourceIndex = 0;
@@ -70,6 +72,12 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
    {
       ComPtr<IMFSample> spSample;
       ComPtr<IMFMediaBuffer> spBuffer;
+      // create sample allocator for SW input sample on demand to save video memory.
+      if( !m_spVideoSampleAllocator )
+      {
+         CHECKHR_GOTO( MFCreateVideoSampleAllocatorEx( IID_PPV_ARGS( &m_spVideoSampleAllocator ) ), done );
+         CHECKHR_GOTO( ConfigureSampleAllocator(), done );
+      }
       // Allocate a video buffer
       CHECKHR_GOTO( m_spVideoSampleAllocator->AllocateSample( &spSample ), done );
       CHECKHR_GOTO( MFCopySample( spSample.Get(), pSample, m_spInputType.Get() ), done );
@@ -101,16 +109,17 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
       // pDX12EncodeContext->pPipeVideoBuffer
       // video_buffer_from_handle expects data to be on first subresource (e.g no texture array)
       //
-      if (uiSubresourceIndex == 0)
+      if( uiSubresourceIndex == 0 )
       {
          CHECKHR_GOTO( spTexture.As( &spDXGIResource1 ), done );
-         if(SUCCEEDED(spDXGIResource1->CreateSharedHandle( nullptr, DXGI_SHARED_RESOURCE_READ, nullptr, &hTexture )))
+         if( SUCCEEDED( spDXGIResource1->CreateSharedHandle( nullptr, DXGI_SHARED_RESOURCE_READ, nullptr, &hTexture ) ) )
          {
             // Open the pipe video buffer from the hTexture of the source DX11 texture directly
             // as an ID3D12Resource, wrapped in pDX12EncodeContext->pPipeVideoBuffer
             winsysHandle.handle = hTexture;
             winsysHandle.type = WINSYS_HANDLE_TYPE_FD;
-            pDX12EncodeContext->pPipeVideoBuffer = m_pPipeContext->video_buffer_from_handle( m_pPipeContext, NULL, &winsysHandle, 0 );
+            pDX12EncodeContext->pPipeVideoBuffer =
+               m_pPipeContext->video_buffer_from_handle( m_pPipeContext, NULL, &winsysHandle, 0 );
          }
       }
 
@@ -120,13 +129,13 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
       // Otherwise, if the interop without a copy into pDX12EncodeContext->pPipeVideoBuffer failed, fallback to doing the copy
       // and placing the copy destination texture in pDX12EncodeContext->pPipeVideoBuffer
       //
-      if (pDX12EncodeContext->pPipeVideoBuffer != nullptr)
+      if( pDX12EncodeContext->pPipeVideoBuffer != nullptr )
       {
          m_spDevice11->GetImmediateContext3( &spDeviceContext3 );
          CHECKHR_GOTO( spDeviceContext3.As( &spDeviceContext4 ), done );
 
          // This will signal the staging fence the d3d12 mesa backend is consuming
-         spDeviceContext4->Signal( m_spStagingFence11.Get(), m_NextSyncFenceValue );
+         spDeviceContext4->Signal( m_spStagingFence11.Get(), m_CurrentSyncFenceValue );
          debug_printf( "[dx12 hmft 0x%p] DX11 *shared* input sample\n", this );
       }
       else
@@ -149,10 +158,10 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
          debug_printf( "[dx12 hmft 0x%p] DX11 input sample\n", this );
          winsysHandle.handle = hTexture;
          winsysHandle.type = WINSYS_HANDLE_TYPE_FD;
-         CHECKNULL_GOTO(
-            pDX12EncodeContext->pPipeVideoBuffer = m_pPipeContext->video_buffer_from_handle( m_pPipeContext, NULL, &winsysHandle, 0 ),
-            MF_E_UNEXPECTED,
-            done );
+         CHECKNULL_GOTO( pDX12EncodeContext->pPipeVideoBuffer =
+                            m_pPipeContext->video_buffer_from_handle( m_pPipeContext, NULL, &winsysHandle, 0 ),
+                         MF_E_UNEXPECTED,
+                         done );
 
          // On successful opening of shared texture, submit the copy and signal readiness to the consumer of the texture
          m_spDevice11->GetImmediateContext3( &spDeviceContext3 );
@@ -165,7 +174,7 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
          // Since we're signaling from the D3D11 context on a shared fence, the signal
          // will happen after the d3d11 context copy is done.
          CHECKHR_GOTO( spDeviceContext3.As( &spDeviceContext4 ), done );
-         spDeviceContext4->Signal( m_spStagingFence11.Get(), m_NextSyncFenceValue );
+         spDeviceContext4->Signal( m_spStagingFence11.Get(), m_CurrentSyncFenceValue );
       }
    }
    else
@@ -188,7 +197,7 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
       // This will signal the staging fence the d3d12 mesa backend is consuming
       // Since we have a Wait() on spStagingQueue added by EnqueueResourceReadyWait, this will only happen after MF
       // triggered completion on the input
-      m_spStagingQueue->Signal( m_spStagingFence12.Get(), m_NextSyncFenceValue );
+      m_spStagingQueue->Signal( m_spStagingFence12.Get(), m_CurrentSyncFenceValue );
 
       winsysHandle.com_obj = spResource.Get();
       winsysHandle.type = WINSYS_HANDLE_TYPE_D3D12_RES;
@@ -202,9 +211,25 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
       debug_printf( "[dx12 hmft 0x%p] DX12 input sample\n", this );
    }
 
-#if ENCODE_WITH_TWO_PASS
-   if( m_pPipeVideoCodec->two_pass.enable && ( m_pPipeVideoCodec->two_pass.pow2_downscale_factor > 0 ) )
+
+   //
+   // If two pass is disabled, we just need to set the input fence and input fence value
+   // to the input texture fence/value.
+   //
+   // Otherwise, when two pass is enabled, we need to downscale the input texture
+   // for which we need to sync the readiness of the input texture against
+   // the vpblit input fence, and then sync the encoder readiness fence (e.g pPicInfo->base.in_fence)
+   // against the vpblit output fence
+   //
+
+   if( !m_pPipeVideoCodec->two_pass.enable || ( m_pPipeVideoCodec->two_pass.pow2_downscale_factor == 0 ) )
    {
+      pPipeEncoderInputFenceHandle = m_pPipeFenceHandle;
+      pipeEncoderInputFenceHandleValue = m_CurrentSyncFenceValue;
+   }
+   else
+   {   // ENCODE_WITH_TWO_PASS code block
+
       // TODO: In case the app sends the downscaled input remove this
 
       //
@@ -221,11 +246,12 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
       pDX12EncodeContext->pDownscaledTwoPassPipeVideoBuffer = m_pPipeContext->create_video_buffer( m_pPipeContext, &templ );
 
       struct pipe_vpp_desc vpblit_params = {};
-      struct pipe_fence_handle *dst_surface_fence = nullptr;
 
-      vpblit_params.base.in_fence = m_pPipeFenceHandle;   // input surface fence (driver input)
-      vpblit_params.base.in_fence_value = m_CurrentSyncFenceValue;
-      vpblit_params.base.out_fence = &dst_surface_fence;          // Output surface fence (driver output)
+      vpblit_params.base.in_fence = m_pPipeFenceHandle;                       // input surface fence (driver input)
+      vpblit_params.base.in_fence_value = pipeEncoderInputFenceHandleValue;   // input surface fence value (driver input)
+
+      vpblit_params.base.out_fence = &pPipeEncoderInputFenceHandle;   // Output surface fence (driver output)
+      pipeEncoderInputFenceHandleValue = 0u;   // pPipeEncoderInputFenceHandle is PIPE_FD_TYPE_NATIVE_SYNC so doesn't need the value
 
       vpblit_params.base.input_format = pDX12EncodeContext->pPipeVideoBuffer->buffer_format;
       vpblit_params.base.output_format = pDX12EncodeContext->pDownscaledTwoPassPipeVideoBuffer->buffer_format;
@@ -254,16 +280,10 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
                       done );
       m_pPipeVideoBlitter->flush( m_pPipeVideoBlitter );
 
-      assert(dst_surface_fence);   // Driver must have returned the completion fence
-      // Wait for downscaling completion before encode can proceed
-
-      ASSERTED bool finished = m_pPipeVideoCodec->fence_wait( m_pPipeVideoCodec,
-                                                              dst_surface_fence,
-                                                              OS_TIMEOUT_INFINITE );
-      assert( finished );
-      m_pPipeVideoCodec->destroy_fence( m_pPipeVideoCodec, dst_surface_fence);
+      assert( pPipeEncoderInputFenceHandle );   // Driver must have returned the completion fence
+      pDX12EncodeContext->pDownscaledTwoPassPipeVideoBufferCompletionFence =
+         pPipeEncoderInputFenceHandle;   // For destruction of the fence later
    }
-#endif   // ENCODE_WITH_TWO_PASS
 
    // validate texture dimensions with surface alignment here for now, will add handling for non-aligned textures later
    if( textureWidth % surfaceWidthAlignment != 0 || textureHeight % surfaceHeightAlignment != 0 )
@@ -365,16 +385,26 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
             done );
       }
 
-      if( m_EncoderCapabilities.m_HWSupportStatsSATDMapOutput.bits.supported )
+      if( m_EncoderCapabilities.m_HWSupportStatsSATDMapOutput.bits.supported && m_uiVideoSatdMapBlockSize > 0 )
       {
          uint32_t block_size = ( 1 << m_EncoderCapabilities.m_HWSupportStatsSATDMapOutput.bits.log2_values_block_size );
          templ.format = (enum pipe_format) m_EncoderCapabilities.m_HWSupportStatsSATDMapOutput.bits.pipe_pixel_format;
          templ.width0 = static_cast<uint32_t>( std::ceil( m_uiOutputWidth / static_cast<float>( block_size ) ) );
          templ.height0 = static_cast<uint16_t>( std::ceil( m_uiOutputHeight / static_cast<float>( block_size ) ) );
-         CHECKNULL_GOTO(
-            pDX12EncodeContext->pPipeResourceSATDMapStats = m_pVlScreen->pscreen->resource_create( m_pVlScreen->pscreen, &templ ),
-            E_OUTOFMEMORY,
-            done );
+         pDX12EncodeContext->bUseSATDMapAllocator = m_bUseSATDMapAllocator;
+         if( m_bUseSATDMapAllocator )
+         {
+            pDX12EncodeContext->pPipeResourceSATDMapStats =
+               AllocatePipeResourceFromAllocator( m_spSATDMapAllocator.Get(), m_pVlScreen->pscreen, &templ );
+            CHECKNULL_GOTO( pDX12EncodeContext->pPipeResourceSATDMapStats, E_OUTOFMEMORY, done );
+         }
+         else
+         {
+            CHECKNULL_GOTO( pDX12EncodeContext->pPipeResourceSATDMapStats =
+                               m_pVlScreen->pscreen->resource_create( m_pVlScreen->pscreen, &templ ),
+                            E_OUTOFMEMORY,
+                            done );
+         }
       }
 
       if( m_EncoderCapabilities.m_HWSupportStatsRCBitAllocationMapOutput.bits.supported && m_uiVideoOutputBitsUsedMapBlockSize > 0 )
@@ -383,10 +413,21 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
          templ.format = (enum pipe_format) m_EncoderCapabilities.m_HWSupportStatsRCBitAllocationMapOutput.bits.pipe_pixel_format;
          templ.width0 = static_cast<uint32_t>( std::ceil( m_uiOutputWidth / static_cast<float>( block_size ) ) );
          templ.height0 = static_cast<uint16_t>( std::ceil( m_uiOutputHeight / static_cast<float>( block_size ) ) );
-         CHECKNULL_GOTO( pDX12EncodeContext->pPipeResourceRCBitAllocMapStats =
-                            m_pVlScreen->pscreen->resource_create( m_pVlScreen->pscreen, &templ ),
-                         E_OUTOFMEMORY,
-                         done );
+
+         pDX12EncodeContext->bUseBitsusedMapAllocator = m_bUseBitsusedMapAllocator;
+         if( m_bUseBitsusedMapAllocator )
+         {
+            pDX12EncodeContext->pPipeResourceRCBitAllocMapStats =
+               AllocatePipeResourceFromAllocator( m_spBitsusedMapAllocator.Get(), m_pVlScreen->pscreen, &templ );
+            CHECKNULL_GOTO( pDX12EncodeContext->pPipeResourceRCBitAllocMapStats, E_OUTOFMEMORY, done );
+         }
+         else
+         {
+            CHECKNULL_GOTO( pDX12EncodeContext->pPipeResourceRCBitAllocMapStats =
+                               m_pVlScreen->pscreen->resource_create( m_pVlScreen->pscreen, &templ ),
+                            E_OUTOFMEMORY,
+                            done );
+         }
       }
 
       if( m_EncoderCapabilities.m_PSNRStatsSupport.bits.supports_y_channel && m_bVideoEnableFramePsnrYuv )
@@ -442,7 +483,42 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
 
    pDX12EncodeContext->pVlScreen = m_pVlScreen;   // weakref
 
+   //
+   // Update the encoder priorities (if any set)
+   //
+
+#if 0    // For testing priorities
+   {
+      m_bWorkProcessPrioritySet = ((pipeEncoderInputFenceHandleValue % 2) == 0) ? TRUE : FALSE;
+      m_WorkGlobalPriority = static_cast<D3D12_COMMAND_QUEUE_GLOBAL_PRIORITY>((pipeEncoderInputFenceHandleValue % 14) + 18); // 18-31 range (no hard realtime privileges)
+      m_bWorkGlobalPrioritySet = ((pipeEncoderInputFenceHandleValue % 2) == 0) ? TRUE : FALSE;
+      m_WorkProcessPriority = static_cast<D3D12_COMMAND_QUEUE_PROCESS_PRIORITY>(pipeEncoderInputFenceHandleValue % 2); // 0-1 range
+   }
+#endif   // For testing priorities
+
+   if( m_bWorkProcessPrioritySet || m_bWorkGlobalPrioritySet )
+   {
+      for( ID3D12CommandQueue *queue : m_ContextPriorityMgr.m_registeredQueues )
+      {
+         mtx_lock( &m_ContextPriorityMgr.m_lock );
+         int result = m_ContextPriorityMgr.base.set_queue_priority( &m_ContextPriorityMgr.base,
+                                                                    queue,
+                                                                    reinterpret_cast<uint32_t *>( &m_WorkGlobalPriority ),
+                                                                    reinterpret_cast<uint32_t *>( &m_WorkProcessPriority ) );
+         mtx_unlock( &m_ContextPriorityMgr.m_lock );
+
+         CHECKBOOL_GOTO( result == 0, MF_E_UNEXPECTED, done );
+      }
+
+      // Once set in the underlying pipe context, don't set them again
+      // until they're modified by the CodecAPI SetValue function.
+      m_bWorkProcessPrioritySet = FALSE;
+      m_bWorkGlobalPrioritySet = FALSE;
+   }
+
    // Call the helper for encoder specific work
+   pDX12EncodeContext->encoderPicInfo.base.in_fence = pPipeEncoderInputFenceHandle;
+   pDX12EncodeContext->encoderPicInfo.base.in_fence_value = pipeEncoderInputFenceHandleValue;
    CHECKHR_GOTO( PrepareForEncodeHelper( pDX12EncodeContext, bReceivedDirtyRectBlob, dirtyRectFrameNum ), done );
 
    {
@@ -463,7 +539,6 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
          std::max( 1u, pDX12EncodeContext->encoderPicInfo.av1enc.tile_rows * pDX12EncodeContext->encoderPicInfo.av1enc.tile_cols );
 #endif
 
-#if ( USE_D3D12_PREVIEW_HEADERS && ( D3D12_PREVIEW_SDK_VERSION >= 717 ) )
       pDX12EncodeContext->sliceNotificationMode = D3D12_VIDEO_ENCODER_COMPRESSED_BITSTREAM_NOTIFICATION_MODE_FULL_FRAME;
       if( m_EncoderCapabilities.m_HWSupportSlicedFences.bits.supported && ( num_output_buffers > 1 ) )
       {
@@ -471,19 +546,18 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
          if( m_EncoderCapabilities.m_HWSupportSlicedFences.bits.multiple_buffers_required )
          {
             // Buffer byte size for sliced buffers + notifications with multiple individual buffers per slice
-            templ.width0 = ( 1024 /*1K*/ * 1024 /*1MB*/ ) * 8 /*8 MB*/;
+            templ.width0 = m_uiMaxOutputBitstreamSize;
          }
          else
          {
             // Buffer byte size for sliced buffers + notifications with a single buffer (suballocated by driver for each slice)
-            templ.width0 = ( 1024 /*1K*/ * 1024 /*1MB*/ ) * 8 /*8 MB*/;
+            templ.width0 = m_uiMaxOutputBitstreamSize;
          }
       }
       else
-#endif   // (USE_D3D12_PREVIEW_HEADERS && (D3D12_PREVIEW_SDK_VERSION >= 717))
       {
          // Buffer byte size for full frame bitstream (when num_output_buffers == 1)
-         templ.width0 = ( 1024 /*1K*/ * 1024 /*1MB*/ ) * 8 /*8 MB*/;
+         templ.width0 = m_uiMaxOutputBitstreamSize;
       }
 
       templ.target = PIPE_BUFFER;
@@ -519,8 +593,7 @@ CDX12EncHMFT::PrepareForEncode( IMFSample *pSample, LPDX12EncodeContext *ppDX12E
       }
    }
 
-   // Set the fence to be waited on m_SyncFenceValue and increment the value for the next frame
-   m_CurrentSyncFenceValue = m_NextSyncFenceValue++;
+   m_CurrentSyncFenceValue++;   // increment the fence value for the next sync fence
 
 done:
    if( SUCCEEDED( hr ) )

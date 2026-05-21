@@ -187,6 +187,8 @@ struct fd_dev_info {
 
       /* See ir3_compiler::has_scalar_alu. */
       bool has_scalar_alu;
+      /* See ir3_compiler::has_scalar_predicates. */
+      bool has_scalar_predicates;
       /* See ir3_compiler::has_early_preamble. */
       bool has_early_preamble;
 
@@ -235,7 +237,7 @@ struct fd_dev_info {
          uint32_t RB_DBG_ECO_CNTL;
          uint32_t RB_DBG_ECO_CNTL_blit;
          uint32_t HLSQ_DBG_ECO_CNTL;
-         uint32_t RB_UNKNOWN_8E01;
+         uint32_t RB_RBP_CNTL;
          uint32_t VPC_DBG_ECO_CNTL;
          uint32_t UCHE_UNKNOWN_0E12;
 
@@ -254,6 +256,14 @@ struct fd_dev_info {
       float line_width_max;
 
       bool has_bin_mask;
+
+      /* On a618 at least, there seems to be an errata where a 3D draw
+       * followed by an A2D blit without any event or wait in between hangs
+       * waiting for the draw to complete. Seen on
+       * dEQP-VK.renderpass2.dedicated_allocation.attachment_allocation.grow.17
+       * with sysmem.
+       */
+      bool blit_wfi_quirk;
    } a6xx;
 
    struct {
@@ -367,6 +377,12 @@ struct fd_dev_info {
 
       /* On a750 the control register layout is rearranged. */
       bool new_control_regs;
+
+      /* a740+ support a per-view list of bin scales in GRAS which can be used
+       * to modify the viewport, rather than manually patching it in the
+       * driver.
+       */
+      bool has_hw_bin_scaling;
    } a7xx;
 };
 

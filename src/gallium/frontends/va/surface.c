@@ -129,14 +129,6 @@ vlVaDestroySurfaces(VADriverContextP ctx, VASurfaceID *surface_list, int num_sur
          if (surf->is_dpb)
             vlVaRemoveDpbSurface(surf, surface_list[i]);
       }
-      if (drv->last_efc_surface) {
-         vlVaSurface *efc_surf = drv->last_efc_surface;
-         if (efc_surf == surf || efc_surf->efc_surface == surf) {
-            efc_surf->efc_surface = NULL;
-            drv->last_efc_surface = NULL;
-            drv->efc_count = -1;
-         }
-      }
       if (surf->coded_buf)
          surf->coded_buf->coded_surf = NULL;
       util_dynarray_fini(&surf->subpics);
@@ -367,7 +359,8 @@ vlVaPutSurface(VADriverContextP ctx, VASurfaceID surface_id, void* draw, short s
    struct u_rect dst_rect = {destx, destx + destw, desty, desty + desth};
    enum pipe_format format;
    VAStatus status;
-   enum VL_CSC_COLOR_STANDARD color_standard;
+   enum pipe_video_vpp_matrix_coefficients coeffs;
+   enum pipe_video_vpp_color_primaries primaries;
 
    if (!ctx)
       return VA_STATUS_ERROR_INVALID_CONTEXT;
@@ -401,15 +394,22 @@ vlVaPutSurface(VADriverContextP ctx, VASurfaceID surface_id, void* draw, short s
 
    format = surf->buffer->buffer_format;
 
-   if (flags & VA_SRC_BT601)
-      color_standard = VL_CSC_COLOR_STANDARD_BT_601;
-   else if (flags & VA_SRC_SMPTE_240)
-      color_standard = VL_CSC_COLOR_STANDARD_SMPTE_240M;
-   else
-      color_standard = VL_CSC_COLOR_STANDARD_BT_709;
+   if (flags & VA_SRC_BT601) {
+      coeffs = PIPE_VIDEO_VPP_MCF_SMPTE170M;
+      primaries = PIPE_VIDEO_VPP_PRI_SMPTE170M;
+   } else {
+      coeffs = PIPE_VIDEO_VPP_MCF_BT709;
+      primaries = PIPE_VIDEO_VPP_PRI_BT709;
+   }
 
-   vl_csc_get_matrix(color_standard, NULL, true, &drv->csc);
-   vl_compositor_set_csc_matrix(&drv->cstate, (const vl_csc_matrix *)&drv->csc, 1.0f, 0.0f);
+   vl_csc_get_rgbyuv_matrix(coeffs, format, surf_templ.format,
+                            PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_REDUCED,
+                            PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL, &drv->cstate.yuv2rgb);
+   vl_csc_get_primaries_matrix(primaries, PIPE_VIDEO_VPP_PRI_BT709, &drv->cstate.primaries);
+   drv->cstate.in_transfer_characteristic = PIPE_VIDEO_VPP_TRC_BT709;
+   drv->cstate.out_transfer_characteristic = PIPE_VIDEO_VPP_TRC_BT709;
+   drv->cstate.chroma_location =
+      VL_COMPOSITOR_LOCATION_HORIZONTAL_LEFT | VL_COMPOSITOR_LOCATION_VERTICAL_CENTER;
 
    vl_compositor_clear_layers(&drv->cstate);
 
@@ -906,11 +906,9 @@ surface_from_external_win32_memory(VADriverContextP ctx, vlVaSurface *surface,
                              struct pipe_video_buffer *templat)
 {
    vlVaDriver *drv;
-   struct pipe_screen *pscreen;
    struct winsys_handle whandle;
    VAStatus result;
 
-   pscreen = VL_VA_PSCREEN(ctx);
    drv = VL_VA_DRIVER(ctx);
 
    templat->buffer_format = surface->templat.buffer_format;
@@ -1327,9 +1325,11 @@ no_res:
 }
 
 VAStatus
-vlVaQueryVideoProcFilters(VADriverContextP ctx, VAContextID context,
+vlVaQueryVideoProcFilters(VADriverContextP ctx, VAContextID context_id,
                           VAProcFilterType *filters, unsigned int *num_filters)
 {
+   vlVaDriver *drv = VL_VA_DRIVER(ctx);
+   vlVaContext *context;
    unsigned int num = 0;
 
    if (!ctx)
@@ -1338,7 +1338,18 @@ vlVaQueryVideoProcFilters(VADriverContextP ctx, VAContextID context,
    if (!num_filters || !filters)
       return VA_STATUS_ERROR_INVALID_PARAMETER;
 
-   filters[num++] = VAProcFilterDeinterlacing;
+   mtx_lock(&drv->mutex);
+   context = handle_table_get(drv->htab, context_id);
+   if (!context) {
+      mtx_unlock(&drv->mutex);
+      return VA_STATUS_ERROR_INVALID_CONTEXT;
+   }
+
+   if (context->templat.entrypoint != PIPE_VIDEO_ENTRYPOINT_ENCODE &&
+       context->templat.entrypoint != PIPE_VIDEO_ENTRYPOINT_BITSTREAM)
+      filters[num++] = VAProcFilterDeinterlacing;
+
+   mtx_unlock(&drv->mutex);
 
    *num_filters = num;
 
@@ -1346,17 +1357,32 @@ vlVaQueryVideoProcFilters(VADriverContextP ctx, VAContextID context,
 }
 
 VAStatus
-vlVaQueryVideoProcFilterCaps(VADriverContextP ctx, VAContextID context,
+vlVaQueryVideoProcFilterCaps(VADriverContextP ctx, VAContextID context_id,
                              VAProcFilterType type, void *filter_caps,
                              unsigned int *num_filter_caps)
 {
+   vlVaDriver *drv = VL_VA_DRIVER(ctx);
+   vlVaContext *context;
    unsigned int i;
+   bool supports_filters;
 
    if (!ctx)
       return VA_STATUS_ERROR_INVALID_CONTEXT;
 
    if (!filter_caps || !num_filter_caps)
       return VA_STATUS_ERROR_INVALID_PARAMETER;
+
+   mtx_lock(&drv->mutex);
+   context = handle_table_get(drv->htab, context_id);
+   if (!context) {
+      mtx_unlock(&drv->mutex);
+      return VA_STATUS_ERROR_INVALID_CONTEXT;
+   }
+
+   supports_filters = context->templat.entrypoint != PIPE_VIDEO_ENTRYPOINT_ENCODE &&
+                      context->templat.entrypoint != PIPE_VIDEO_ENTRYPOINT_BITSTREAM;
+
+   mtx_unlock(&drv->mutex);
 
    i = 0;
 
@@ -1365,6 +1391,9 @@ vlVaQueryVideoProcFilterCaps(VADriverContextP ctx, VAContextID context,
       break;
    case VAProcFilterDeinterlacing: {
       VAProcFilterCapDeinterlacing *deint = filter_caps;
+
+      if (!supports_filters)
+         return VA_STATUS_ERROR_UNIMPLEMENTED;
 
       if (*num_filter_caps < 3) {
          *num_filter_caps = 3;
@@ -1391,24 +1420,7 @@ vlVaQueryVideoProcFilterCaps(VADriverContextP ctx, VAContextID context,
    return VA_STATUS_SUCCESS;
 }
 
-static VAProcColorStandardType vpp_input_color_standards[] = {
-   VAProcColorStandardBT601,
-   VAProcColorStandardBT709
-};
-
-static VAProcColorStandardType vpp_output_color_standards[] = {
-   VAProcColorStandardBT601,
-   VAProcColorStandardBT709
-};
-
-static VAProcColorStandardType vpp_input_color_standards_extends[] = {
-   VAProcColorStandardBT601,
-   VAProcColorStandardBT709,
-   VAProcColorStandardBT2020,
-   VAProcColorStandardExplicit
-};
-
-static VAProcColorStandardType vpp_output_color_standards_extends[] = {
+static VAProcColorStandardType vpp_color_standards[] = {
    VAProcColorStandardBT601,
    VAProcColorStandardBT709,
    VAProcColorStandardBT2020,
@@ -1457,22 +1469,10 @@ vlVaQueryVideoProcPipelineCaps(VADriverContextP ctx, VAContextID context,
    if (!media_only || pipe_orientation_flags & PIPE_VIDEO_VPP_FLIP_VERTICAL)
       pipeline_cap->mirror_flags |= VA_MIRROR_VERTICAL;
 
-   if (pscreen->get_video_param(pscreen, PIPE_VIDEO_PROFILE_UNKNOWN, PIPE_VIDEO_ENTRYPOINT_PROCESSING,
-                                PIPE_VIDEO_CAP_VPP_SUPPORT_HDR_INPUT)) {
-      pipeline_cap->num_input_color_standards = ARRAY_SIZE(vpp_input_color_standards_extends);
-      pipeline_cap->input_color_standards = vpp_input_color_standards_extends;
-   } else {
-      pipeline_cap->num_input_color_standards = ARRAY_SIZE(vpp_input_color_standards);
-      pipeline_cap->input_color_standards = vpp_input_color_standards;
-   }
-   if (pscreen->get_video_param(pscreen, PIPE_VIDEO_PROFILE_UNKNOWN, PIPE_VIDEO_ENTRYPOINT_PROCESSING,
-                                PIPE_VIDEO_CAP_VPP_SUPPORT_HDR_OUTPUT)) {
-      pipeline_cap->num_output_color_standards = ARRAY_SIZE(vpp_output_color_standards_extends);
-      pipeline_cap->output_color_standards = vpp_output_color_standards_extends;
-   } else {
-      pipeline_cap->num_output_color_standards = ARRAY_SIZE(vpp_output_color_standards);
-      pipeline_cap->output_color_standards = vpp_output_color_standards;
-   }
+   pipeline_cap->input_color_standards = vpp_color_standards;
+   pipeline_cap->num_input_color_standards = ARRAY_SIZE(vpp_color_standards);
+   pipeline_cap->output_color_standards = vpp_color_standards;
+   pipeline_cap->num_output_color_standards = ARRAY_SIZE(vpp_color_standards);
 
    pipeline_cap->max_input_width = pscreen->get_video_param(pscreen, PIPE_VIDEO_PROFILE_UNKNOWN,
                                                             PIPE_VIDEO_ENTRYPOINT_PROCESSING,
@@ -1670,7 +1670,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
    desc->height = surf->templat.height;
    desc->num_objects = 0;
 
-   bool supports_contiguous_planes = screen->resource_get_info && surf->buffer->contiguous_planes;
+   bool supports_contiguous_planes = screen->resource_get_param && surf->buffer->contiguous_planes;
 
    for (p = 0; p < ARRAY_SIZE(desc->objects); p++) {
       struct winsys_handle whandle;
@@ -1689,7 +1689,7 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
       }
 
       /* If the driver stores all planes contiguously in memory, only one
-       * handle needs to be exported. resource_get_info is used to obtain
+       * handle needs to be exported. resource_get_param is used to obtain
        * pitch and offset for each layer. */
       if (!desc->num_objects || !supports_contiguous_planes) {
          memset(&whandle, 0, sizeof(whandle));
@@ -1715,7 +1715,19 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
          desc->layers[0].object_index[p] = desc->num_objects - 1;
 
          if (supports_contiguous_planes) {
-            screen->resource_get_info(screen, resource, &desc->layers[0].pitch[p], &desc->layers[0].offset[p]);
+            uint64_t value;
+            if (!screen->resource_get_param(screen, drv->pipe, resource, 0, 0, 0,
+                                            PIPE_RESOURCE_PARAM_STRIDE, 0, &value)) {
+               ret = VA_STATUS_ERROR_INVALID_SURFACE;
+               goto fail;
+            }
+            desc->layers[0].pitch[p] = value;
+            if (!screen->resource_get_param(screen, drv->pipe, resource, 0, 0, 0,
+                                            PIPE_RESOURCE_PARAM_OFFSET, 0, &value)) {
+               ret = VA_STATUS_ERROR_INVALID_SURFACE;
+               goto fail;
+            }
+            desc->layers[0].offset[p] = value;
          } else {
             desc->layers[0].pitch[p] = whandle.stride;
             desc->layers[0].offset[p] = whandle.offset;
@@ -1726,7 +1738,19 @@ vlVaExportSurfaceHandle(VADriverContextP ctx,
          desc->layers[p].object_index[0] = desc->num_objects - 1;
 
          if (supports_contiguous_planes) {
-            screen->resource_get_info(screen, resource, &desc->layers[p].pitch[0], &desc->layers[p].offset[0]);
+            uint64_t value;
+            if (!screen->resource_get_param(screen, drv->pipe, resource, 0, 0, 0,
+                                            PIPE_RESOURCE_PARAM_STRIDE, 0, &value)) {
+               ret = VA_STATUS_ERROR_INVALID_SURFACE;
+               goto fail;
+            }
+            desc->layers[p].pitch[0] = value;
+            if (!screen->resource_get_param(screen, drv->pipe, resource, 0, 0, 0,
+                                            PIPE_RESOURCE_PARAM_OFFSET, 0, &value)) {
+               ret = VA_STATUS_ERROR_INVALID_SURFACE;
+               goto fail;
+            }
+            desc->layers[p].offset[0] = value;
          } else {
             desc->layers[p].pitch[0] = whandle.stride;
             desc->layers[p].offset[0] = whandle.offset;

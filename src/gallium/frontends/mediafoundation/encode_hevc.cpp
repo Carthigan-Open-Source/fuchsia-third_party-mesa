@@ -67,7 +67,7 @@ ComputeCroppingRect( const UINT32 textureWidth,
             break;
          default:
          {
-            unreachable( "Unsupported chroma format idc" );
+            UNREACHABLE( "Unsupported chroma format idc" );
          }
          break;
       }
@@ -248,8 +248,6 @@ CDX12EncHMFT::PrepareForEncodeHelper( LPDX12EncodeContext pDX12EncodeContext, bo
 
    pPicInfo->requested_metadata = m_EncoderCapabilities.m_HWSupportedMetadataFlags;
 
-   pPicInfo->base.in_fence = m_pPipeFenceHandle;
-   pPicInfo->base.in_fence_value = m_CurrentSyncFenceValue;
    pPicInfo->base.input_format = pDX12EncodeContext->pPipeVideoBuffer->buffer_format;
    if( pDX12EncodeContext->bROI )
    {
@@ -474,7 +472,9 @@ CDX12EncHMFT::PrepareForEncodeHelper( LPDX12EncodeContext pDX12EncodeContext, bo
       {
          // Use current encoder slice config for when NOT doing an intra-refresh wave
          intra_refresh_slices_config non_ir_wave_slices_config = {};
-         CHECKBOOL_GOTO( m_EncoderCapabilities.m_uiHWSupportsIntraRefreshModes, MF_E_UNEXPECTED, done );
+         CHECKBOOL_GOTO( ( m_EncoderCapabilities.m_HWSupportsIntraRefreshModes != PIPE_VIDEO_ENC_INTRA_REFRESH_NONE ),
+                         MF_E_UNEXPECTED,
+                         done );
          non_ir_wave_slices_config.slice_mode = pPicInfo->slice_mode;
          non_ir_wave_slices_config.num_slice_descriptors = pPicInfo->num_slice_descriptors;
          memcpy( non_ir_wave_slices_config.slices_descriptors,
@@ -610,6 +610,10 @@ CDX12EncHMFT::PrepareForEncodeHelper( LPDX12EncodeContext pDX12EncodeContext, bo
       pPicInfo->rc[rate_ctrl_active_layer_index].app_requested_hrd_buffer = true;
       pPicInfo->rc[rate_ctrl_active_layer_index].vbv_buf_initial_size = m_uiBufferInLevel;
    }
+
+   // Spatial Quantization
+   pPicInfo->rc[rate_ctrl_active_layer_index].spatial_adaptive_quantization_strength =
+      m_bVideoEnableSpatialAdaptiveQuantization ? 1u : 0u;
 
    // Frame Rate
    pPicInfo->rc[rate_ctrl_active_layer_index].frame_rate_num = m_FrameRate.Numerator;
@@ -845,7 +849,7 @@ LevelToLumaPS( eAVEncH265VLevel level_idc )
          maxLumaPs = 35651584;
          break;
       default:
-         unreachable( "unexpected level_idc" );
+         UNREACHABLE( "unexpected level_idc" );
          break;
    }
    return maxLumaPs;

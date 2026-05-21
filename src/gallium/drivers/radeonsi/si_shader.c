@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "ac_nir.h"
 #include "ac_rtld.h"
+#include "ac_shader_util.h"
 #include "nir_builder.h"
 #include "nir_serialize.h"
 #include "nir_tcs_info.h"
@@ -115,7 +117,7 @@ unsigned si_shader_io_get_unique_index(unsigned semantic)
 
 unsigned si_get_max_workgroup_size(const struct si_shader *shader)
 {
-   gl_shader_stage stage = shader->is_gs_copy_shader ?
+   mesa_shader_stage stage = shader->is_gs_copy_shader ?
       MESA_SHADER_VERTEX : shader->selector->stage;
 
    assert(shader->wave_size);
@@ -157,12 +159,6 @@ unsigned si_get_max_workgroup_size(const struct si_shader *shader)
                                   (uint32_t)local_size[2];
    assert(max_work_group_size);
    return max_work_group_size;
-}
-
-static unsigned get_lds_granularity(struct si_screen *screen, gl_shader_stage stage)
-{
-   return screen->info.gfx_level >= GFX11 && stage == MESA_SHADER_FRAGMENT ? 1024 :
-          screen->info.gfx_level >= GFX7 ? 512 : 256;
 }
 
 static bool si_shader_binary_open(struct si_screen *screen, struct si_shader *shader,
@@ -323,7 +319,7 @@ static void *pre_upload_binary(struct si_screen *sscreen, struct si_shader *shad
       *upload_ctx = si_get_aux_context(&sscreen->aux_context.shader_upload);
 
       void *ret;
-      u_upload_alloc((*upload_ctx)->b.stream_uploader, 0, binary_size, 256,
+      u_upload_alloc_ref((*upload_ctx)->b.stream_uploader, 0, binary_size, 256,
                      staging_offset, staging, &ret);
       if (!ret)
          si_put_aux_context_flush(&sscreen->aux_context.shader_upload);
@@ -420,12 +416,13 @@ static int upload_binary_elf(struct si_screen *sscreen, struct si_shader *shader
    return size;
 }
 
-static void calculate_needed_lds_size(struct si_screen *sscreen, struct si_shader *shader)
+unsigned si_calculate_needed_lds_size(enum amd_gfx_level gfx_level, struct si_shader *shader)
 {
-   gl_shader_stage stage =
+   mesa_shader_stage stage =
       shader->is_gs_copy_shader ? MESA_SHADER_VERTEX : shader->selector->stage;
+   unsigned lds_size = 0;
 
-   if (sscreen->info.gfx_level >= GFX9 && stage <= MESA_SHADER_GEOMETRY &&
+   if (gfx_level >= GFX9 && stage <= MESA_SHADER_GEOMETRY &&
        (stage == MESA_SHADER_GEOMETRY || shader->key.ge.as_ngg)) {
       unsigned size_in_dw = shader->key.ge.as_ngg ? shader->ngg.info.esgs_lds_size
                                                   : shader->gs_info.esgs_lds_size;
@@ -433,18 +430,16 @@ static void calculate_needed_lds_size(struct si_screen *sscreen, struct si_shade
       if (stage == MESA_SHADER_GEOMETRY && shader->key.ge.as_ngg)
          size_in_dw += shader->ngg.info.ngg_out_lds_size;
 
-      shader->config.lds_size =
-         DIV_ROUND_UP(size_in_dw * 4, get_lds_granularity(sscreen, stage));
+      lds_size = size_in_dw * 4;
    }
 
    if (stage == MESA_SHADER_COMPUTE) {
-      shader->config.lds_size = DIV_ROUND_UP(shader->selector->info.base.shared_size,
-                                             sscreen->info.lds_encode_granularity);
+      lds_size = shader->selector->info.base.shared_size;
    }
 
    /* Check that the LDS size is within hw limits. */
-   assert(shader->config.lds_size * get_lds_granularity(sscreen, stage) <=
-          (sscreen->info.gfx_level == GFX6 ? 32 : 64) * 1024);
+   assert(lds_size <= shader->selector->screen->info.lds_size_per_workgroup);
+   return lds_size;
 }
 
 static int upload_binary_raw(struct si_screen *sscreen, struct si_shader *shader,
@@ -517,7 +512,8 @@ int si_shader_binary_upload_at(struct si_screen *sscreen, struct si_shader *shad
       r = upload_binary_raw(sscreen, shader, scratch_va, dma_upload, bo_offset);
    }
 
-   calculate_needed_lds_size(sscreen, shader);
+   shader->config.lds_size = si_calculate_needed_lds_size(sscreen->info.gfx_level, shader);
+
    return r;
 }
 
@@ -564,7 +560,7 @@ static void print_disassembly(const char *disasm, size_t nbytes,
 
 static void si_shader_dump_disassembly(struct si_screen *screen,
                                        const struct si_shader_binary *binary,
-                                       gl_shader_stage stage, unsigned wave_size,
+                                       mesa_shader_stage stage, unsigned wave_size,
                                        struct util_debug_callback *debug, const char *name,
                                        FILE *file)
 {
@@ -603,7 +599,7 @@ static void si_calculate_max_simd_waves(struct si_shader *shader)
 {
    struct si_screen *sscreen = shader->selector->screen;
    struct ac_shader_config *conf = &shader->config;
-   unsigned lds_increment = get_lds_granularity(sscreen, shader->selector->stage);
+   unsigned lds_increment = ac_shader_get_lds_alloc_granularity(sscreen->info.gfx_level);
    unsigned lds_per_wave = 0;
    unsigned max_simd_waves;
 
@@ -622,13 +618,12 @@ static void si_calculate_max_simd_waves(struct si_shader *shader)
        * Other stages don't know the size at compile time or don't
        * allocate LDS per wave, but instead they do it per thread group.
        */
-      lds_per_wave = conf->lds_size * lds_increment +
+      lds_per_wave = align(conf->lds_size, lds_increment) +
                      align(shader->info.num_ps_inputs * 48, lds_increment);
       break;
    case MESA_SHADER_COMPUTE: {
          unsigned max_workgroup_size = si_get_max_workgroup_size(shader);
-         lds_per_wave = (conf->lds_size * lds_increment) /
-                        DIV_ROUND_UP(max_workgroup_size, shader->wave_size);
+         lds_per_wave = align(conf->lds_size, lds_increment) / DIV_ROUND_UP(max_workgroup_size, shader->wave_size);
       }
       break;
    default:;
@@ -661,7 +656,7 @@ static void si_calculate_max_simd_waves(struct si_shader *shader)
       max_simd_waves = MIN2(max_simd_waves, max_vgprs / num_vgprs);
    }
 
-   unsigned max_lds_per_simd = sscreen->info.lds_size_per_workgroup / 4;
+   unsigned max_lds_per_simd = sscreen->info.lds_size_per_workgroup / sscreen->info.num_simd_per_compute_unit;
    if (lds_per_wave)
       max_simd_waves = MIN2(max_simd_waves, max_lds_per_simd / lds_per_wave);
 
@@ -703,7 +698,7 @@ void si_shader_dump_stats_for_shader_db(struct si_screen *screen, struct si_shad
                shader->selector->stage == MESA_SHADER_TESS_EVAL)
          num_vs_outputs = shader->info.nr_param_exports;
       else
-         unreachable("invalid shader key");
+         UNREACHABLE("invalid shader key");
    } else if (shader->selector->stage == MESA_SHADER_FRAGMENT) {
       num_ps_outputs = util_bitcount(shader->selector->info.colors_written) +
                        (shader->info.writes_z ||
@@ -718,7 +713,8 @@ void si_shader_dump_stats_for_shader_db(struct si_screen *screen, struct si_shad
                       "HSPatchOuts: %u ESOutputs: %u GSOutputs: %u VSOutputs: %u PSOutputs: %u "
                       "InlineUniforms: %u DivergentLoop: %u (%s, W%u)",
                       conf->num_sgprs, conf->num_vgprs, si_get_shader_binary_size(screen, shader),
-                      conf->lds_size, conf->scratch_bytes_per_wave, shader->info.max_simd_waves,
+                      ALIGN(conf->lds_size, ac_shader_get_lds_alloc_granularity(screen->info.gfx_level)),
+                      conf->scratch_bytes_per_wave, shader->info.max_simd_waves,
                       conf->spilled_sgprs, conf->spilled_vgprs, shader->info.private_mem_vgprs,
                       num_ls_outputs, num_hs_outputs,
                       shader->selector->info.tess_io_info.highest_remapped_vram_patch_output,
@@ -728,7 +724,7 @@ void si_shader_dump_stats_for_shader_db(struct si_screen *screen, struct si_shad
                       stages[shader->selector->stage], shader->wave_size);
 }
 
-bool si_can_dump_shader(struct si_screen *sscreen, gl_shader_stage stage,
+bool si_can_dump_shader(struct si_screen *sscreen, mesa_shader_stage stage,
                         enum si_shader_dump_type dump_type)
 {
    static uint64_t filter[] = {
@@ -776,8 +772,7 @@ static void si_shader_dump_stats(struct si_screen *sscreen, struct si_shader *sh
            "********************\n\n\n",
            conf->num_sgprs, conf->num_vgprs, conf->spilled_sgprs, conf->spilled_vgprs,
            shader->info.private_mem_vgprs, si_get_shader_binary_size(sscreen, shader),
-           conf->lds_size * get_lds_granularity(sscreen, shader->selector->stage),
-           conf->scratch_bytes_per_wave, shader->info.max_simd_waves);
+           conf->lds_size, conf->scratch_bytes_per_wave, shader->info.max_simd_waves);
 }
 
 const char *si_get_shader_name(const struct si_shader *shader)
@@ -818,7 +813,7 @@ const char *si_get_shader_name(const struct si_shader *shader)
 void si_shader_dump(struct si_screen *sscreen, struct si_shader *shader,
                     struct util_debug_callback *debug, FILE *file, bool check_debug_option)
 {
-   gl_shader_stage stage = shader->selector->stage;
+   mesa_shader_stage stage = shader->selector->stage;
 
    if (!check_debug_option || si_can_dump_shader(sscreen, stage, SI_DUMP_SHADER_KEY))
       si_dump_shader_key(shader, file);
@@ -878,7 +873,7 @@ static void si_dump_shader_key_vs(const union si_shader_key *key, FILE *f)
 static void si_dump_shader_key(const struct si_shader *shader, FILE *f)
 {
    const union si_shader_key *key = &shader->key;
-   gl_shader_stage stage = shader->selector->stage;
+   mesa_shader_stage stage = shader->selector->stage;
 
    fprintf(f, "SHADER KEY\n");
    fprintf(f, "  source_blake3 = {");
@@ -1192,7 +1187,7 @@ static void si_lower_ngg(struct si_shader *shader, nir_shader *nir,
 struct nir_shader *si_deserialize_shader(struct si_shader_selector *sel)
 {
    struct pipe_screen *screen = &sel->screen->b;
-   const void *options = screen->get_compiler_options(screen, sel->stage);
+   const void *options = screen->nir_options[sel->stage];
 
    struct blob_reader blob_reader;
    blob_reader_init(&blob_reader, sel->nir_binary, sel->nir_size);
@@ -1295,7 +1290,7 @@ static void si_assign_param_offsets(nir_shader *nir, struct si_shader *shader,
 
 bool si_should_clear_lds(struct si_screen *sscreen, const struct nir_shader *shader)
 {
-   return gl_shader_stage_is_compute(shader->info.stage) &&
+   return mesa_shader_stage_is_compute(shader->info.stage) &&
       shader->info.shared_size > 0 && sscreen->options.clear_lds;
 }
 
@@ -1623,10 +1618,9 @@ static void run_late_optimization_and_lowering_passes(struct si_nir_shader_ctx *
       NIR_PASS(_, nir, nir_clear_shared_memory, shared_size, chunk_size);
    }
 
-   nir_divergence_analysis(nir); /* required by ac_nir_flag_smem_for_loads */
    /* This is required by ac_nir_scalarize_overfetching_loads_callback. */
    NIR_PASS(progress, nir, ac_nir_flag_smem_for_loads, sel->screen->info.gfx_level,
-            !sel->info.base.use_aco_amd, false);
+            !sel->info.base.use_aco_amd);
    /* Scalarize overfetching loads, so that we don't load more components than necessary.
     * Adjacent loads will be re-vectorized with a conservative overfetching limit.
     */
@@ -1667,9 +1661,6 @@ static void run_late_optimization_and_lowering_passes(struct si_nir_shader_ctx *
    NIR_PASS(progress, nir, ac_nir_lower_mem_access_bit_sizes,
             sel->screen->info.gfx_level, !nir->info.use_aco_amd);
 
-   if (nir->info.stage == MESA_SHADER_KERNEL)
-      NIR_PASS(progress, nir, ac_nir_lower_global_access);
-
    if (ac_nir_might_lower_bit_size(nir)) {
       if (sel->screen->info.gfx_level >= GFX8)
          nir_divergence_analysis(nir);
@@ -1684,8 +1675,11 @@ static void run_late_optimization_and_lowering_passes(struct si_nir_shader_ctx *
    if (nir->info.use_aco_amd)
       progress |= ac_nir_optimize_uniform_atomics(nir);
 
-   NIR_PASS(progress, nir, nir_lower_int64);
    NIR_PASS(progress, nir, si_nir_lower_abi, shader, &ctx->args);
+   /* Global access lowering must be called after lowering ABI which emits regular load_global intrinsics. */
+   NIR_PASS(progress, nir, ac_nir_lower_global_access);
+   NIR_PASS(progress, nir, nir_lower_int64);
+
    NIR_PASS(progress, nir, ac_nir_lower_intrinsics_to_args, sel->screen->info.gfx_level,
             sel->screen->info.has_ls_vgpr_init_bug,
             si_select_hw_stage(nir->info.stage, key, sel->screen->info.gfx_level),
@@ -1704,10 +1698,13 @@ static void run_late_optimization_and_lowering_passes(struct si_nir_shader_ctx *
       progress = false;
    }
 
-   static const nir_opt_offsets_options offset_options = {
+   const nir_opt_offsets_options offset_options = {
       .uniform_max = 0,
       .buffer_max = ~0,
-      .shared_max = ~0,
+      .shared_max = UINT16_MAX,
+      .shared_atomic_max = UINT16_MAX,
+      .allow_offset_wrap_cb = ac_nir_allow_offset_wrap_cb,
+      .cb_data = &sel->screen->info.gfx_level,
    };
    NIR_PASS(_, nir, nir_opt_offsets, &offset_options);
 
@@ -1730,7 +1727,7 @@ static void run_late_optimization_and_lowering_passes(struct si_nir_shader_ctx *
    /* This helps LLVM form VMEM clauses and thus get more GPU cache hits.
     * 200 is tuned for Viewperf. It should be done last.
     */
-   NIR_PASS(_, nir, nir_group_loads, nir_group_same_resource_only, 200);
+   NIR_PASS(_, nir, nir_opt_group_loads, nir_group_same_resource_only, 200);
 }
 
 static void get_input_nir(struct si_shader *shader, struct si_nir_shader_ctx *ctx)
@@ -1846,6 +1843,8 @@ si_nir_generate_gs_copy_shader(struct si_screen *sscreen,
    shader->info.culldist_mask = gs_shader->info.culldist_mask;
 
    nir_shader *nir = gs_copy_shader;
+   nir->info.use_aco_amd = gs_nir->info.use_aco_amd;
+
    struct si_linked_shaders linked;
    memset(&linked, 0, sizeof(linked));
    linked.consumer.nir = nir;
@@ -1856,6 +1855,9 @@ si_nir_generate_gs_copy_shader(struct si_screen *sscreen,
    NIR_PASS(_, nir, ac_nir_lower_intrinsics_to_args, sscreen->info.gfx_level,
             sscreen->info.has_ls_vgpr_init_bug, AC_HW_VERTEX_SHADER, 64, 64,
             &linked.consumer.args.ac);
+
+   NIR_PASS(_, nir, ac_nir_lower_global_access);
+   NIR_PASS(_, nir, nir_lower_int64);
 
    si_nir_opts(gs_selector->screen, nir, false);
 
@@ -2019,7 +2021,7 @@ bool si_compile_shader(struct si_screen *sscreen, struct ac_llvm_compiler *compi
    }
 
    /* Validate SGPR and VGPR usage for compute to detect compiler bugs. */
-   if (gl_shader_stage_is_compute(nir->info.stage)) {
+   if (mesa_shader_stage_is_compute(nir->info.stage)) {
       unsigned max_vgprs =
          sscreen->info.num_physical_wave64_vgprs_per_simd * (shader->wave_size == 32 ? 2 : 1);
       unsigned max_sgprs = sscreen->info.num_physical_sgprs_per_simd;
@@ -2101,7 +2103,7 @@ out:
  */
 static struct si_shader_part *
 si_get_shader_part(struct si_screen *sscreen, struct si_shader_part **list,
-                   gl_shader_stage stage, bool prolog, union si_shader_part_key *key,
+                   mesa_shader_stage stage, bool prolog, union si_shader_part_key *key,
                    struct ac_llvm_compiler *compiler, struct util_debug_callback *debug,
                    const char *name)
 {
@@ -2397,7 +2399,7 @@ void si_multiwave_lds_size_workaround(struct si_screen *sscreen, unsigned *lds_s
     *   It applies to workgroup sizes of more than one wavefront.
     */
    if (sscreen->info.family == CHIP_BONAIRE || sscreen->info.family == CHIP_KABINI)
-      *lds_size = MAX2(*lds_size, 8);
+      *lds_size = MAX2(*lds_size, 8 * ac_shader_get_lds_alloc_granularity(sscreen->info.gfx_level));
 }
 
 static void si_fix_resource_usage(struct si_screen *sscreen, struct si_shader *shader)

@@ -21,16 +21,28 @@ struct nv_push {
 
    /* The value in the last method header, used to avoid read-back */
    uint32_t last_hdr_dw;
+
+#ifndef NDEBUG
+   /* A mask of valid subchannels */
+   uint8_t subc_mask;
+#endif
 };
 
+#define SUBC_MASK_ALL 0xff
+
 static inline void
-nv_push_init(struct nv_push *push, uint32_t *start, size_t dw_count)
+nv_push_init(struct nv_push *push, uint32_t *start,
+             size_t dw_count, uint8_t subc_mask)
 {
    push->start = start;
    push->end = start;
    push->limit = start + dw_count;
    push->last_hdr = NULL;
    push->last_hdr_dw = 0;
+
+#ifndef NDEBUG
+   push->subc_mask = subc_mask;
+#endif
 }
 
 static inline size_t
@@ -48,7 +60,7 @@ static inline void nv_push_validate(struct nv_push *push) { }
 #endif
 
 void vk_push_print(FILE *fp, const struct nv_push *push,
-                   const struct nv_device_info *devinfo);
+                   const struct nv_device_info *devinfo) ATTRIBUTE_COLD;
 
 #define SUBC_NV9097 0
 #define SUBC_NVA097 0
@@ -69,6 +81,7 @@ void vk_push_print(FILE *fp, const struct nv_push *push,
 #define SUBC_NVC0C0 1
 #define SUBC_NVC3C0 1
 #define SUBC_NVC6C0 1
+#define SUBC_NVC7C0 1
 
 #define SUBC_NV9039 2
 
@@ -76,6 +89,15 @@ void vk_push_print(FILE *fp, const struct nv_push *push,
 
 #define SUBC_NV90B5 4
 #define SUBC_NVC1B5 4
+
+/* video decode will get push on sub channel 4 */
+#define SUBC_NVC5B0 4
+
+static inline uint8_t
+NVC0_FIFO_SUBC_FROM_PKHDR(uint32_t hdr)
+{
+   return (hdr >> 13) & BITFIELD_MASK(3);
+}
 
 static inline uint32_t
 NVC0_FIFO_PKHDR_SQ(int subc, int mthd, unsigned size)
@@ -101,6 +123,9 @@ static inline void
 __push_hdr(struct nv_push *push, uint32_t hdr)
 {
    __push_verify(push);
+
+   ASSERTED const uint32_t subc = NVC0_FIFO_SUBC_FROM_PKHDR(hdr);
+   assert(push->subc_mask & BITFIELD_BIT(subc));
 
    *push->end = hdr;
    push->last_hdr_dw = hdr;

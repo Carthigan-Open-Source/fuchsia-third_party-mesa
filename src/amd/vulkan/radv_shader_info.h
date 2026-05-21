@@ -80,6 +80,7 @@ struct gfx10_ngg_info {
 
 struct radv_shader_info {
    uint64_t inline_push_constant_mask;
+   uint32_t push_constant_size;
    bool can_inline_all_push_constants;
    bool loads_push_constants;
    bool loads_dynamic_offsets;
@@ -88,7 +89,6 @@ struct radv_shader_info {
    bool uses_invocation_id;
    bool uses_prim_id;
    uint8_t wave_size;
-   uint8_t ballot_bit_size;
    struct radv_userdata_locations user_sgprs_locs;
    bool is_ngg;
    bool is_ngg_passthrough;
@@ -103,16 +103,16 @@ struct radv_shader_info {
    struct radv_vs_output_info outinfo;
    unsigned workgroup_size;
    bool force_vrs_per_vertex;
-   gl_shader_stage stage;
-   gl_shader_stage next_stage;
+   mesa_shader_stage stage;
+   mesa_shader_stage next_stage;
    enum radv_shader_type type;
    uint32_t user_data_0;
    bool inputs_linked;
    bool outputs_linked;
    bool merged_shader_compiled_separately; /* GFX9+ */
-   bool force_indirect_desc_sets;
+   bool force_indirect_descriptors;
    uint64_t gs_inputs_read;  /* Mask of GS inputs read (only used by linked ES) */
-   unsigned nir_shared_size; /* Only used by LLVM. */
+   unsigned nir_shared_size;
 
    struct {
       uint8_t output_usage_mask[VARYING_SLOT_VAR31 + 1];
@@ -224,7 +224,6 @@ struct radv_shader_info {
       bool uses_local_invocation_idx;
       unsigned block_size[3];
 
-      bool uses_rt;
       bool uses_full_subgroups;
       bool linear_taskmesh_dispatch;
       bool has_query; /* Task shader only */
@@ -238,7 +237,7 @@ struct radv_shader_info {
       uint64_t tes_inputs_read;
       uint64_t tes_patch_inputs_read;
       unsigned tcs_vertices_out;
-      uint32_t num_lds_blocks;
+      uint32_t lds_size;         /* in bytes */
       uint8_t num_linked_inputs; /* Number of reserved per-vertex input slots in LDS. */
       bool tes_reads_tess_factors : 1;
    } tcs;
@@ -319,7 +318,7 @@ struct radv_shader_info {
    } regs;
 };
 
-void radv_nir_shader_info_init(gl_shader_stage stage, gl_shader_stage next_stage, struct radv_shader_info *info);
+void radv_nir_shader_info_init(mesa_shader_stage stage, mesa_shader_stage next_stage, struct radv_shader_info *info);
 
 void radv_nir_shader_info_pass(struct radv_device *device, const struct nir_shader *nir,
                                const struct radv_shader_layout *layout, const struct radv_shader_stage_key *stage_key,
@@ -327,7 +326,7 @@ void radv_nir_shader_info_pass(struct radv_device *device, const struct nir_shad
                                const enum radv_pipeline_type pipeline_type, bool consider_force_vrs,
                                struct radv_shader_info *info);
 
-void radv_get_legacy_gs_info(const struct radv_device *device, struct radv_shader_info *gs_info);
+void radv_get_legacy_gs_info(const struct radv_device *device, struct radv_shader_info *es_info, struct radv_shader_info *gs_info);
 
 void gfx10_get_ngg_info(const struct radv_device *device, struct radv_shader_info *es_info,
                         struct radv_shader_info *gs_info, struct gfx10_ngg_info *out);

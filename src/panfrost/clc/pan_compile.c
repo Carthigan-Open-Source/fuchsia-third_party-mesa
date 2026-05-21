@@ -27,6 +27,7 @@
 #include "panfrost/util/pan_ir.h"
 #include "util/macros.h"
 #include "util/u_dynarray.h"
+#include "util/u_printf.h"
 #include <sys/mman.h>
 
 static const struct spirv_to_nir_options spirv_options = {
@@ -100,6 +101,12 @@ compile(void *memctx, const uint32_t *spirv, size_t spirv_size, unsigned arch)
    nir_shader *nir =
       spirv_to_nir(spirv, spirv_size / 4, NULL, 0, MESA_SHADER_KERNEL,
                    "library", &spirv_options, nir_options);
+   /* Workgroup size may be different between different entrypoints, so we
+    * mark it as variable to prevent it from being lowered to a constant while
+    * we are still processing all entrypoints together. This is tempoary,
+    * nir_precompiled_build_variant will set the fixed workgroup size for each
+    * entrypoint and set workgroup_size_variable back to false. */
+   nir->info.workgroup_size_variable = true;
    nir_validate_shader(nir, "after spirv_to_nir");
    nir_validate_ssa_dominance(nir, "after spirv_to_nir");
    ralloc_steal(memctx, nir);
@@ -285,6 +292,13 @@ main(int argc, const char **argv)
    }
 
    off_t spirv_len = lseek(fd, 0, SEEK_END);
+   if (spirv_len < 0) {
+      fprintf(stderr, "Failed to lseek to the end of the file: errno=%d, %s\n",
+              errno, strerror(errno));
+      close(fd);
+      goto input_spirv_open_failed;
+   }
+
    const void *spirv_map = mmap(NULL, spirv_len, PROT_READ, MAP_PRIVATE, fd, 0);
    close(fd);
 
@@ -307,6 +321,7 @@ main(int argc, const char **argv)
    }
 
    glsl_type_singleton_init_or_ref();
+   u_printf_singleton_init_or_ref();
 
    /* POSIX basename can modify the content of the path */
    char *tmp_out_h_path = strdup(output_h_path);
@@ -341,6 +356,7 @@ main(int argc, const char **argv)
 
          struct pan_compile_inputs inputs = {
             .gpu_id = gpu_prod_id << 16,
+            .gpu_variant = 0,
          };
 
          nir_link_shader_functions(s, nir);
@@ -410,6 +426,9 @@ main(int argc, const char **argv)
          } while (progress);
 
          pan_shader_preprocess(s, inputs.gpu_id);
+         pan_shader_lower_texture_early(s, inputs.gpu_id);
+         pan_shader_lower_texture(s, inputs.gpu_id);
+         pan_shader_postprocess(s, inputs.gpu_id);
 
          NIR_PASS(_, s, nir_opt_deref);
          NIR_PASS(_, s, nir_lower_vars_to_ssa);
@@ -450,6 +469,7 @@ main(int argc, const char **argv)
    nir_precomp_print_binary_map(fp_c, nir, library_name, target_name,
                                 remap_variant);
 
+   u_printf_singleton_decref();
    glsl_type_singleton_decref();
    fclose(fp_c);
    fclose(fp_h);
@@ -458,6 +478,7 @@ main(int argc, const char **argv)
    return 0;
 
 invalid_precomp:
+   u_printf_singleton_decref();
    glsl_type_singleton_decref();
 fp_c_open_failed:
    fclose(fp_h);

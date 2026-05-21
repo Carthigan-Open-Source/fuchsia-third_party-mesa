@@ -171,6 +171,8 @@ static struct etna_format formats[PIPE_FORMAT_COUNT] = {
    _T(X8Z24_UNORM,       D24X8, NONE),
    _T(S8_UINT_Z24_UNORM, D24X8, NONE),
 
+   _T(S8X24_UINT, EXT_D24S8 | EXT_FORMAT, NONE),
+
    _T(R9G9B9E5_FLOAT,  E5B9G9R9,                    NONE),
    _T(R11G11B10_FLOAT, EXT_B10G11R11F | EXT_FORMAT, B10G11R11F),
 
@@ -214,11 +216,11 @@ static struct etna_format formats[PIPE_FORMAT_COUNT] = {
    /* 128-bit */
    V_(R32G32B32A32_UNORM,   UNSIGNED_INT, NONE),
    V_(R32G32B32A32_SNORM,   INT,          NONE),
-   V_(R32G32B32A32_UINT,    FLOAT,        NONE),
-   V_(R32G32B32A32_SINT,    FLOAT,        NONE),
+   VT(R32G32B32A32_UINT,    INT,          EXT_G32R32I | EXT_FORMAT, G32R32F), /* emulated format */
+   VT(R32G32B32A32_SINT,    INT,          EXT_G32R32I | EXT_FORMAT, G32R32F), /* emulated format */
    V_(R32G32B32A32_USCALED, UNSIGNED_INT, NONE),
    V_(R32G32B32A32_SSCALED, INT,          NONE),
-   V_(R32G32B32A32_FLOAT,   FLOAT,        NONE),
+   VT(R32G32B32A32_FLOAT,   FLOAT,        EXT_G32R32F | EXT_FORMAT, G32R32F), /* emulated format */
    V_(R32G32B32A32_FIXED,   FIXED,        NONE),
 
    /* compressed */

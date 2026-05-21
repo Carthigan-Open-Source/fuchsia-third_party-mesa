@@ -151,7 +151,7 @@ lp_nir_instr_src_divergent(nir_instr *instr, uint32_t src_index)
    case nir_instr_type_call:
       return true;
    default:
-      unreachable("Unhandled instruction type");
+      UNREACHABLE("Unhandled instruction type");
    }
 }
 
@@ -2882,7 +2882,7 @@ get_src_index(nir_src *src)
       return ((uintptr_t)src - (uintptr_t)&call->params[0]) / sizeof(nir_src);
    }
    default:
-      unreachable("Unhandled instruction type");
+      UNREACHABLE("Unhandled instruction type");
    }
 }
 
@@ -2920,7 +2920,7 @@ get_instr_src_vec(struct lp_build_nir_soa_context *bld, nir_instr *instr, uint32
       break;
    }
    default:
-      unreachable("Unhandled instruction type");
+      UNREACHABLE("Unhandled instruction type");
    }
 
    bool divergent = lp_nir_instr_src_divergent(instr, src_index);
@@ -3163,7 +3163,7 @@ do_int_divide(struct lp_build_nir_soa_context *bld,
 
 static LLVMValueRef
 do_int_mod(struct lp_build_nir_soa_context *bld,
-           bool is_unsigned, unsigned src_bit_size,
+           bool is_unsigned, bool use_src2_sign, unsigned src_bit_size,
            LLVMValueRef src, LLVMValueRef src2)
 {
    struct gallivm_state *gallivm = bld->base.gallivm;
@@ -3180,8 +3180,18 @@ do_int_mod(struct lp_build_nir_soa_context *bld,
       divisor = get_signed_divisor(gallivm, int_bld, mask_bld,
                                    src_bit_size, src, divisor);
    }
-   LLVMValueRef result = lp_build_mod(int_bld, src, divisor);
-   return LLVMBuildOr(builder, div_mask, result, "");
+   LLVMValueRef rem = lp_build_mod(int_bld, src, divisor);
+   rem = LLVMBuildOr(builder, div_mask, rem, "");
+
+   if (use_src2_sign) {
+      LLVMValueRef add_src2 = LLVMBuildICmp(builder, LLVMIntNE, rem, int_bld->zero, "");
+      LLVMValueRef signs_different = LLVMBuildXor(builder, LLVMBuildICmp(builder, LLVMIntSLT, src, int_bld->zero, ""),
+                                                  LLVMBuildICmp(builder, LLVMIntSLT, src2, int_bld->zero, ""), "");
+      add_src2 = LLVMBuildAnd(builder, add_src2, signs_different, "");
+      rem = LLVMBuildSelect(builder, add_src2, LLVMBuildAdd(builder, rem, src2, ""), rem, "");
+   }
+
+   return rem;
 }
 
 static LLVMValueRef
@@ -3192,7 +3202,7 @@ do_alu_action(struct lp_build_nir_soa_context *bld,
 {
    struct gallivm_state *gallivm = bld->base.gallivm;
    LLVMBuilderRef builder = gallivm->builder;
-   LLVMValueRef result;
+   LLVMValueRef result = NULL;
 
    struct lp_build_context *float_bld = get_flt_bld(bld, src_bit_size[0], instr->def.divergent);
    struct lp_build_context *int_bld = get_int_bld(bld, false, src_bit_size[0], instr->def.divergent);
@@ -3243,12 +3253,37 @@ do_alu_action(struct lp_build_nir_soa_context *bld,
    case nir_op_f2f16:
    case nir_op_f2f32:
    case nir_op_f2f64:
+      /*
+       * FIXME: for f2f16 we can get here even without lp_has_fp16(), despite
+       * not announcing f16 capability. Should not happen from GL side (glsl has
+       * lowering pass for f16 pack/unpack functions if not supported) however
+       * from Vulkan side things like quantizeToF16, unpack2x16float use this.
+       * Need to fix up the llvm type in this case at least, although on some
+       * platforms this will still crash if the llvm backend doesn't handle half
+       * type on its own (but works on x86 even without f16c).
+       * Alternatively could use lp_build_half_to_float/float_to_half() but need
+       * to modify to handle rounding differently (need RNE instead of RTZ here).
+       * Ideally would be able to just use llvm half type consistently for f16,
+       * but not all backends are ready for that.
+       */
       if (src_bit_size[0] > instr->def.bit_size) {
-         result = LLVMBuildFPTrunc(builder, src[0],
-                                 dst_float_bld->vec_type, "");
+         LLVMTypeRef llvm_dst_type = dst_float_bld->vec_type;
+         if (instr->def.bit_size == 16 && !lp_has_fp16()) {
+            llvm_dst_type = LLVMHalfTypeInContext(gallivm->context);
+            if (dst_float_bld->type.length != 1)
+               llvm_dst_type = LLVMVectorType(llvm_dst_type, dst_float_bld->type.length);
+         }
+         result = LLVMBuildFPTrunc(builder, src[0], llvm_dst_type, "");
+         /* don't need a bit cast for f16, caller already has one */
       } else {
-         result = LLVMBuildFPExt(builder, src[0],
-                                 dst_float_bld->vec_type, "");
+         LLVMValueRef src0 = src[0];
+         if (src_bit_size[0] == 16 && !lp_has_fp16()) {
+            LLVMTypeRef llvm_src_type = LLVMHalfTypeInContext(gallivm->context);
+            if (dst_float_bld->type.length != 1)
+               llvm_src_type = LLVMVectorType(llvm_src_type, dst_float_bld->type.length);
+            src0 = LLVMBuildBitCast(builder, src0, llvm_src_type, "");
+         }
+         result = LLVMBuildFPExt(builder, src0, dst_float_bld->vec_type, "");
       }
       break;
    case nir_op_f2i8:
@@ -3322,7 +3357,7 @@ do_alu_action(struct lp_build_nir_soa_context *bld,
       break;
    }
    case nir_op_fisfinite32:
-      unreachable("Should have been lowered in nir_opt_algebraic_late.");
+      UNREACHABLE("Should have been lowered in nir_opt_algebraic_late.");
    case nir_op_flog2:
       result = lp_build_log2_safe(float_bld, src[0]);
       break;
@@ -3334,11 +3369,13 @@ do_alu_action(struct lp_build_nir_soa_context *bld,
       /* If one of the sources is known to be a number (i.e., not NaN), then
        * better code can be generated by passing that information along.
        */
-      if (is_a_number(bld->range_ht, instr, 1,
+      nir_search_state search;
+      search.range_ht = bld->range_ht;
+      if (is_a_number(&search, instr, 1,
                       0 /* unused num_components */,
                       NULL /* unused swizzle */)) {
          minmax_nan = GALLIVM_NAN_RETURN_OTHER_SECOND_NONNAN;
-      } else if (is_a_number(bld->range_ht, instr, 0,
+      } else if (is_a_number(&search, instr, 0,
                              0 /* unused num_components */,
                              NULL /* unused swizzle */)) {
          first = 1;
@@ -3466,7 +3503,7 @@ do_alu_action(struct lp_build_nir_soa_context *bld,
       break;
    case nir_op_imod:
    case nir_op_irem:
-      result = do_int_mod(bld, false, src_bit_size[0], src[0], src[1]);
+      result = do_int_mod(bld, false, instr->op == nir_op_imod, src_bit_size[0], src[0], src[1]);
       break;
    case nir_op_ishl: {
       if (src_bit_size[0] == 64)
@@ -3565,7 +3602,7 @@ do_alu_action(struct lp_build_nir_soa_context *bld,
       result = lp_build_min(uint_bld, src[0], src[1]);
       break;
    case nir_op_umod:
-      result = do_int_mod(bld, true, src_bit_size[0], src[0], src[1]);
+      result = do_int_mod(bld, true, false, src_bit_size[0], src[0], src[1]);
       break;
    case nir_op_umul_high: {
       LLVMValueRef hi_bits;
@@ -3775,7 +3812,7 @@ get_deref_offset(struct lp_build_nir_soa_context *bld, nir_deref_instr *instr,
                offset = array_off;
          }
       } else
-         unreachable("Uhandled deref type in get_deref_instr_offset");
+         UNREACHABLE("Uhandled deref type in get_deref_instr_offset");
    }
 
 out:
@@ -3972,7 +4009,7 @@ visit_load_var(struct lp_build_nir_soa_context *bld,
                nir_intrinsic_instr *instr,
                LLVMValueRef result[NIR_MAX_VEC_COMPONENTS])
 {
-   nir_deref_instr *deref = nir_instr_as_deref(instr->src[0].ssa->parent_instr);
+   nir_deref_instr *deref = nir_def_as_deref(instr->src[0].ssa);
    nir_variable *var = nir_deref_instr_get_variable(deref);
    assert(util_bitcount(deref->modes) == 1);
    nir_variable_mode mode = deref->modes;
@@ -4020,7 +4057,7 @@ static void
 visit_store_var(struct lp_build_nir_soa_context *bld,
                 nir_intrinsic_instr *instr)
 {
-   nir_deref_instr *deref = nir_instr_as_deref(instr->src[0].ssa->parent_instr);
+   nir_deref_instr *deref = nir_def_as_deref(instr->src[0].ssa);
    nir_variable *var = nir_deref_instr_get_variable(deref);
    assert(util_bitcount(deref->modes) == 1);
    nir_variable_mode mode = deref->modes;
@@ -4251,9 +4288,15 @@ visit_load_image(struct lp_build_nir_soa_context *bld,
 {
    LLVMValueRef coords[NIR_MAX_VEC_COMPONENTS] = { NULL };
    get_src_vec(bld, 1, coords);
+   for (uint32_t i = nir_image_intrinsic_coord_components(instr); i < 4; i++)
+      coords[i] = bld->uint_bld.zero;
 
    struct lp_img_params params = { 0 };
 
+   /*
+    * XXX the target here may not match what is used to compile the image
+    * function (which is based on the view) due to array mismatch.
+    */
    params.target = glsl_sampler_to_pipe(nir_intrinsic_image_dim(instr),
                                         nir_intrinsic_image_array(instr));
    if (params.target == PIPE_TEXTURE_1D_ARRAY)
@@ -4284,8 +4327,12 @@ visit_store_image(struct lp_build_nir_soa_context *bld,
 {
    struct gallivm_state *gallivm = bld->base.gallivm;
    LLVMBuilderRef builder = gallivm->builder;
+
    LLVMValueRef coords[NIR_MAX_VEC_COMPONENTS] = { NULL };
    get_src_vec(bld, 1, coords);
+   for (uint32_t i = nir_image_intrinsic_coord_components(instr); i < 4; i++)
+      coords[i] = bld->uint_bld.zero;
+
    LLVMValueRef in_val[NIR_MAX_VEC_COMPONENTS] = { NULL };
    get_src_vec(bld, 3, in_val);
    struct lp_img_params params = { 0 };
@@ -4322,8 +4369,6 @@ visit_store_image(struct lp_build_nir_soa_context *bld,
 
    img_params_init_resource(bld, &params, &instr->src[0]);
 
-   if (params.target == PIPE_TEXTURE_1D_ARRAY)
-      coords[2] = coords[1];
    emit_image_op(bld, &params);
 }
 
@@ -4345,7 +4390,7 @@ lp_translate_atomic_op(nir_atomic_op op)
    case nir_atomic_op_fmin: return LLVMAtomicRMWBinOpFMin;
    case nir_atomic_op_fmax: return LLVMAtomicRMWBinOpFMax;
 #endif
-   default:          unreachable("Unexpected atomic");
+   default:          UNREACHABLE("Unexpected atomic");
    }
 }
 
@@ -4412,6 +4457,9 @@ lp_packed_img_op_from_intrinsic(nir_intrinsic_instr *instr)
          flags |= LP_IMAGE_OP_64;
    }
 
+   if (nir_intrinsic_image_array(instr))
+      flags |= LP_IMAGE_OP_HAS_LAYER;
+
    return op + flags * LP_IMAGE_OP_COUNT;
 }
 
@@ -4423,8 +4471,12 @@ visit_atomic_image(struct lp_build_nir_soa_context *bld,
    struct gallivm_state *gallivm = bld->base.gallivm;
    LLVMBuilderRef builder = gallivm->builder;
    struct lp_img_params params = { 0 };
+
    LLVMValueRef coords[NIR_MAX_VEC_COMPONENTS] = { NULL };
    get_src_vec(bld, 1, coords);
+   for (uint32_t i = nir_image_intrinsic_coord_components(instr); i < 4; i++)
+      coords[i] = bld->uint_bld.zero;
+
    LLVMValueRef in_val = get_src(bld, &instr->src[3], 0);
 
    params.target = glsl_sampler_to_pipe(nir_intrinsic_image_dim(instr),
@@ -4537,7 +4589,7 @@ visit_shared_store(struct lp_build_nir_soa_context *bld,
    LLVMValueRef val[NIR_MAX_VEC_COMPONENTS] = { NULL };
    get_src_vec(bld, 0, val);
    LLVMValueRef offset = get_src(bld, &instr->src[1], 0);
-   int writemask = instr->const_index[1];
+   int writemask = nir_intrinsic_write_mask(instr);
    int nc = nir_src_num_components(instr->src[0]);
    int bitsize = nir_src_bit_size(instr->src[0]);
    emit_store_mem(bld, writemask, nc, bitsize, false, true, NULL, offset, val);
@@ -4805,7 +4857,7 @@ visit_interp(struct lp_build_nir_soa_context *bld,
              nir_intrinsic_instr *instr,
              LLVMValueRef result[NIR_MAX_VEC_COMPONENTS])
 {
-   nir_deref_instr *deref = nir_instr_as_deref(instr->src[0].ssa->parent_instr);
+   nir_deref_instr *deref = nir_def_as_deref(instr->src[0].ssa);
    unsigned num_components = instr->def.num_components;
    nir_variable *var = nir_deref_instr_get_variable(deref);
    unsigned const_index;
@@ -4928,7 +4980,7 @@ visit_payload_store(struct lp_build_nir_soa_context *bld,
    LLVMValueRef val[NIR_MAX_VEC_COMPONENTS] = { NULL };
    get_src_vec(bld, 0, val);
    LLVMValueRef offset = get_src(bld, &instr->src[1], 0);
-   int writemask = instr->const_index[1];
+   int writemask = nir_intrinsic_write_mask(instr);
    int nc = nir_src_num_components(instr->src[0]);
    int bitsize = nir_src_bit_size(instr->src[0]);
    emit_store_mem(bld, writemask, nc, bitsize, true, true, NULL, offset, val);
@@ -5260,7 +5312,7 @@ visit_txs(struct lp_build_nir_soa_context *bld, nir_tex_instr *instr)
 }
 
 static enum lp_sampler_lod_property
-lp_build_nir_lod_property(gl_shader_stage stage, nir_src lod_src)
+lp_build_nir_lod_property(mesa_shader_stage stage, nir_src lod_src)
 {
    enum lp_sampler_lod_property lod_property;
 
@@ -5278,7 +5330,7 @@ lp_build_nir_lod_property(gl_shader_stage stage, nir_src lod_src)
 }
 
 uint32_t
-lp_build_nir_sample_key(gl_shader_stage stage, nir_tex_instr *instr)
+lp_build_nir_sample_key(mesa_shader_stage stage, nir_tex_instr *instr)
 {
    uint32_t sample_key = 0;
 
@@ -5291,6 +5343,9 @@ lp_build_nir_sample_key(gl_shader_stage stage, nir_tex_instr *instr)
    } else if (instr->op == nir_texop_lod) {
       sample_key |= LP_SAMPLER_OP_LODQ << LP_SAMPLER_OP_TYPE_SHIFT;
    }
+
+   if (instr->is_array)
+      sample_key |= LP_SAMPLER_HAS_LAYER;
 
    bool explicit_lod = false;
    uint32_t lod_src = 0;
@@ -5371,7 +5426,7 @@ visit_tex(struct lp_build_nir_soa_context *bld, nir_tex_instr *instr)
    nir_deref_instr *sampler_deref_instr = NULL;
    LLVMValueRef texture_unit_offset = NULL;
    LLVMValueRef texel[NIR_MAX_VEC_COMPONENTS];
-   LLVMValueRef coord_undef = LLVMGetUndef(bld->base.vec_type);
+   LLVMValueRef coord_zero = bld->base.zero;
    unsigned coord_vals = instr->coord_components;
 
    LLVMValueRef texture_resource = NULL;
@@ -5382,7 +5437,7 @@ visit_tex(struct lp_build_nir_soa_context *bld, nir_tex_instr *instr)
       case nir_tex_src_coord: {
          get_src_vec(bld, i, coords);
          for (unsigned chan = coord_vals; chan < 5; chan++)
-            coords[chan] = coord_undef;
+            coords[chan] = coord_zero;
          break;
       }
       case nir_tex_src_texture_deref:
@@ -5472,6 +5527,12 @@ visit_tex(struct lp_build_nir_soa_context *bld, nir_tex_instr *instr)
    if (!sampler_resource)
       sampler_resource = texture_resource;
 
+   if (instr->is_array && instr->sampler_dim == GLSL_SAMPLER_DIM_1D) {
+      /* move layer coord for 1d arrays. */
+      coords[2] = coords[1];
+      coords[1] = coord_zero;
+   }
+
    switch (instr->op) {
    case nir_texop_tex:
    case nir_texop_tg4:
@@ -5479,22 +5540,16 @@ visit_tex(struct lp_build_nir_soa_context *bld, nir_tex_instr *instr)
    case nir_texop_txl:
    case nir_texop_txd:
    case nir_texop_lod:
-      for (unsigned chan = 0; chan < coord_vals; ++chan)
+      for (unsigned chan = 0; chan < 5; ++chan)
          coords[chan] = cast_type(bld, coords[chan], nir_type_float, 32);
       break;
    case nir_texop_txf:
    case nir_texop_txf_ms:
-      for (unsigned chan = 0; chan < instr->coord_components; ++chan)
+      for (unsigned chan = 0; chan < 5; ++chan)
          coords[chan] = cast_type(bld, coords[chan], nir_type_int, 32);
       break;
    default:
       ;
-   }
-
-   if (instr->is_array && instr->sampler_dim == GLSL_SAMPLER_DIM_1D) {
-      /* move layer coord for 1d arrays. */
-      coords[2] = coords[1];
-      coords[1] = coord_undef;
    }
 
    uint32_t samp_base_index = 0, tex_base_index = 0;
@@ -5542,7 +5597,7 @@ visit_tex(struct lp_build_nir_soa_context *bld, nir_tex_instr *instr)
          vec_type = bld->uint16_bld.vec_type;
          break;
       default:
-         unreachable("unexpected alu type");
+         UNREACHABLE("unexpected alu type");
       }
       for (int i = 0; i < instr->def.num_components; ++i) {
          if (is_float) {
@@ -5583,7 +5638,7 @@ visit_jump(struct lp_build_nir_soa_context *bld,
       continue_stmt(bld);
       break;
    default:
-      unreachable("Unknown jump instr\n");
+      UNREACHABLE("Unknown jump instr\n");
    }
 }
 
@@ -5605,7 +5660,7 @@ visit_deref(struct lp_build_nir_soa_context *bld,
       break;
    }
    default:
-      unreachable("Unhandled deref_instr deref type");
+      UNREACHABLE("Unhandled deref_instr deref type");
    }
 
    assign_ssa_dest(bld, &instr->def, result);
@@ -5633,7 +5688,7 @@ visit_call(struct lp_build_nir_soa_context *bld,
 
       LLVMValueRef packed_arg = arg[0];
       if (nir_src_num_components(instr->params[i]) > 1)
-         packed_arg = lp_build_gather_values(bld->base.gallivm, arg, nir_src_num_components(instr->params[i]));
+         packed_arg = lp_build_gather_array(bld->base.gallivm, arg, nir_src_num_components(instr->params[i]));
 
       args[i + LP_RESV_FUNC_ARGS] = packed_arg;
    }

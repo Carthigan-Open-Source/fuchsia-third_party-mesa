@@ -205,7 +205,7 @@ count_to_loop_end(const elk_bblock_t *block)
             return block->end_ip;
       }
    }
-   unreachable("not reached");
+   UNREACHABLE("not reached");
 }
 
 void elk_fs_visitor::calculate_payload_ranges(unsigned payload_node_count,
@@ -576,10 +576,13 @@ elk_fs_reg_alloc::setup_inst_interference(const elk_fs_inst *inst)
        * This node has a fixed assignment to grf127.
        *
        * We don't apply it to SIMD16 instructions because previous code avoids
-       * any register overlap between sources and destination.
+       * any register overlap between sources and destination. Some care is
+       * taken to detect when interference may not have been added between
+       * source and destination. This can occur in SIMD16 with UW
+       * destination. See also gitlab issue #14171.
        */
-      if (inst->exec_size < 16 && inst->is_send_from_grf() &&
-          inst->dst.file == VGRF)
+      if (inst->is_send_from_grf() && inst->dst.file == VGRF &&
+          (inst->exec_size < 16 || type_sz(inst->dst.type) < 4))
          ra_add_node_interference(g, first_vgrf_node + inst->dst.nr,
                                      grf127_send_hack_node);
 
@@ -1012,8 +1015,8 @@ elk_fs_reg_alloc::spill_reg(unsigned spill_reg)
    int ip = 0;
    foreach_block_and_inst (block, elk_fs_inst, inst, fs->cfg) {
       const fs_builder ibld = fs_builder(fs, block, inst);
-      exec_node *before = inst->prev;
-      exec_node *after = inst->next;
+      brw_exec_node *before = inst->prev;
+      brw_exec_node *after = inst->next;
 
       for (unsigned int i = 0; i < inst->sources; i++) {
 	 if (inst->src[i].file == VGRF &&

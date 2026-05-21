@@ -50,6 +50,7 @@ extern "C" {
 #define BIFROST_DBG_SPILL      0x1000
 #define BIFROST_DBG_NOPSCHED   0x2000
 #define BIFROST_DBG_NOSSARA    0x4000
+#define BIFROST_DBG_STATSABS   0x8000
 
 extern int bifrost_debug;
 
@@ -618,10 +619,13 @@ enum bi_constmod {
 
 struct bi_constants {
    /* Raw constant values */
-   uint64_t raw[6];
+   /* There are at most 6 constants per clause, but internally
+    * we can use an extra slot for modifiers, so give room for 7
+    */
+   uint64_t raw[7];
 
    /* Associated modifier derived from M values */
-   enum bi_constmod mods[6];
+   enum bi_constmod mods[7];
 };
 
 /* FAU selectors for constants are out-of-order, construct the top bits

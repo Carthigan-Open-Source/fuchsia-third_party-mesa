@@ -149,7 +149,7 @@ get_image_format_features(struct lvp_physical_device *physical_device, VkFormat 
    } else if (tiling == VK_IMAGE_TILING_OPTIMAL) {
       return format_props.optimalTilingFeatures;
    } else {
-      unreachable("unknown VkImageTiling");
+      UNREACHABLE("unknown VkImageTiling");
       return 0;
    }
 }

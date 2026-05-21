@@ -617,7 +617,7 @@ to_dri_compression_rate(uint32_t rate)
    case 11: return __DRI_FIXED_RATE_COMPRESSION_11BPC;
    case 12: return __DRI_FIXED_RATE_COMPRESSION_12BPC;
    default:
-      unreachable("invalid compression fixed-rate value");
+      UNREACHABLE("invalid compression fixed-rate value");
    }
 }
 
@@ -642,7 +642,7 @@ from_dri_compression_rate(enum __DRIFixedRateCompression rate)
    case __DRI_FIXED_RATE_COMPRESSION_11BPC: return 11;
    case __DRI_FIXED_RATE_COMPRESSION_12BPC: return 12;
    default:
-      unreachable("invalid compression fixed-rate value");
+      UNREACHABLE("invalid compression fixed-rate value");
    }
 }
 
@@ -916,6 +916,10 @@ dri_create_image(struct dri_screen *screen,
    if (!pscreen->resource_create_with_modifiers && count > 0)
       return NULL;
 
+   if (width > pscreen->caps.max_texture_2d_size ||
+       height > pscreen->caps.max_texture_2d_size)
+      return NULL;
+
    if (pscreen->is_format_supported(pscreen, map->pipe_format, screen->target,
                                     0, 0, PIPE_BIND_RENDER_TARGET))
       tex_usage |= PIPE_BIND_RENDER_TARGET;
@@ -1144,6 +1148,9 @@ dri2_query_image_by_resource_param(struct dri_image *image, int attrib, int *val
    case __DRI_IMAGE_ATTRIB_FD:
       param = PIPE_RESOURCE_PARAM_HANDLE_TYPE_FD;
       break;
+   case __DRI_IMAGE_ATTRIB_DISJOINT_PLANES:
+      param = PIPE_RESOURCE_PARAM_DISJOINT_PLANES;
+      break;
    default:
       return false;
    }
@@ -1157,6 +1164,7 @@ dri2_query_image_by_resource_param(struct dri_image *image, int attrib, int *val
    case __DRI_IMAGE_ATTRIB_STRIDE:
    case __DRI_IMAGE_ATTRIB_OFFSET:
    case __DRI_IMAGE_ATTRIB_NUM_PLANES:
+   case __DRI_IMAGE_ATTRIB_DISJOINT_PLANES:
       if (res_param > INT_MAX)
          return false;
       *value = (int)res_param;
@@ -1257,9 +1265,8 @@ dri2_from_planar(struct dri_image *image, int plane, void *loaderPrivate)
    if (plane < 0) {
       return NULL;
    } else if (plane > 0) {
-      uint64_t planes;
-      if (!dri2_resource_get_param(image, PIPE_RESOURCE_PARAM_NPLANES, 0,
-                                   &planes) ||
+      int planes;
+      if (!dri2_query_image(image, __DRI_IMAGE_ATTRIB_NUM_PLANES, &planes) ||
           plane >= planes) {
          return NULL;
       }

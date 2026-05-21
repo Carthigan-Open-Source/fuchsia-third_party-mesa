@@ -107,6 +107,9 @@ class SearchExpression(object):
       self.sources = expr[1:]
       self.ignore_exact = False
 
+      assert '{' not in self.opcode, \
+          'Malformed opcode name \"{}\".'.format(self.opcode)
+
    @staticmethod
    def create(val):
       if isinstance(val, tuple):
@@ -215,6 +218,7 @@ class Value(object):
       ${'true' if val.nnan else 'false'},
       ${'true' if val.ninf else 'false'},
       ${'true' if val.contract else 'false'},
+      ${'true' if len(val.sources) > 1 and isinstance(val.sources[1], Constant) else 'false'},
       ${val.swizzle},
       ${val.c_opcode()},
       ${val.comm_expr_idx}, ${val.comm_exprs},

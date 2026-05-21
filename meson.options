@@ -52,6 +52,12 @@ option(
 )
 
 option(
+  'android-libperfetto',
+  type : 'feature',
+  description : 'Use Android\'s libperfetto',
+)
+
+option(
   'dri-drivers-path',
   type : 'string',
   value : '',
@@ -80,9 +86,9 @@ option(
   value : ['auto'],
   choices : [
     'all', 'auto',
-    'asahi', 'crocus', 'd3d12', 'etnaviv', 'freedreno', 'i915', 'iris',
+    'asahi', 'crocus', 'd3d12', 'ethosu', 'etnaviv', 'freedreno', 'i915', 'iris',
     'lima', 'llvmpipe', 'nouveau', 'panfrost', 'r300', 'r600', 'radeonsi',
-    'softpipe', 'svga', 'tegra', 'v3d', 'vc4', 'virgl', 'zink',
+    'rocket', 'softpipe', 'svga', 'tegra', 'v3d', 'vc4', 'virgl', 'zink',
   ],
   description : 'List of gallium drivers to build. If this is set to auto ' +
                 'all drivers applicable to the target OS/architecture ' +
@@ -94,20 +100,6 @@ option(
   type : 'boolean',
   value : false,
   description : 'Enable HUD block/NIC I/O HUD status support',
-)
-
-option(
-  'gallium-vdpau',
-  type : 'feature',
-  deprecated: {'true': 'enabled', 'false': 'disabled'},
-  description : 'enable gallium vdpau frontend.',
-)
-
-option(
-  'vdpau-libs-path',
-  type : 'string',
-  value : '',
-  description : 'path to put vdpau libraries. defaults to $libdir/vdpau.'
 )
 
 option(
@@ -155,7 +147,8 @@ option(
 option(
   'gallium-rusticl-enable-drivers',
   type : 'array',
-  value : ['auto', 'asahi', 'freedreno', 'radeonsi'],
+  value : ['auto'],
+  choices : ['auto', 'asahi', 'freedreno', 'radeonsi'],
   description : 'List of gallium drivers for which rusticl will be enabled ' +
                 'by default',
 )
@@ -215,7 +208,7 @@ option(
   type : 'array',
   value : ['auto'],
   choices : ['auto', 'amd', 'broadcom', 'freedreno', 'intel', 'intel_hasvk',
-             'panfrost', 'swrast', 'virtio', 'imagination-experimental',
+             'panfrost', 'swrast', 'virtio', 'imagination',
              'microsoft-experimental', 'nouveau', 'asahi', 'gfxstream',
              'all'],
   description : 'List of vulkan drivers to build. If this is set to auto ' +
@@ -247,6 +240,13 @@ option(
   value : false,
   description : 'Enable Services backend for Imagination Technologies ' +
                 'vulkan driver',
+)
+
+option('imagination-uscgen-devices',
+  type : 'array',
+  value : [],
+  choices : ['axe-1-16m', 'bxs-4-64', 'gx6250'],
+  description : 'List of devices for which to pre-build USC program binaries.',
 )
 
 option(
@@ -299,7 +299,7 @@ option(
   type : 'array',
   value : [],
   choices : [
-    'device-select', 'intel-nullhw', 'overlay', 'screenshot',
+    'device-select', 'intel-nullhw', 'overlay', 'screenshot', 'anti-lag',
     'vram-report-limit',
   ],
   description : 'List of vulkan layers to build'
@@ -539,7 +539,7 @@ option(
   value : [],
   choices : ['drm-shim', 'etnaviv', 'freedreno', 'glsl', 'intel', 'intel-ui',
              'nir', 'nouveau', 'lima', 'panfrost', 'asahi', 'imagination',
-             'all', 'dlclose-skip'],
+             'zink', 'all', 'dlclose-skip'],
   description : 'List of tools to build. (Note: `intel-ui` selects `intel`)',
 )
 
@@ -607,6 +607,12 @@ option(
    deprecated: {'true': 'enabled', 'false': 'disabled'},
    value : 'enabled',
    description : 'Use ZLIB to build driver. Default: enabled'
+)
+
+option(
+   'display-info',
+   type : 'feature',
+   description : 'Use libdisplay-info to build driver.'
 )
 
 option(
@@ -705,7 +711,7 @@ option(
   description : 'List of codecs to build support for. ' +
                 'Distros might want to consult their legal department before ' +
                 'enabling these. This is used for all video APIs (vaapi, ' +
-                'vdpau, vulkan). Non-patent encumbered codecs will be ' +
+                'vulkan). Non-patent encumbered codecs will be ' +
                 'enabled by default with the all_free default value.'
 )
 
@@ -826,9 +832,9 @@ option(
 option(
   'allow-fallback-for',
   type : 'array',
-  value : [],
+  value : ['perfetto'],
   choices : [
-    'libdrm',
+    'libdrm', 'perfetto',
   ],
   description : 'Allows the fallback mechanism if the dependency is not available on the system, or too old.'
 )
@@ -838,4 +844,10 @@ option(
   type : 'boolean',
   value : false,
   description : 'Build virtgpu_kumquat (only useful with gfxstream currently)'
+)
+
+option(
+  'spirv-tools',
+  type : 'feature',
+  description : 'Use SPIRV-Tools for dumping SPIR-V for debugging purposes (required by CLC)'
 )

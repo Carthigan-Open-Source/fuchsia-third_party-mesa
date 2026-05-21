@@ -401,13 +401,13 @@ wsi_x11_connection_destroy(struct wsi_device *wsi_dev,
 static bool
 wsi_x11_check_for_dri3(struct wsi_x11_connection *wsi_conn)
 {
-  if (wsi_conn->has_dri3)
-    return true;
-  if (!wsi_conn->is_proprietary_x11) {
-    fprintf(stderr, "vulkan: No DRI3 support detected - required for presentation\n"
-                    "Note: you can probably enable DRI3 in your Xorg config\n");
-  }
-  return false;
+   if (wsi_conn->has_dri3)
+      return true;
+   if (!wsi_conn->is_proprietary_x11) {
+      mesa_logi("vulkan: No DRI3 support detected - required for presentation\n"
+                "Note: you can probably enable DRI3 in your Xorg config\n");
+   }
+   return false;
 }
 
 /**
@@ -1239,8 +1239,8 @@ _x11_swapchain_result(struct x11_swapchain *chain, VkResult result,
    /* If we have a new error, mark it as permanent on the chain and return. */
    if (result < 0) {
 #ifndef NDEBUG
-      fprintf(stderr, "%s:%d: Swapchain status changed to %s\n",
-              file, line, vk_Result_to_str(result));
+      mesa_logd("%s:%d: Swapchain status changed to %s\n",
+                file, line, vk_Result_to_str(result));
 #endif
       chain->status = result;
       return result;
@@ -1256,8 +1256,8 @@ _x11_swapchain_result(struct x11_swapchain *chain, VkResult result,
    if (result == VK_SUBOPTIMAL_KHR) {
 #ifndef NDEBUG
       if (chain->status != VK_SUBOPTIMAL_KHR) {
-         fprintf(stderr, "%s:%d: Swapchain status changed to %s\n",
-                 file, line, vk_Result_to_str(result));
+         mesa_logd("%s:%d: Swapchain status changed to %s\n",
+                   file, line, vk_Result_to_str(result));
       }
 #endif
       chain->status = result;
@@ -1734,7 +1734,7 @@ x11_present_to_x11(struct x11_swapchain *chain, uint32_t image_index,
 #ifdef HAVE_X11_DRM
       result = x11_present_to_x11_dri3(chain, image_index, target_msc, present_mode);
 #else
-      unreachable("X11 missing DRI3 support!");
+      UNREACHABLE("X11 missing DRI3 support!");
 #endif
 
    if (result < 0)
@@ -2258,7 +2258,7 @@ fail_image:
    wsi_destroy_image(&chain->base, &image->base);
 
 #else
-   unreachable("SHM support not compiled in");
+   UNREACHABLE("SHM support not compiled in");
 #endif
    return VK_ERROR_INITIALIZATION_FAILED;
 }
@@ -2715,7 +2715,7 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
       }
       image_params = &drm_image_params.base;
 #else
-      unreachable("X11 DRM support missing!");
+      UNREACHABLE("X11 DRM support missing!");
 #endif
    }
 

@@ -102,7 +102,7 @@ get_slabs(struct anv_device *device, uint64_t size)
          return slabs;
    }
 
-   unreachable("should have found a valid slab for this size");
+   UNREACHABLE("should have found a valid slab for this size");
    return NULL;
 }
 
@@ -187,7 +187,7 @@ anv_slab_bo_free(struct anv_device *device, struct anv_bo *bo)
    }
 
    bo->refcount = 0;
-   pb_slab_free(get_slabs(device, bo->size), &bo->slab_entry);
+   pb_slab_free(get_slabs(device, bo->actual_size), &bo->slab_entry);
 }
 
 static unsigned heap_max_get(struct anv_device *device)
@@ -258,7 +258,7 @@ anv_slab_alloc(void *priv,
       alloc_flags |= ANV_BO_ALLOC_DESCRIPTOR_POOL_FLAGS;
       break;
    default:
-      unreachable("Missing");
+      UNREACHABLE("Missing");
       return NULL;
    }
 

@@ -10,10 +10,12 @@
       when: on_success
     - changes: &panfrost_common_file_list
         - src/panfrost/ci/gitlab-ci.yml
+        - src/panfrost/ci/gitlab-ci-inc.yml
         - src/panfrost/ci/deqp-$DEQP_SUITE.toml
         - src/panfrost/ci/$GPU_VERSION-fails.txt
         - src/panfrost/ci/$GPU_VERSION-flakes.txt
         - src/panfrost/ci/$GPU_VERSION-skips.txt
+        - src/panfrost/ci/$GPU_VERSION-gles2-extensions.txt
         - src/panfrost/ci/$DRIVER_NAME-skips.txt
         - src/panfrost/ci/$PIGLIT_TRACES_FILE
         - src/panfrost/genxml/*

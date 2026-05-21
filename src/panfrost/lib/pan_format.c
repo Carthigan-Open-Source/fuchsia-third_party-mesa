@@ -458,8 +458,8 @@ const struct pan_format GENX(pan_pipe_format)[PIPE_FORMAT_COUNT] = {
    FMT(R16G16B16_SSCALED,       RGB16I,          RGB1, L, V____),
    FMT(R16G16B16_SNORM,         RGB16_SNORM,     RGB1, L, V____),
    FMT(R16G16B16_UINT,          RGB16UI,         RGB1, L, V____),
-   FMT(R4G4B4A4_UNORM,          RGBA4_UNORM,     RGBA, L, VTR_I),
-   FMT(B4G4R4A4_UNORM,          RGBA4_UNORM,     BGRA, L, VTR_I),
+   FMT(R4G4B4A4_UNORM,          RGBA4_UNORM,     RGBA, L, VTR__),
+   FMT(B4G4R4A4_UNORM,          RGBA4_UNORM,     BGRA, L, VTR__),
    FMT(A4R4G4B4_UNORM,          RGBA4_UNORM,     ARGB, L, VTR__),
    FMT(A4B4G4R4_UNORM,          RGBA4_UNORM,     ABGR, L, VTR__),
    FMT(R16G16B16A16_UNORM,      RGBA16_UNORM,    RGBA, L, VTR_I),
@@ -484,7 +484,7 @@ const struct pan_format GENX(pan_pipe_format)[PIPE_FORMAT_COUNT] = {
    FMT(L16_SNORM,               R16_SNORM,       RRR1, L, VT__I),
    FMT(I16_SNORM,               R16_SNORM,       RRRR, L, VT__I),
    FMT(L16_FLOAT,               R16F,            RRR1, L, VTR_I),
-   FMT(I16_FLOAT,               RG16F,           RRRR, L, VTR_I),
+   FMT(I16_FLOAT,               R16F,            RRRR, L, VTR_I),
    FMT(L8_SRGB,                 R8_UNORM,        RRR1, S, VTR_I),
    FMT(R8_SRGB,                 R8_UNORM,        R001, S, VTR_I),
    FMT(R8G8_SRGB,               RG8_UNORM,       RG01, S, VTR_I),
@@ -552,7 +552,7 @@ const struct pan_format GENX(pan_pipe_format)[PIPE_FORMAT_COUNT] = {
    FMT(Z16_UNORM,               Z16_UNORM,       RGBA, L, _T_Z_),
    FMT(Z24_UNORM_S8_UINT,       Z24X8_UNORM,     RGBA, L, _T_Z_),
    FMT(Z24X8_UNORM,             Z24X8_UNORM,     RGBA, L, _T_Z_),
-   FMT(Z32_FLOAT,               R32F,            RGBA, L, _T_Z_),
+   FMT(Z32_FLOAT,               Z32,             RGBA, L, _T_Z_),
 
 #if PAN_ARCH >= 9
    /* Specify interchange formats, the actual format for depth/stencil is
@@ -563,6 +563,7 @@ const struct pan_format GENX(pan_pipe_format)[PIPE_FORMAT_COUNT] = {
     * we want stencil in the red channel, so we use the GRBA swizzles.
     */
    FMT(Z32_FLOAT_S8X24_UINT,    R32F,            GRBA, L, _T_Z_),
+   FMT(Z24_UNORM_PACKED,        Z24X8_UNORM,     RGBA, L, _T_Z_),
    FMT(X32_S8X24_UINT,          S8,              GRBA, L, _T_Z_),
    FMT(X24S8_UINT,              S8,              GRBA, L, _T_Z_),
    FMT(S8_UINT,                 S8,              GRBA, L, _T_Z_),
@@ -657,7 +658,7 @@ GENX(pan_decompose_swizzle)(enum mali_rgb_component_order order)
       CASE(0001, 0001, X, Y, Z, W);
       CASE(0000, 0000, X, Y, Z, W);
    default:
-      unreachable("Invalid case for texturing");
+      UNREACHABLE("Invalid case for texturing");
    }
 
 #undef CASE

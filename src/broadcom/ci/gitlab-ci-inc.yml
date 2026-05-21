@@ -125,8 +125,6 @@
   variables:
     DEVICE_TYPE: rpi3
     GPU_VERSION: broadcom-rpi3
-  script:
-    - ./install/bare-metal/poe-powered.sh
   tags:
     - igalia-rpi3
 
@@ -136,8 +134,6 @@
     DEVICE_TYPE: rpi4
     GPU_VERSION: broadcom-rpi4
     VK_DRIVER: broadcom
-  script:
-    - ./install/bare-metal/poe-powered.sh
   tags:
     - igalia-rpi4
 
@@ -147,8 +143,6 @@
     DEVICE_TYPE: rpi5
     GPU_VERSION: broadcom-rpi5
     VK_DRIVER: broadcom
-  script:
-    - ./install/bare-metal/poe-powered.sh
   tags:
     - igalia-rpi5
 
@@ -229,6 +223,7 @@
   tags:
     - farm:igalia
     - dt_gpu:model:$RPI_MODEL
+    - ci-tron:priority:$CI_TRON_JOB_PRIORITY
 
 
 # For RPI_KERNEL, see KERNEL in
@@ -291,6 +286,14 @@
     RPI_CONFIG_TXT_64BIT: 'arm_64bit=1'
     RPI_KERNEL: 'kernel_2712'
     RPI_MODULES: 'v8-16k'
+
+.ci-tron-v3d-traces:arm64:
+  extends:
+    - .ci-tron-arm64-test-gl
+    - .piglit-traces-test
+    - .v3d-rules
+  variables:
+    PIGLIT_TRACES_FILE: traces-broadcom.yml
 
 
 .broadcom-test:

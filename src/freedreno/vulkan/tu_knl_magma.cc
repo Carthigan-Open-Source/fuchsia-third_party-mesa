@@ -125,43 +125,45 @@ knl_device_check_status(struct tu_device *device)
 }
 
 static int
-knl_submitqueue_new(struct tu_device *dev,
-                     int priority,
-                     uint32_t *queue_id)
+knl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
 {
    // We are given `priority` as a value from [0-2] where lower is more
    // important.
    magma_priority_t magma_priority = MAGMA_PRIORITY_MEDIUM;
-   switch (priority) {
-      case 0:
-         magma_priority = MAGMA_PRIORITY_HIGH;
-         break;
-      case 1:
-         magma_priority = MAGMA_PRIORITY_MEDIUM;
-         break;
-      case 2:
-         magma_priority = MAGMA_PRIORITY_LOW;
-         break;
-      default:
-         mesa_log(MESA_LOG_ERROR, kLogTag, "Unknown priority seen: %d", priority);
+   switch (queue->priority) {
+   case 0:
+      magma_priority = MAGMA_PRIORITY_HIGH;
+      break;
+   case 1:
+      magma_priority = MAGMA_PRIORITY_MEDIUM;
+      break;
+   case 2:
+      magma_priority = MAGMA_PRIORITY_LOW;
+      break;
+   default:
+      mesa_log(MESA_LOG_ERROR, kLogTag, "Unknown priority seen: %d",
+               queue->priority);
    }
 
+   uint32_t context_id;
    magma_status_t status = magma_connection_create_context2(
       get_sync_provider_magma(dev->vk.sync)->connection, magma_priority,
-      queue_id);
+      &context_id);
    if (status != MAGMA_STATUS_OK) {
       mesa_log(MESA_LOG_ERROR, kLogTag, "magma_connection_create_context2 failed: %d", status);
       return -1;
    }
 
+   queue->msm_queue_id = context_id;
+
    return 0;
 }
 
 static void
-knl_submitqueue_close(struct tu_device *dev, uint32_t queue_id)
+knl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
 {
    magma_connection_release_context(
-      get_sync_provider_magma(dev->vk.sync)->connection, queue_id);
+      get_sync_provider_magma(dev->vk.sync)->connection, queue->msm_queue_id);
 }
 
 static void
@@ -321,10 +323,12 @@ knl_bo_init(struct tu_device *dev,
             uint64_t client_iova,
             VkMemoryPropertyFlags mem_property,
             enum tu_bo_alloc_flags flags,
+            struct tu_sparse_vma *lazy_vma,
             const char *name)
 {
    assert((flags & TU_BO_ALLOC_REPLAYABLE) == 0);
    assert(!client_iova);
+   assert(!lazy_vma);
 
    magma_buffer_t magma_buffer = {};
    magma_buffer_id_t magma_buffer_id = {};

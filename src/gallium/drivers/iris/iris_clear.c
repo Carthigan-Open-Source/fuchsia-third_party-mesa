@@ -280,14 +280,28 @@ fast_clear_color(struct iris_context *ice,
     * and again afterwards to ensure that the resolve is complete before we
     * do any more regular drawing.
     */
-   iris_emit_end_of_pipe_sync(batch, "fast clear: pre-flush",
-      PIPE_CONTROL_RENDER_TARGET_FLUSH |
-      (devinfo->ver    == 12  ? PIPE_CONTROL_TEXTURE_CACHE_INVALIDATE |
-                                PIPE_CONTROL_TILE_CACHE_FLUSH : 0) |
-      (devinfo->verx10 == 120 ? PIPE_CONTROL_DEPTH_STALL : 0) |
-      (devinfo->verx10 == 125 ? PIPE_CONTROL_FLUSH_HDC |
-                                PIPE_CONTROL_DATA_CACHE_FLUSH : 0) |
-      PIPE_CONTROL_PSS_STALL_SYNC);
+   if (devinfo->ver >= 20) {
+      iris_emit_pipe_control_flush(batch, "fast clear: pre-flush",
+                                   PIPE_CONTROL_RENDER_TARGET_FLUSH |
+                                   PIPE_CONTROL_PSS_STALL_SYNC);
+   } else if (devinfo->verx10 >= 125) {
+      iris_emit_pipe_control_flush(batch, "fast clear: pre-flush",
+                                   PIPE_CONTROL_TEXTURE_CACHE_INVALIDATE |
+                                   PIPE_CONTROL_DATA_CACHE_FLUSH |
+                                   PIPE_CONTROL_FLUSH_HDC |
+                                   PIPE_CONTROL_RENDER_TARGET_FLUSH |
+                                   PIPE_CONTROL_TILE_CACHE_FLUSH |
+                                   PIPE_CONTROL_PSS_STALL_SYNC);
+   } else if (devinfo->verx10 >= 120) {
+      iris_emit_pipe_control_flush(batch, "fast clear: pre-flush",
+                                   PIPE_CONTROL_TEXTURE_CACHE_INVALIDATE |
+                                   PIPE_CONTROL_RENDER_TARGET_FLUSH |
+                                   PIPE_CONTROL_TILE_CACHE_FLUSH |
+                                   PIPE_CONTROL_DEPTH_STALL);
+   } else {
+      iris_emit_end_of_pipe_sync(batch, "fast clear: pre-flush",
+                                 PIPE_CONTROL_RENDER_TARGET_FLUSH);
+   }
 
    /* Update the clear color now that previous rendering is complete. */
    if (color_changed && res->aux.clear_color_bo)
@@ -458,9 +472,6 @@ can_fast_clear_depth(struct iris_context *ice,
                      float depth)
 {
    struct pipe_resource *p_res = (void *) res;
-   struct pipe_context *ctx = (void *) ice;
-   struct iris_screen *screen = (void *) ctx->screen;
-   const struct intel_device_info *devinfo = screen->devinfo;
 
    if (INTEL_DEBUG(DEBUG_NO_FAST_CLEAR))
       return false;
@@ -481,7 +492,7 @@ can_fast_clear_depth(struct iris_context *ice,
       return false;
    }
 
-   if (!iris_resource_level_has_hiz(devinfo, res, level))
+   if (res->aux.usage == ISL_AUX_USAGE_NONE)
       return false;
 
    /* From the TGL PRM, Vol 9, "Compressed Depth Buffers" (under the
@@ -826,7 +837,7 @@ iris_clear_texture(struct pipe_context *ctx,
          case 96:  format = ISL_FORMAT_R32G32B32_UINT;    break;
          case 128: format = ISL_FORMAT_R32G32B32A32_UINT; break;
          default:
-            unreachable("Unknown format bpb");
+            UNREACHABLE("Unknown format bpb");
          }
 
          /* No aux surfaces for non-renderable surfaces */

@@ -53,6 +53,8 @@ radv_free_memory(struct radv_device *device, const VkAllocationCallbacks *pAlloc
 #endif
 
    if (mem->bo) {
+      radv_va_validation_update_page(device, mem->bo->va, mem->alloc_size, false);
+
       if (device->overallocation_disallowed) {
          mtx_lock(&device->overallocation_mutex);
          device->allocated_memory_size[mem->heap_index] -= mem->alloc_size;
@@ -118,8 +120,15 @@ radv_alloc_memory(struct radv_device *device, const VkMemoryAllocateInfo *pAlloc
       mem->buffer = NULL;
    }
 
-   if (wsi_info && wsi_info->implicit_sync) {
-      flags |= RADEON_FLAG_IMPLICIT_SYNC;
+   if (wsi_info) {
+      /* Even if the WSI is managing implicit-sync fencing on the dma-buf with
+       * dma-buf fence import/export, RADEON_FLAG_IMPLICIT_SYNC also controls
+       * whether other users of the BO (such as an X server using an
+       * implicit-syncing GL driver for rendering) will respect the BO's
+       * implicit sync.
+       */
+      if (wsi_info->implicit_sync || wsi_info->dma_buf_sync_file)
+         flags |= RADEON_FLAG_IMPLICIT_SYNC;
 
       /* Mark the linear prime buffer (aka the destination of the prime blit
        * as uncached.
@@ -292,6 +301,8 @@ radv_alloc_memory(struct radv_device *device, const VkMemoryAllocateInfo *pAlloc
 
       mem->heap_index = heap_index;
       mem->alloc_size = alloc_size;
+
+      radv_va_validation_update_page(device, mem->bo->va, alloc_size, true);
    }
 
    if (!wsi_info) {

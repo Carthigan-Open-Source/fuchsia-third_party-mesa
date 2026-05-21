@@ -32,40 +32,24 @@ radv_sqtt_queue_events_enabled(void)
    return debug_get_bool_option("RADV_THREAD_TRACE_QUEUE_EVENTS", true);
 }
 
-static enum radv_queue_family
-radv_ip_to_queue_family(enum amd_ip_type t)
-{
-   switch (t) {
-   case AMD_IP_GFX:
-      return RADV_QUEUE_GENERAL;
-   case AMD_IP_COMPUTE:
-      return RADV_QUEUE_COMPUTE;
-   case AMD_IP_SDMA:
-      return RADV_QUEUE_TRANSFER;
-   default:
-      unreachable("Unknown IP type");
-   }
-}
-
 static void
-radv_emit_wait_for_idle(const struct radv_device *device, struct radeon_cmdbuf *cs, int family)
+radv_emit_wait_for_idle(const struct radv_device *device, struct radv_cmd_stream *cs)
 {
    const struct radv_physical_device *pdev = radv_device_physical(device);
-   const enum radv_queue_family qf = radv_ip_to_queue_family(family);
    enum rgp_flush_bits sqtt_flush_bits = 0;
    radv_cs_emit_cache_flush(
-      device->ws, cs, pdev->info.gfx_level, NULL, 0, qf,
-      (family == RADV_QUEUE_COMPUTE ? RADV_CMD_FLAG_CS_PARTIAL_FLUSH
-                                    : (RADV_CMD_FLAG_CS_PARTIAL_FLUSH | RADV_CMD_FLAG_PS_PARTIAL_FLUSH)) |
+      device->ws, cs, pdev->info.gfx_level, NULL, 0,
+      (cs->hw_ip == AMD_IP_COMPUTE ? RADV_CMD_FLAG_CS_PARTIAL_FLUSH
+                                   : (RADV_CMD_FLAG_CS_PARTIAL_FLUSH | RADV_CMD_FLAG_PS_PARTIAL_FLUSH)) |
          RADV_CMD_FLAG_INV_ICACHE | RADV_CMD_FLAG_INV_SCACHE | RADV_CMD_FLAG_INV_VCACHE | RADV_CMD_FLAG_INV_L2,
       &sqtt_flush_bits, 0);
 }
 
 static void
-radv_emit_sqtt_start(const struct radv_device *device, struct radeon_cmdbuf *cs, enum radv_queue_family qf)
+radv_emit_sqtt_start(const struct radv_device *device, struct radv_cmd_stream *cs)
 {
    const struct radv_physical_device *pdev = radv_device_physical(device);
-   const bool is_compute_queue = qf == RADV_QUEUE_COMPUTE;
+   const bool is_compute_queue = cs->hw_ip == AMD_IP_COMPUTE;
    struct ac_pm4_state *pm4;
 
    pm4 = ac_pm4_create_sized(&pdev->info, false, 512, is_compute_queue);
@@ -75,17 +59,17 @@ radv_emit_sqtt_start(const struct radv_device *device, struct radeon_cmdbuf *cs,
    ac_sqtt_emit_start(&pdev->info, pm4, &device->sqtt, is_compute_queue);
    ac_pm4_finalize(pm4);
 
-   radeon_check_space(device->ws, cs, pm4->ndw);
+   radeon_check_space(device->ws, cs->b, pm4->ndw);
    radv_emit_pm4_commands(cs, pm4);
 
    ac_pm4_free_state(pm4);
 }
 
 static void
-radv_emit_sqtt_stop(const struct radv_device *device, struct radeon_cmdbuf *cs, enum radv_queue_family qf)
+radv_emit_sqtt_stop(const struct radv_device *device, struct radv_cmd_stream *cs)
 {
    const struct radv_physical_device *pdev = radv_device_physical(device);
-   const bool is_compute_queue = qf == RADV_QUEUE_COMPUTE;
+   const bool is_compute_queue = cs->hw_ip == AMD_IP_COMPUTE;
    struct ac_pm4_state *pm4;
 
    pm4 = ac_pm4_create_sized(&pdev->info, false, 512, is_compute_queue);
@@ -95,20 +79,20 @@ radv_emit_sqtt_stop(const struct radv_device *device, struct radeon_cmdbuf *cs, 
    ac_sqtt_emit_stop(&pdev->info, pm4, is_compute_queue);
    ac_pm4_finalize(pm4);
 
-   radeon_check_space(device->ws, cs, pm4->ndw);
+   radeon_check_space(device->ws, cs->b, pm4->ndw);
    radv_emit_pm4_commands(cs, pm4);
 
    ac_pm4_clear_state(pm4, &pdev->info, false, is_compute_queue);
 
    if (pdev->info.has_sqtt_rb_harvest_bug) {
       /* Some chips with disabled RBs should wait for idle because FINISH_DONE doesn't work. */
-      radv_emit_wait_for_idle(device, cs, qf);
+      radv_emit_wait_for_idle(device, cs);
    }
 
    ac_sqtt_emit_wait(&pdev->info, pm4, &device->sqtt, is_compute_queue);
    ac_pm4_finalize(pm4);
 
-   radeon_check_space(device->ws, cs, pm4->ndw);
+   radeon_check_space(device->ws, cs->b, pm4->ndw);
    radv_emit_pm4_commands(cs, pm4);
 
    ac_pm4_free_state(pm4);
@@ -119,25 +103,25 @@ radv_emit_sqtt_userdata(const struct radv_cmd_buffer *cmd_buffer, const void *da
 {
    struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
    const struct radv_physical_device *pdev = radv_device_physical(device);
+   const bool is_gfx_or_ace = cmd_buffer->qf == RADV_QUEUE_GENERAL || cmd_buffer->qf == RADV_QUEUE_COMPUTE;
    const enum amd_gfx_level gfx_level = pdev->info.gfx_level;
-   const enum amd_ip_type ring = radv_queue_family_to_ring(pdev, cmd_buffer->qf);
-   struct radeon_cmdbuf *cs = cmd_buffer->cs;
+   struct radv_cmd_stream *cs = cmd_buffer->cs;
    const uint32_t *dwords = (uint32_t *)data;
 
-   /* SQTT user data packets aren't supported on SDMA queues. */
-   if (cmd_buffer->qf == RADV_QUEUE_TRANSFER)
+   /* SQTT user data packets are only supported on GFX or ACE queues. */
+   if (!is_gfx_or_ace)
       return;
 
    while (num_dwords > 0) {
       uint32_t count = MIN2(num_dwords, 2);
 
-      radeon_check_space(device->ws, cs, 2 + count);
+      radeon_check_space(device->ws, cs->b, 2 + count);
       radeon_begin(cs);
 
       /* Without the perfctr bit the CP might not always pass the
        * write on correctly. */
       if (pdev->info.gfx_level >= GFX10)
-         radeon_set_uconfig_perfctr_reg_seq(gfx_level, ring, R_030D08_SQ_THREAD_TRACE_USERDATA_2, count);
+         radeon_set_uconfig_perfctr_reg_seq(gfx_level, cs->hw_ip, R_030D08_SQ_THREAD_TRACE_USERDATA_2, count);
       else
          radeon_set_uconfig_reg_seq(R_030D08_SQ_THREAD_TRACE_USERDATA_2, count);
       radeon_emit_array(dwords, count);
@@ -150,7 +134,7 @@ radv_emit_sqtt_userdata(const struct radv_cmd_buffer *cmd_buffer, const void *da
 }
 
 void
-radv_emit_spi_config_cntl(const struct radv_device *device, struct radeon_cmdbuf *cs, bool enable)
+radv_emit_spi_config_cntl(const struct radv_device *device, struct radv_cmd_stream *cs, bool enable)
 {
    const struct radv_physical_device *pdev = radv_device_physical(device);
 
@@ -177,7 +161,7 @@ radv_emit_spi_config_cntl(const struct radv_device *device, struct radeon_cmdbuf
 }
 
 void
-radv_emit_inhibit_clockgating(const struct radv_device *device, struct radeon_cmdbuf *cs, bool inhibit)
+radv_emit_inhibit_clockgating(const struct radv_device *device, struct radv_cmd_stream *cs, bool inhibit)
 {
    const struct radv_physical_device *pdev = radv_device_physical(device);
 
@@ -516,7 +500,7 @@ radv_begin_sqtt(struct radv_queue *queue)
    const struct radv_physical_device *pdev = radv_device_physical(device);
    enum radv_queue_family family = queue->state.qf;
    struct radeon_winsys *ws = device->ws;
-   struct radeon_cmdbuf *cs;
+   struct radv_cmd_stream cs;
    VkResult result;
 
    /* Destroy the previous start CS and create a new one. */
@@ -525,66 +509,68 @@ radv_begin_sqtt(struct radv_queue *queue)
       device->sqtt.start_cs[family] = NULL;
    }
 
-   cs = ws->cs_create(ws, radv_queue_ring(queue), false);
-   if (!cs)
+   radv_init_cmd_stream(&cs, radv_queue_ring(queue));
+
+   cs.b = ws->cs_create(ws, cs.hw_ip, false);
+   if (!cs.b)
       return false;
 
-   radeon_check_space(ws, cs, 512);
+   radeon_check_space(ws, cs.b, 512);
 
-   radeon_begin(cs);
+   radeon_begin(&cs);
 
-   switch (family) {
-   case RADV_QUEUE_GENERAL:
+   switch (cs.hw_ip) {
+   case AMD_IP_GFX:
       radeon_emit(PKT3(PKT3_CONTEXT_CONTROL, 1, 0));
       radeon_emit(CC0_UPDATE_LOAD_ENABLES(1));
       radeon_emit(CC1_UPDATE_SHADOW_ENABLES(1));
       break;
-   case RADV_QUEUE_COMPUTE:
+   case AMD_IP_COMPUTE:
       radeon_emit(PKT3(PKT3_NOP, 0, 0));
       radeon_emit(0);
       break;
    default:
-      unreachable("Incorrect queue family");
+      UNREACHABLE("Incorrect HW IP type");
       break;
    }
 
    radeon_end();
 
    /* Make sure to wait-for-idle before starting SQTT. */
-   radv_emit_wait_for_idle(device, cs, family);
+   radv_emit_wait_for_idle(device, &cs);
 
    /* Disable clock gating before starting SQTT. */
-   radv_emit_inhibit_clockgating(device, cs, true);
+   radv_emit_inhibit_clockgating(device, &cs, true);
 
    /* Enable SQG events that collects thread trace data. */
-   radv_emit_spi_config_cntl(device, cs, true);
+   radv_emit_spi_config_cntl(device, &cs, true);
 
-   radv_perfcounter_emit_reset(cs, true);
+   radv_perfcounter_emit_reset(&cs, true);
 
    if (device->spm.bo) {
       /* Enable all shader stages by default. */
-      radv_perfcounter_emit_shaders(device, cs, ac_sqtt_get_shader_mask(&pdev->info));
+      radv_perfcounter_emit_shaders(device, &cs, ac_sqtt_get_shader_mask(&pdev->info));
 
-      radv_emit_spm_setup(device, cs, family);
+      radv_emit_spm_setup(device, &cs);
    }
 
    /* Start SQTT. */
-   radv_emit_sqtt_start(device, cs, family);
+   radv_emit_sqtt_start(device, &cs);
 
    if (device->spm.bo) {
-      radeon_check_space(ws, cs, 8);
-      radv_perfcounter_emit_spm_start(device, cs, family);
+      radeon_check_space(ws, cs.b, 8);
+      radv_perfcounter_emit_spm_start(device, &cs);
    }
 
-   result = ws->cs_finalize(cs);
+   result = ws->cs_finalize(cs.b);
    if (result != VK_SUCCESS) {
-      ws->cs_destroy(cs);
+      ws->cs_destroy(cs.b);
       return false;
    }
 
-   device->sqtt.start_cs[family] = cs;
+   device->sqtt.start_cs[family] = cs.b;
 
-   return radv_queue_internal_submit(queue, cs);
+   return radv_queue_internal_submit(queue, cs.b);
 }
 
 static bool
@@ -593,7 +579,7 @@ radv_end_sqtt(struct radv_queue *queue)
    struct radv_device *device = radv_queue_device(queue);
    enum radv_queue_family family = queue->state.qf;
    struct radeon_winsys *ws = device->ws;
-   struct radeon_cmdbuf *cs;
+   struct radv_cmd_stream cs;
    VkResult result;
 
    /* Destroy the previous stop CS and create a new one. */
@@ -602,59 +588,61 @@ radv_end_sqtt(struct radv_queue *queue)
       device->sqtt.stop_cs[family] = NULL;
    }
 
-   cs = ws->cs_create(ws, radv_queue_ring(queue), false);
-   if (!cs)
+   radv_init_cmd_stream(&cs, radv_queue_ring(queue));
+
+   cs.b = ws->cs_create(ws, cs.hw_ip, false);
+   if (!cs.b)
       return false;
 
-   radeon_check_space(ws, cs, 512);
+   radeon_check_space(ws, cs.b, 512);
 
-   radeon_begin(cs);
+   radeon_begin(&cs);
 
-   switch (family) {
-   case RADV_QUEUE_GENERAL:
+   switch (cs.hw_ip) {
+   case AMD_IP_GFX:
       radeon_emit(PKT3(PKT3_CONTEXT_CONTROL, 1, 0));
       radeon_emit(CC0_UPDATE_LOAD_ENABLES(1));
       radeon_emit(CC1_UPDATE_SHADOW_ENABLES(1));
       break;
-   case RADV_QUEUE_COMPUTE:
+   case AMD_IP_COMPUTE:
       radeon_emit(PKT3(PKT3_NOP, 0, 0));
       radeon_emit(0);
       break;
    default:
-      unreachable("Incorrect queue family");
+      UNREACHABLE("Incorrect HW IP type");
       break;
    }
 
    radeon_end();
 
    /* Make sure to wait-for-idle before stopping SQTT. */
-   radv_emit_wait_for_idle(device, cs, family);
+   radv_emit_wait_for_idle(device, &cs);
 
    if (device->spm.bo) {
-      radeon_check_space(ws, cs, 8);
-      radv_perfcounter_emit_spm_stop(device, cs, family);
+      radeon_check_space(ws, cs.b, 8);
+      radv_perfcounter_emit_spm_stop(device, &cs);
    }
 
    /* Stop SQTT. */
-   radv_emit_sqtt_stop(device, cs, family);
+   radv_emit_sqtt_stop(device, &cs);
 
-   radv_perfcounter_emit_reset(cs, true);
+   radv_perfcounter_emit_reset(&cs, true);
 
    /* Restore previous state by disabling SQG events. */
-   radv_emit_spi_config_cntl(device, cs, false);
+   radv_emit_spi_config_cntl(device, &cs, false);
 
    /* Restore previous state by re-enabling clock gating. */
-   radv_emit_inhibit_clockgating(device, cs, false);
+   radv_emit_inhibit_clockgating(device, &cs, false);
 
-   result = ws->cs_finalize(cs);
+   result = ws->cs_finalize(cs.b);
    if (result != VK_SUCCESS) {
-      ws->cs_destroy(cs);
+      ws->cs_destroy(cs.b);
       return false;
    }
 
-   device->sqtt.stop_cs[family] = cs;
+   device->sqtt.stop_cs[family] = cs.b;
 
-   return radv_queue_internal_submit(queue, cs);
+   return radv_queue_internal_submit(queue, cs.b);
 }
 
 void
@@ -668,6 +656,12 @@ radv_sqtt_start_capturing(struct radv_queue *queue)
                       "detected. Force the GPU into a profiling mode with e.g. "
                       "\"echo profile_peak  > "
                       "/sys/class/drm/card0/device/power_dpm_force_performance_level\"\n");
+      return;
+   }
+
+   /* Reserve a VMID to allow the KMD to update SPM_VMID accordingly. */
+   if (device->ws->reserve_vmid(device->ws) < 0) {
+      fprintf(stderr, "radv: Failed to reserve VMID for SQTT tracing.\n");
       return;
    }
 
@@ -695,6 +689,8 @@ radv_sqtt_stop_capturing(struct radv_queue *queue)
 
    /* TODO: Do something better than this whole sync. */
    device->vk.dispatch_table.QueueWaitIdle(radv_queue_to_handle(queue));
+
+   device->ws->unreserve_vmid(device->ws);
 
    if (radv_get_sqtt_trace(queue, &sqtt_trace) && (!device->spm.bo || radv_get_spm_trace(queue, &spm_trace))) {
       ac_dump_rgp_capture(&pdev->info, &sqtt_trace, device->spm.bo ? &spm_trace : NULL);
@@ -837,11 +833,14 @@ radv_sqtt_get_timed_cmdbuf(struct radv_queue *queue, struct radeon_winsys_bo *ti
    if (result != VK_SUCCESS)
       goto fail;
 
-   radeon_check_space(device->ws, radv_cmd_buffer_from_handle(cmdbuf)->cs, 28);
+   struct radv_cmd_buffer *cmd_buffer = radv_cmd_buffer_from_handle(cmdbuf);
+   struct radv_cmd_stream *cs = cmd_buffer->cs;
+
+   radeon_check_space(device->ws, cs->b, 28);
 
    timestamp_va = radv_buffer_get_va(timestamp_bo) + timestamp_offset;
 
-   radv_cs_add_buffer(device->ws, radv_cmd_buffer_from_handle(cmdbuf)->cs, timestamp_bo);
+   radv_cs_add_buffer(device->ws, cs->b, timestamp_bo);
 
    radv_write_timestamp(radv_cmd_buffer_from_handle(cmdbuf), timestamp_va, timestamp_stage);
 

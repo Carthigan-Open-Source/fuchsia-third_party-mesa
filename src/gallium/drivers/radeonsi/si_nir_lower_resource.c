@@ -65,16 +65,19 @@ static nir_def *load_ubo_desc(nir_builder *b, nir_def *index,
 {
    struct si_shader_selector *sel = s->shader->selector;
 
-   nir_def *addr = ac_nir_load_arg(b, &s->args->ac, s->args->const_and_shader_buffers);
 
-   if (b->shader->info.num_ubos == 1 && b->shader->info.num_ssbos == 0)
+   if (b->shader->info.num_ubos == 1 && b->shader->info.num_ssbos == 0) {
+      nir_def *addr = ac_nir_load_arg(b, &s->args->ac, s->args->const_and_shader_buffers);
       return load_ubo_desc_fast_path(b, addr, sel);
+   }
 
+   nir_def *addr = si_nir_load_addr32_arg(s->shader->selector->screen, s->args,
+                                          b, s->args->const_and_shader_buffers);
    index = clamp_index(b, index, b->shader->info.num_ubos);
    index = nir_iadd_imm(b, index, SI_NUM_SHADER_BUFFERS);
 
    nir_def *offset = nir_ishl_imm(b, index, 4);
-   return nir_load_smem_amd(b, 4, addr, offset);
+   return ac_nir_load_smem(b, 4, addr, offset, 16, ACCESS_CAN_SPECULATE);
 }
 
 static nir_def *load_ssbo_desc(nir_builder *b, nir_src *index,
@@ -89,12 +92,13 @@ static nir_def *load_ssbo_desc(nir_builder *b, nir_src *index,
          return ac_nir_load_arg(b, &s->args->ac, s->args->cs_shaderbuf[slot]);
    }
 
-   nir_def *addr = ac_nir_load_arg(b, &s->args->ac, s->args->const_and_shader_buffers);
+   nir_def *addr = si_nir_load_addr32_arg(s->shader->selector->screen, s->args,
+                                          b, s->args->const_and_shader_buffers);
    nir_def *slot = clamp_index(b, index->ssa, b->shader->info.num_ssbos);
    slot = nir_isub_imm(b, SI_NUM_SHADER_BUFFERS - 1, slot);
 
    nir_def *offset = nir_ishl_imm(b, slot, 4);
-   return nir_load_smem_amd(b, 4, addr, offset);
+   return ac_nir_load_smem(b, 4, addr, offset, 16, ACCESS_CAN_SPECULATE);
 }
 
 static nir_def *fixup_image_desc(nir_builder *b, nir_def *rsrc, bool uses_store,
@@ -138,7 +142,7 @@ static nir_def *fixup_image_desc(nir_builder *b, nir_def *rsrc, bool uses_store,
  */
 static nir_def *load_image_desc(nir_builder *b, nir_def *list, nir_def *index,
                                     enum ac_descriptor_type desc_type, bool uses_store,
-                                    struct lower_resource_state *s)
+                                    bool bindless, struct lower_resource_state *s)
 {
    /* index is in uvec8 unit, convert to offset in bytes */
    nir_def *offset = nir_ishl_imm(b, index, 5);
@@ -151,7 +155,8 @@ static nir_def *load_image_desc(nir_builder *b, nir_def *list, nir_def *index,
       num_channels = 8;
    }
 
-   nir_def *rsrc = nir_load_smem_amd(b, num_channels, list, offset);
+   nir_def *rsrc = ac_nir_load_smem(b, num_channels, list, offset, 16,
+                                    bindless ? 0 : ACCESS_CAN_SPECULATE);
 
    if (desc_type == AC_DESC_IMAGE)
       rsrc = fixup_image_desc(b, rsrc, uses_store, s);
@@ -236,8 +241,9 @@ static nir_def *load_deref_image_desc(nir_builder *b, nir_deref_instr *deref,
 
       index = nir_isub_imm(b, SI_NUM_IMAGE_SLOTS - 1, index);
 
-      nir_def *list = ac_nir_load_arg(b, &s->args->ac, s->args->samplers_and_images);
-      desc = load_image_desc(b, list, index, desc_type, !is_load, s);
+      nir_def *list = si_nir_load_addr32_arg(s->shader->selector->screen, s->args,
+                                             b, s->args->samplers_and_images);
+      desc = load_image_desc(b, list, index, desc_type, !is_load, false, s);
    }
 
    return desc;
@@ -254,8 +260,9 @@ static nir_def *load_bindless_image_desc(nir_builder *b, nir_def *index,
    if (desc_type == AC_DESC_FMASK)
       index = nir_iadd_imm(b, index, 1);
 
-   nir_def *list = ac_nir_load_arg(b, &s->args->ac, s->args->bindless_samplers_and_images);
-   return load_image_desc(b, list, index, desc_type, !is_load, s);
+   nir_def *list = si_nir_load_addr32_arg(s->shader->selector->screen, s->args,
+                                          b, s->args->bindless_samplers_and_images);
+   return load_image_desc(b, list, index, desc_type, !is_load, true, s);
 }
 
 static bool lower_resource_intrinsic(nir_builder *b, nir_intrinsic_instr *intrin,
@@ -397,7 +404,7 @@ static bool lower_resource_intrinsic(nir_builder *b, nir_intrinsic_instr *intrin
 }
 
 static nir_def *load_sampler_desc(nir_builder *b, nir_def *list, nir_def *index,
-                                      enum ac_descriptor_type desc_type)
+                                  enum ac_descriptor_type desc_type, bool bindless)
 {
    /* index is in 16 dword unit, convert to offset in bytes */
    nir_def *offset = nir_ishl_imm(b, index, 6);
@@ -423,11 +430,12 @@ static nir_def *load_sampler_desc(nir_builder *b, nir_def *list, nir_def *index,
       num_channels = 4;
       break;
    default:
-      unreachable("invalid desc type");
+      UNREACHABLE("invalid desc type");
       break;
    }
 
-   return nir_load_smem_amd(b, num_channels, list, offset);
+   return ac_nir_load_smem(b, num_channels, list, offset, 16,
+                           bindless ? 0 : ACCESS_CAN_SPECULATE);
 }
 
 static nir_def *load_deref_sampler_desc(nir_builder *b, nir_deref_instr *deref,
@@ -441,8 +449,9 @@ static nir_def *load_deref_sampler_desc(nir_builder *b, nir_deref_instr *deref,
 
    /* return actual desc when required by caller */
    if (return_descriptor) {
-      nir_def *list = ac_nir_load_arg(b, &s->args->ac, s->args->samplers_and_images);
-      return load_sampler_desc(b, list, index, desc_type);
+      nir_def *list = si_nir_load_addr32_arg(s->shader->selector->screen, s->args,
+                                             b, s->args->samplers_and_images);
+      return load_sampler_desc(b, list, index, desc_type, false);
    }
 
    /* Just use index here and let nir-to-llvm backend to translate to actual
@@ -456,12 +465,13 @@ static nir_def *load_bindless_sampler_desc(nir_builder *b, nir_def *index,
                                                enum ac_descriptor_type desc_type,
                                                struct lower_resource_state *s)
 {
-   nir_def *list = ac_nir_load_arg(b, &s->args->ac, s->args->bindless_samplers_and_images);
+   nir_def *list = si_nir_load_addr32_arg(s->shader->selector->screen, s->args,
+                                          b, s->args->bindless_samplers_and_images);
 
    /* 64 bit to 32 bit */
    index = nir_u2u32(b, index);
 
-   return load_sampler_desc(b, list, index, desc_type);
+   return load_sampler_desc(b, list, index, desc_type, true);
 }
 
 static nir_def *fixup_sampler_desc(nir_builder *b,

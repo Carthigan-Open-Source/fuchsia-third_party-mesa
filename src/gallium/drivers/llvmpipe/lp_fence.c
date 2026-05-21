@@ -237,8 +237,7 @@ lp_fence_signalled(struct lp_fence *f)
    }
 #endif
    else {
-      unreachable("Fence is an unknown type");
-      return false;
+      UNREACHABLE("Fence is an unknown type");
    }
 
    mtx_unlock(&f->mutex);
@@ -324,7 +323,7 @@ lp_fence_timedwait(struct lp_fence *f, uint64_t timeout)
    }
 #endif
 
-   unreachable("Fence is an unknown type");
+   UNREACHABLE("Fence is an unknown type");
    return false;
 }
 

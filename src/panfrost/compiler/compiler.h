@@ -119,6 +119,47 @@ enum bi_swizzle {
    BI_SWIZZLE_B33 = BI_SWIZZLE_B3333,
 };
 
+static inline bool
+bi_swizzle_to_byte_channels(enum bi_swizzle swizzle, unsigned *channels)
+{
+#define B(b0, b1, b2, b3)                                                      \
+   case BI_SWIZZLE_B##b0##b1##b2##b3: {                                        \
+      channels[0] = b0;                                                        \
+      channels[1] = b1;                                                        \
+      channels[2] = b2;                                                        \
+      channels[3] = b3;                                                        \
+      return true;                                                             \
+   }
+   switch (swizzle) {
+      B(0, 1, 0, 1);
+      B(0, 1, 2, 3);
+      B(2, 3, 0, 1);
+      B(2, 3, 2, 3);
+      B(0, 0, 0, 0);
+      B(1, 1, 1, 1);
+      B(2, 2, 2, 2);
+      B(3, 3, 3, 3);
+      B(0, 0, 1, 1);
+      B(2, 2, 3, 3);
+      B(1, 0, 3, 2);
+      B(3, 2, 1, 0);
+      B(0, 0, 2, 2);
+      B(1, 1, 0, 0);
+      B(2, 2, 0, 0);
+      B(3, 3, 0, 0);
+      B(2, 2, 1, 1);
+      B(3, 3, 1, 1);
+      B(1, 1, 2, 2);
+      B(3, 3, 2, 2);
+      B(0, 0, 3, 3);
+      B(1, 1, 3, 3);
+      B(1, 1, 2, 3);
+   default:
+      return false;
+   }
+#undef B
+}
+
 /* Given a packed i16vec2/i8vec4 constant, apply a swizzle. Useful for constant
  * folding and Valhall constant optimization. */
 
@@ -161,7 +202,36 @@ bi_apply_swizzle(uint32_t value, enum bi_swizzle swz)
 #undef H
 #undef B
 
-   unreachable("Invalid swizzle");
+   UNREACHABLE("Invalid swizzle");
+}
+
+static inline bool
+bi_swizzle_replicates_8(enum bi_swizzle swz)
+{
+   switch (swz) {
+   case BI_SWIZZLE_B0000:
+   case BI_SWIZZLE_B1111:
+   case BI_SWIZZLE_B2222:
+   case BI_SWIZZLE_B3333:
+      return true;
+   default:
+      return false;
+   }
+}
+
+static inline bool
+bi_swizzle_replicates_16(enum bi_swizzle swz)
+{
+   switch (swz) {
+   case BI_SWIZZLE_H00:
+   case BI_SWIZZLE_H11:
+      return true;
+   default:
+      /* If a swizzle replicates every 8-bits, it also replicates
+       * every 16-bits, so allow 8-bit replicating swizzles.
+       */
+      return bi_swizzle_replicates_8(swz);
+   }
 }
 
 enum bi_index_type {
@@ -297,11 +367,21 @@ bi_half(bi_index idx, bool upper)
    return bi_swz_16(idx, upper, upper);
 }
 
+static inline bool
+bi_valid_lane_for_byte_swizzle(enum bi_swizzle swizzle, unsigned lane)
+{
+   unsigned channels[4];
+   if (bi_swizzle_to_byte_channels(swizzle, channels)) {
+      return lane == channels[0] || lane == channels[1] ||
+             lane == channels[2] || lane == channels[3];
+   }
+   return false;
+}
+
 static inline bi_index
 bi_byte(bi_index idx, unsigned lane)
 {
-   assert(idx.swizzle == BI_SWIZZLE_B0123);
-   assert(lane < 4);
+   assert(bi_valid_lane_for_byte_swizzle(idx.swizzle, lane));
    idx.swizzle = (enum bi_swizzle)(BI_SWIZZLE_B0 + lane);
    return idx;
 }
@@ -400,6 +480,12 @@ static inline bool
 bi_is_ssa(bi_index idx)
 {
    return idx.type == BI_INDEX_NORMAL;
+}
+
+static inline bool
+bi_is_zero(const bi_index idx)
+{
+   return idx.type == BI_INDEX_CONSTANT && idx.value == 0;
 }
 
 /* Compares equivalence as references. Does not compare offsets, swizzles, or
@@ -665,6 +751,12 @@ bi_is_scheduling_barrier(const bi_instr *I)
    return I->op == BI_OPCODE_NOP && I->scheduling_barrier;
 }
 
+static inline bool
+bi_is_branch(const bi_instr *I)
+{
+   return I != NULL && bi_opcode_props[I->op].branch;
+}
+
 /*
  * Safe helpers to remove destinations/sources at the end of the
  * destination/source array when changing opcodes. Unlike adding
@@ -907,7 +999,7 @@ bi_block_add_successor(bi_block *block, bi_block *successor)
       return;
    }
 
-   unreachable("Too many successors");
+   UNREACHABLE("Too many successors");
 }
 
 /* Subset of pan_shader_info needed per-variant, in order to support IDVS */
@@ -918,6 +1010,7 @@ struct bi_shader_info {
    unsigned tls_size;
    unsigned work_reg_count;
    unsigned push_offset;
+   unsigned init_fau_consts_count;
    bool has_ld_gclk_instr;
 };
 
@@ -942,7 +1035,7 @@ typedef struct {
    const struct pan_compile_inputs *inputs;
    nir_shader *nir;
    struct bi_shader_info info;
-   gl_shader_stage stage;
+   mesa_shader_stage stage;
    struct list_head blocks; /* list of bi_block */
    uint32_t quirks;
    unsigned arch;
@@ -979,6 +1072,8 @@ typedef struct {
     */
    bi_index preloaded[BI_MAX_REGS];
 
+   uint32_t fau_consts_count;
+
    /* For creating temporaries */
    unsigned ssa_alloc;
    unsigned reg_alloc;
@@ -1004,6 +1099,9 @@ typedef struct {
    unsigned loop_count;
    unsigned spills;
    unsigned fills;
+
+   /* alignment needed for registers during register allocation */
+   uint8_t *reg_alignment;
 } bi_context;
 
 static inline enum bi_round
@@ -1100,11 +1198,18 @@ bi_def_index(nir_def *def)
 static inline bi_index
 bi_src_index(nir_src *src)
 {
-   if (nir_src_is_const(*src) && nir_src_bit_size(*src) <= 32) {
-      return bi_imm_u32(nir_src_as_uint(*src));
-   } else {
-      return bi_def_index(src->ssa);
+   if (nir_src_is_const(*src)) {
+      unsigned bit_size = nir_src_bit_size(*src);
+      unsigned num_comps = nir_src_num_components(*src);
+      if (bit_size * num_comps <= 32) {
+         uint32_t imm = 0;
+         for (uint32_t i = 0; i < num_comps; i++)
+            imm |= nir_src_comp_as_uint(*src, i) << (i * bit_size);
+         return bi_imm_u32(imm);
+      }
    }
+
+   return bi_def_index(src->ssa);
 }
 
 /* Iterators for Bifrost IR */
@@ -1239,7 +1344,7 @@ bi_predecessor_index(bi_block *succ, bi_block *pred)
       index++;
    }
 
-   unreachable("Invalid predecessor");
+   UNREACHABLE("Invalid predecessor");
 }
 
 static inline bi_instr *
@@ -1294,6 +1399,7 @@ void bi_analyze_helper_terminate(bi_context *ctx);
 void bi_mark_clauses_td(bi_context *ctx);
 
 void bi_analyze_helper_requirements(bi_context *ctx);
+void bi_opt_control_flow(bi_context *ctx);
 void bi_opt_copy_prop(bi_context *ctx);
 void bi_opt_dce(bi_context *ctx, bool partial);
 void bi_opt_cse(bi_context *ctx);
@@ -1313,6 +1419,7 @@ void va_lower_split_64bit(bi_context *ctx);
 
 void bi_lower_opt_instructions(bi_context *ctx);
 
+void bi_iterator_schedule(bi_context *ctx);
 void bi_pressure_schedule(bi_context *ctx);
 void bi_schedule(bi_context *ctx);
 bool bi_can_fma(bi_instr *ins);
@@ -1593,7 +1700,7 @@ bi_builder_insert(bi_cursor *cursor, bi_instr *I)
       return;
    }
 
-   unreachable("Invalid cursor option");
+   UNREACHABLE("Invalid cursor option");
 }
 
 bi_instr *bi_csel_from_mux(bi_builder *b, const bi_instr *I, bool must_sign);
@@ -1608,6 +1715,9 @@ bi_dontcare(bi_builder *b)
       return bi_passthrough(BIFROST_SRC_FAU_HI);
 }
 
+bi_instr *bi_make_vec_to(bi_builder *b, bi_index dst, bi_index *src,
+                         unsigned *channel, unsigned count, unsigned bitsize);
+
 #define bi_worklist_init(ctx, w)        u_worklist_init(w, ctx->num_blocks, ctx)
 #define bi_worklist_push_head(w, block) u_worklist_push_head(w, block, index)
 #define bi_worklist_push_tail(w, block) u_worklist_push_tail(w, block, index)
@@ -1615,6 +1725,18 @@ bi_dontcare(bi_builder *b)
 #define bi_worklist_pop_head(w)         u_worklist_pop_head(w, bi_block, index)
 #define bi_worklist_peek_tail(w)        u_worklist_peek_tail(w, bi_block, index)
 #define bi_worklist_pop_tail(w)         u_worklist_pop_tail(w, bi_block, index)
+
+static inline void
+bi_record_use(bi_instr **uses, BITSET_WORD *multiple, bi_instr *I, unsigned s)
+{
+   unsigned v = I->src[s].value;
+
+   assert(I->src[s].type == BI_INDEX_NORMAL);
+   if (uses[v] && uses[v] != I)
+      BITSET_SET(multiple, v);
+   else
+      uses[v] = I;
+}
 
 /* NIR passes */
 

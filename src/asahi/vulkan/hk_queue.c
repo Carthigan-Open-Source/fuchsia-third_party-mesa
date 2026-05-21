@@ -86,12 +86,14 @@ asahi_fill_cdm_command(struct hk_device *dev, struct hk_cs *cs,
       .cdm_ctrl_stream_base = cs->addr,
       .cdm_ctrl_stream_end = cs->addr + len,
 
-      .sampler_heap = dev->samplers.table.bo->va->addr,
-      .sampler_count = dev->samplers.table.alloc,
-
       .ts.end.handle = cs->timestamp.end.handle,
       .ts.end.offset = cs->timestamp.end.offset_B,
    };
+
+   if (cs->uses_sampler_heap) {
+      cmd->sampler_heap = dev->samplers.table.bo->va->addr;
+      cmd->sampler_count = dev->samplers.table.alloc;
+   }
 
    if (cs->scratch.cs.main || cs->scratch.cs.preamble) {
       cmd->helper.data = dev->scratch.cs.buf->va->addr;
@@ -109,15 +111,6 @@ asahi_fill_vdm_command(struct hk_device *dev, struct hk_cs *cs,
    c->vdm_ctrl_stream_base = cs->addr;
 
    agx_pack(&c->ppp_ctrl, CR_PPP_CONTROL, cfg) {
-      /* If largePoints is not enabled, we optimize out point size writes so
-       * need to force points to have size 1.0 with this bit.
-       *
-       * If largePoints is enabled, we can't set this bit since our point size
-       * writes will get ignored.
-       *
-       * Yes, the hardware engineers messed this up. Dates back to IMG days.
-       */
-      cfg.default_point_size = !dev->vk.enabled_features.largePoints;
       cfg.enable_w_clamp = true;
       cfg.fixed_point_format = 1;
    }
@@ -199,8 +192,10 @@ asahi_fill_vdm_command(struct hk_device *dev, struct hk_cs *cs,
    c->isp_scissor_base = cs->uploaded_scissor;
    c->isp_dbias_base = cs->uploaded_zbias;
 
-   c->sampler_heap = dev->samplers.table.bo->va->addr;
-   c->sampler_count = dev->samplers.table.alloc;
+   if (cs->uses_sampler_heap) {
+      c->sampler_heap = dev->samplers.table.bo->va->addr;
+      c->sampler_count = dev->samplers.table.alloc;
+   }
 
    c->isp_oclqry_base = dev->occlusion_queries.bo->va->addr;
 
@@ -231,7 +226,7 @@ asahi_fill_sync(struct drm_asahi_sync *sync, struct vk_sync *vk_sync,
                 uint64_t value)
 {
    if (unlikely(!vk_sync_type_is_drm_syncobj(vk_sync->type))) {
-      unreachable("Unsupported sync type");
+      UNREACHABLE("Unsupported sync type");
       return;
    }
 
@@ -817,11 +812,6 @@ queue_submit(struct hk_device *dev, struct hk_queue *queue,
    /* Now setup the command structs */
    struct util_dynarray payload;
    util_dynarray_init(&payload, NULL);
-   union drm_asahi_cmd *cmds = malloc(sizeof(*cmds) * command_count);
-   if (cmds == NULL) {
-      free(cmds);
-      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
-   }
 
    unsigned nr_vdm = 0, nr_cdm = 0;
 
@@ -868,9 +858,6 @@ queue_submit(struct hk_device *dev, struct hk_queue *queue,
    if (dev->dev.debug & AGX_DBG_TRACE) {
       agxdecode_drm_cmdbuf(dev->dev.agxdecode, &dev->dev.params, &payload,
                            true);
-
-      agxdecode_image_heap(dev->dev.agxdecode, dev->images.bo->va->addr,
-                           dev->images.alloc);
 
       agxdecode_next_frame();
    }
@@ -946,19 +933,23 @@ translate_priority(VkQueueGlobalPriorityKHR prio)
       return DRM_ASAHI_PRIORITY_LOW;
 
    default:
-      unreachable("Invalid VkQueueGlobalPriorityKHR");
+      UNREACHABLE("Invalid VkQueueGlobalPriorityKHR");
    }
 }
 
 VkResult
-hk_queue_init(struct hk_device *dev, struct hk_queue *queue,
-              const VkDeviceQueueCreateInfo *pCreateInfo,
+hk_queue_init(struct hk_device *dev, const VkDeviceQueueCreateInfo *pCreateInfo,
               uint32_t index_in_family)
 {
    struct hk_physical_device *pdev = hk_device_physical(dev);
    VkResult result;
 
    assert(pCreateInfo->queueFamilyIndex < pdev->queue_family_count);
+
+   struct hk_queue *queue = vk_zalloc(&dev->vk.alloc, sizeof(struct hk_queue),
+                                      8, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+   if (!queue)
+      return VK_ERROR_OUT_OF_HOST_MEMORY;
 
    const VkDeviceQueueGlobalPriorityCreateInfoKHR *priority_info =
       vk_find_struct_const(pCreateInfo->pNext,
@@ -1010,4 +1001,5 @@ hk_queue_finish(struct hk_device *dev, struct hk_queue *queue)
    drmSyncobjDestroy(dev->dev.fd, queue->drm.syncobj);
    agx_destroy_command_queue(&dev->dev, queue->drm.id);
    vk_queue_finish(&queue->vk);
+   vk_free(&dev->vk.alloc, queue);
 }

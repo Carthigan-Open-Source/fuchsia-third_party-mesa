@@ -81,7 +81,7 @@ struct lower_distance_state {
    /**
     * Type of shader we are compiling (e.g. MESA_SHADER_VERTEX)
     */
-   gl_shader_stage shader_stage;
+   mesa_shader_stage shader_stage;
    const char *in_name;
    int total_size;
    int offset;
@@ -138,7 +138,7 @@ replace_var_declaration(struct lower_distance_state *state, nir_shader *sh,
       old_var = &state->old_distance_in_var;
       new_var = &state->new_distance_in_var;
    } else {
-      unreachable("not reached");
+      UNREACHABLE("not reached");
    }
 
    *old_var = var;
@@ -146,8 +146,8 @@ replace_var_declaration(struct lower_distance_state *state, nir_shader *sh,
    if (!(*new_var)) {
       unsigned new_size = (state->total_size + 3) / 4;
 
-      *new_var = rzalloc(sh, nir_variable);
-      (*new_var)->name = ralloc_strdup(*new_var, GLSL_CLIP_VAR_NAME);
+      *new_var = nir_variable_create_zeroed(sh);
+      nir_variable_set_name(sh, *new_var, GLSL_CLIP_VAR_NAME);
       (*new_var)->data.mode = var->data.mode;
       (*new_var)->data.location = VARYING_SLOT_CLIP_DIST0;
       (*new_var)->data.assigned = true;
@@ -178,6 +178,8 @@ replace_var_declaration(struct lower_distance_state *state, nir_shader *sh,
          assert((var->data.mode == nir_var_shader_in &&
                  (sh->info.stage == MESA_SHADER_GEOMETRY ||
                   sh->info.stage == MESA_SHADER_TESS_EVAL)) ||
+                (var->data.mode == nir_var_shader_out &&
+                 sh->info.stage == MESA_SHADER_MESH) ||
                 sh->info.stage == MESA_SHADER_TESS_CTRL);
 
          assert(glsl_get_base_type(glsl_get_array_element(glsl_get_array_element(var->type))) ==

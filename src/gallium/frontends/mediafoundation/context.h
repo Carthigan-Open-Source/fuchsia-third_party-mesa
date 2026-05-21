@@ -38,20 +38,21 @@ typedef class DX12EncodeContext
    struct pipe_fence_handle *pAsyncFence = NULL;
    std::vector<struct pipe_resource *> pOutputBitRes;
    std::vector<struct pipe_fence_handle *> pSliceFences;
-#if ( USE_D3D12_PREVIEW_HEADERS && ( D3D12_PREVIEW_SDK_VERSION >= 717 ) )
    D3D12_VIDEO_ENCODER_COMPRESSED_BITSTREAM_NOTIFICATION_MODE sliceNotificationMode =
       D3D12_VIDEO_ENCODER_COMPRESSED_BITSTREAM_NOTIFICATION_MODE_FULL_FRAME;
-#endif   // (USE_D3D12_PREVIEW_HEADERS && (D3D12_PREVIEW_SDK_VERSION >= 717))
    pipe_resource *pPipeResourceQPMapStats = nullptr;
    pipe_resource *pPipeResourceSATDMapStats = nullptr;
    pipe_resource *pPipeResourceRCBitAllocMapStats = nullptr;
    pipe_resource *pPipeResourcePSNRStats = nullptr;
+   BOOL bUseSATDMapAllocator = FALSE;
+   BOOL bUseBitsusedMapAllocator = FALSE;
 
    // Keep all the media and sync objects until encode is done
    // and then signal EnqueueResourceRelease so the media
    // producer (e.g decoder) can reuse the buffer in their pool
    pipe_video_buffer *pPipeVideoBuffer = nullptr;
    pipe_video_buffer *pDownscaledTwoPassPipeVideoBuffer = nullptr;
+   pipe_fence_handle *pDownscaledTwoPassPipeVideoBufferCompletionFence = nullptr;
    ComPtr<IMFMediaBuffer> spMediaBuffer;
    ComPtr<IMFD3D12SynchronizationObjectCommands> spSyncObjectCommands;
    ID3D12CommandQueue *pSyncObjectQueue = nullptr;   // weakref
@@ -134,6 +135,28 @@ typedef class DX12EncodeContext
       return result;
    }
 
+   void SetPipeQPMapBufferInfo( void *pQPMap, const uint32_t QPMapSize )
+   {
+      switch( m_Codec )
+      {
+         case D3D12_VIDEO_ENCODER_CODEC_H264:
+            encoderPicInfo.h264enc.input_qpmap_info.input_qpmap_cpu = static_cast<int8_t *>( pQPMap );
+            encoderPicInfo.h264enc.input_qpmap_info.qp_map_values_count = QPMapSize / sizeof( int8_t );
+            encoderPicInfo.h264enc.input_qpmap_info.input_qp_mode = PIPE_ENC_QPMAP_INPUT_MODE_CPU_BUFFER_8BIT;
+            break;
+         case D3D12_VIDEO_ENCODER_CODEC_HEVC:
+            encoderPicInfo.h265enc.input_qpmap_info.input_qpmap_cpu = static_cast<int8_t *>( pQPMap );
+            encoderPicInfo.h265enc.input_qpmap_info.qp_map_values_count = QPMapSize / sizeof( int8_t );
+            encoderPicInfo.h265enc.input_qpmap_info.input_qp_mode = PIPE_ENC_QPMAP_INPUT_MODE_CPU_BUFFER_8BIT;
+            break;
+         case D3D12_VIDEO_ENCODER_CODEC_AV1:
+            encoderPicInfo.av1enc.input_qpmap_info.input_qpmap_cpu = static_cast<int16_t *>( pQPMap );
+            encoderPicInfo.av1enc.input_qpmap_info.qp_map_values_count = QPMapSize / sizeof( int16_t );
+            encoderPicInfo.av1enc.input_qpmap_info.input_qp_mode = PIPE_ENC_QPMAP_INPUT_MODE_CPU_BUFFER_16BIT;
+            break;
+      }
+   }
+
    UINT32 GetFrameRateDenominator()
    {
       UINT32 result = 0;
@@ -184,15 +207,34 @@ typedef class DX12EncodeContext
 
       if( pPipeResourceQPMapStats )
          pVlScreen->pscreen->resource_destroy( pVlScreen->pscreen, pPipeResourceQPMapStats );
-      if( pPipeResourceSATDMapStats )
-         pVlScreen->pscreen->resource_destroy( pVlScreen->pscreen, pPipeResourceSATDMapStats );
-      if( pPipeResourceRCBitAllocMapStats )
-         pVlScreen->pscreen->resource_destroy( pVlScreen->pscreen, pPipeResourceRCBitAllocMapStats );
+
+      if( bUseSATDMapAllocator )
+      {
+         pPipeResourceSATDMapStats = nullptr;
+      }
+      else
+      {
+         if( pPipeResourceSATDMapStats )
+            pVlScreen->pscreen->resource_destroy( pVlScreen->pscreen, pPipeResourceSATDMapStats );
+      }
+
+      if( bUseBitsusedMapAllocator )
+      {
+         pPipeResourceRCBitAllocMapStats = nullptr;
+      }
+      else
+      {
+         if( pPipeResourceRCBitAllocMapStats )
+            pVlScreen->pscreen->resource_destroy( pVlScreen->pscreen, pPipeResourceRCBitAllocMapStats );
+      }
+
       if( pPipeVideoBuffer )
          pPipeVideoBuffer->destroy( pPipeVideoBuffer );
       if( pDownscaledTwoPassPipeVideoBuffer )
          pDownscaledTwoPassPipeVideoBuffer->destroy( pDownscaledTwoPassPipeVideoBuffer );
       if( pPipeResourcePSNRStats )
          pVlScreen->pscreen->resource_destroy( pVlScreen->pscreen, pPipeResourcePSNRStats );
+      if( pDownscaledTwoPassPipeVideoBufferCompletionFence )
+         pVlScreen->pscreen->fence_reference( pVlScreen->pscreen, &pDownscaledTwoPassPipeVideoBufferCompletionFence, NULL );
    }
 } *LPDX12EncodeContext;

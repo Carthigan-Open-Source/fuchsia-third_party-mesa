@@ -184,7 +184,7 @@ loader_dri3_blit_context_get(struct loader_dri3_drawable *draw)
 
    if (!blit_context.ctx) {
       blit_context.ctx = driCreateNewContext(draw->dri_screen_render_gpu,
-                                                           NULL, NULL, NULL);
+                                             NULL, NULL, NULL, true);
       blit_context.cur_screen = draw->dri_screen_render_gpu;
    }
 
@@ -487,7 +487,7 @@ dri3_handle_present_event(struct loader_dri3_drawable *draw,
                           xcb_present_generic_event_t *ge)
 {
    switch (ge->evtype) {
-   case XCB_PRESENT_CONFIGURE_NOTIFY: {
+   case XCB_PRESENT_EVENT_CONFIGURE_NOTIFY: {
       xcb_present_configure_notify_event_t *ce = (void *) ge;
       if (ce->pixmap_flags & PresentWindowDestroyed) {
          free(ge);
@@ -500,7 +500,7 @@ dri3_handle_present_event(struct loader_dri3_drawable *draw,
       dri_invalidate_drawable(draw->dri_drawable);
       break;
    }
-   case XCB_PRESENT_COMPLETE_NOTIFY: {
+   case XCB_PRESENT_EVENT_COMPLETE_NOTIFY: {
       xcb_present_complete_notify_event_t *ce = (void *) ge;
 
       /* Compute the processed SBC number from the received 32-bit serial number
@@ -2144,7 +2144,7 @@ dri3_free_buffers(struct dri_drawable *driDrawable,
       n_id = (draw->cur_blit_source == LOADER_DRI3_FRONT_ID) ? 0 : 1;
       break;
    default:
-      unreachable("unhandled buffer_type");
+      UNREACHABLE("unhandled buffer_type");
    }
 
    for (buf_id = first_id; buf_id < first_id + n_id; buf_id++)

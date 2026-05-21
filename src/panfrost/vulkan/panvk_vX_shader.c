@@ -1,4 +1,5 @@
 /*
+ * Copyright © 2025 Arm Ltd.
  * Copyright © 2021 Collabora Ltd.
  *
  * Derived from tu_shader.c which is:
@@ -62,8 +63,10 @@
 #include "vk_shader.h"
 #include "vk_util.h"
 
+#define FAU_WORD_COUNT 64
+
 struct panvk_lower_sysvals_context {
-   struct panvk_shader *shader;
+   struct panvk_shader_variant *shader;
    const struct vk_graphics_pipeline_state *state;
 };
 
@@ -342,7 +345,7 @@ panvk_buffer_ubo_addr_format(VkPipelineRobustnessBufferBehaviorEXT robustness)
       return PAN_ARCH < 9 ? nir_address_format_32bit_index_offset
                            : nir_address_format_vec2_index_32bit_offset;
    default:
-      unreachable("Invalid robust buffer access behavior");
+      UNREACHABLE("Invalid robust buffer access behavior");
    }
 }
 
@@ -358,13 +361,13 @@ panvk_buffer_ssbo_addr_format(VkPipelineRobustnessBufferBehaviorEXT robustness)
       return PAN_ARCH < 9 ? nir_address_format_64bit_bounded_global
                            : nir_address_format_vec2_index_32bit_offset;
    default:
-      unreachable("Invalid robust buffer access behavior");
+      UNREACHABLE("Invalid robust buffer access behavior");
    }
 }
 
 static const nir_shader_compiler_options *
 panvk_get_nir_options(UNUSED struct vk_physical_device *vk_pdev,
-                      UNUSED gl_shader_stage stage,
+                      UNUSED mesa_shader_stage stage,
                       UNUSED const struct vk_pipeline_robustness_state *rs)
 {
    struct panvk_physical_device *phys_dev = to_panvk_physical_device(vk_pdev);
@@ -373,7 +376,7 @@ panvk_get_nir_options(UNUSED struct vk_physical_device *vk_pdev,
 
 static struct spirv_to_nir_options
 panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
-                        UNUSED gl_shader_stage stage,
+                        UNUSED mesa_shader_stage stage,
                         const struct vk_pipeline_robustness_state *rs)
 {
    return (struct spirv_to_nir_options){
@@ -385,10 +388,12 @@ panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
 }
 
 static void
-panvk_preprocess_nir(UNUSED struct vk_physical_device *vk_pdev,
+panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
                      nir_shader *nir,
                      UNUSED const struct vk_pipeline_robustness_state *rs)
 {
+   struct panvk_physical_device *pdev = to_panvk_physical_device(vk_pdev);
+
    /* Ensure to regroup output variables at the same location */
    if (nir->info.stage == MESA_SHADER_FRAGMENT)
       NIR_PASS(_, nir, nir_opt_vectorize_io_vars, nir_var_shader_out);
@@ -412,37 +417,29 @@ panvk_preprocess_nir(UNUSED struct vk_physical_device *vk_pdev,
    NIR_PASS(_, nir, nir_opt_barrier_modes);
    NIR_PASS(_, nir, nir_opt_acquire_release_barriers, SCOPE_DEVICE);
 
-   /* Do texture lowering here.  Yes, it's a duplication of the texture
-    * lowering in bifrost_compile.  However, we need to lower texture stuff
+   /* Do texture lowering here. We need to lower texture stuff
     * now, before we call panvk_per_arch(nir_lower_descriptors)() because some
     * of the texture lowering generates nir_texop_txs which we handle as part
     * of descriptor lowering.
     *
-    * TODO: We really should be doing this in common code, not dpulicated in
-    * panvk.  In order to do that, we need to rework the panfrost compile
+    * TODO: We really should be doing this in common code, not duplicated in
+    * panvk. In order to do that, we need to rework the panfrost compile
     * flow to look more like the Intel flow:
     *
     *  1. Compile SPIR-V to NIR and maybe do a tiny bit of lowering that needs
     *     to be done really early.
     *
-    *  2. pan_preprocess_nir: Does common lowering and runs the optimization
+    *  2. pan_shader_preprocess: Does common lowering and runs the optimization
     *     loop.  Nothing here should be API-specific.
     *
     *  3. Do additional lowering in panvk
     *
-    *  4. pan_postprocess_nir: Does final lowering and runs the optimization
+    *  4. pan_shader_postprocess: Does final lowering and runs the optimization
     *     loop again.  This can happen as part of the final compile.
     *
     * This would give us a better place to do panvk-specific lowering.
     */
-   nir_lower_tex_options lower_tex_options = {
-      .lower_txs_lod = true,
-      .lower_txp = ~0,
-      .lower_tg4_offsets = true,
-      .lower_txd_cube_map = true,
-      .lower_invalid_implicit_lod = true,
-   };
-   NIR_PASS(_, nir, nir_lower_tex, &lower_tex_options);
+   pan_shader_lower_texture_early(nir, pdev->kmod.props.gpu_id);
    NIR_PASS(_, nir, nir_lower_system_values);
 
    nir_lower_compute_system_values_options options = {
@@ -456,6 +453,10 @@ panvk_preprocess_nir(UNUSED struct vk_physical_device *vk_pdev,
 
    NIR_PASS(_, nir, nir_split_var_copies);
    NIR_PASS(_, nir, nir_lower_var_copies);
+
+   uint64_t core_max_id = util_last_bit(pdev->kmod.props.shader_present) - 1;
+   NIR_PASS(_, nir, nir_inline_sysval, nir_intrinsic_load_core_max_id_arm,
+            core_max_id);
 }
 
 static void
@@ -566,7 +567,7 @@ collect_push_constant(struct nir_builder *b, nir_intrinsic_instr *intr,
    if (intr->intrinsic != nir_intrinsic_load_push_constant)
       return false;
 
-   struct panvk_shader *shader = data;
+   struct panvk_shader_variant *shader = data;
    uint32_t base = nir_intrinsic_base(intr);
    bool is_sysval = base >= SYSVALS_PUSH_CONST_BASE;
    uint32_t offset, size;
@@ -605,7 +606,7 @@ move_push_constant(struct nir_builder *b, nir_intrinsic_instr *intr, void *data)
    if (intr->intrinsic != nir_intrinsic_load_push_constant)
       return false;
 
-   struct panvk_shader *shader = data;
+   struct panvk_shader_variant *shader = data;
    unsigned base = nir_intrinsic_base(intr);
    bool is_sysval = base >= SYSVALS_PUSH_CONST_BASE;
 
@@ -661,7 +662,7 @@ move_push_constant(struct nir_builder *b, nir_intrinsic_instr *intr, void *data)
 }
 
 static void
-lower_load_push_consts(nir_shader *nir, struct panvk_shader *shader)
+lower_load_push_consts(nir_shader *nir, struct panvk_shader_variant *shader)
 {
    /* Before we lower load_push_constant()s with a dynamic offset to global
     * loads, we want to run a few optimization passes to get rid of offset
@@ -687,7 +688,7 @@ lower_load_push_consts(nir_shader *nir, struct panvk_shader *shader)
    /* We always reserve the 4 blend constant words for fragment shaders,
     * because we don't know the blend configuration at this point, and
     * we might end up with a blend shader reading those blend constants. */
-   if (shader->vk.stage == MESA_SHADER_FRAGMENT) {
+   if (nir->info.stage == MESA_SHADER_FRAGMENT) {
       /* We rely on blend constants being placed first and covering 4 words. */
       STATIC_ASSERT(
          offsetof(struct panvk_graphics_sysvals, blend.constants) == 0 &&
@@ -712,10 +713,11 @@ lower_load_push_consts(nir_shader *nir, struct panvk_shader *shader)
     * needed in the blend shader. */
    shader->fau.sysval_count = BITSET_COUNT(shader->fau.used_sysvals);
    /* 32 FAUs (256 bytes) are reserved for API push constants */
-   assert(shader->fau.sysval_count <= 64 - 32 && "too many sysval FAUs");
+   assert(shader->fau.sysval_count <= FAU_WORD_COUNT - 32 &&
+          "too many sysval FAUs");
    shader->fau.total_count =
       shader->fau.sysval_count + BITSET_COUNT(shader->fau.used_push_consts);
-   assert(shader->fau.total_count <= 64 &&
+   assert(shader->fau.total_count <= FAU_WORD_COUNT &&
           "asking for more FAUs than the hardware has to offer");
 
    if (!progress)
@@ -756,6 +758,12 @@ lookup_ycbcr_conversion(const void *_state, uint32_t set,
           &sampler->vk.ycbcr_conversion->state : NULL;
 }
 
+static int
+glsl_type_size(const struct glsl_type *type, bool bindless)
+{
+   return glsl_count_attribute_slots(type, false);
+}
+
 static void
 panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
                 uint32_t set_layout_count,
@@ -764,11 +772,14 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
                 uint32_t *noperspective_varyings,
                 const struct vk_graphics_pipeline_state *state,
                 const struct pan_compile_inputs *compile_input,
-                struct panvk_shader *shader)
+                struct panvk_shader_variant *shader)
 {
-   struct panvk_instance *instance =
-      to_panvk_instance(dev->vk.physical->instance);
-   gl_shader_stage stage = nir->info.stage;
+   mesa_shader_stage stage = nir->info.stage;
+
+   const nir_opt_access_options access_options = {
+      .is_vulkan = true,
+   };
+   NIR_PASS(_, nir, nir_opt_access, &access_options);
 
 #if PAN_ARCH >= 10
    if (stage == MESA_SHADER_VERTEX && compile_input->view_mask) {
@@ -854,7 +865,7 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
             nir_metadata_control_flow, NULL);
 #endif
 
-   if (gl_shader_stage_uses_workgroup(stage)) {
+   if (mesa_shader_stage_uses_workgroup(stage)) {
       NIR_PASS(_, nir, nir_lower_vars_to_explicit_types, nir_var_mem_shared,
                shared_type_info);
 
@@ -901,12 +912,29 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
    NIR_PASS(_, nir, nir_lower_global_vars_to_local);
 
    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
-   if (unlikely(instance->debug_flags & PANVK_DEBUG_NIR)) {
+   if (PANVK_DEBUG(NIR)) {
       fprintf(stderr, "translated nir:\n");
       nir_print_shader(nir, stderr);
    }
 
    pan_shader_preprocess(nir, compile_input->gpu_id);
+
+   NIR_PASS(_, nir, nir_lower_io, nir_var_shader_in | nir_var_shader_out,
+            glsl_type_size, nir_lower_io_use_interpolated_input_intrinsics);
+
+   if (nir->info.stage == MESA_SHADER_VERTEX)
+      NIR_PASS(_, nir, pan_nir_lower_noperspective_vs);
+   if (nir->info.stage == MESA_SHADER_FRAGMENT)
+      NIR_PASS(_, nir, pan_nir_lower_noperspective_fs);
+
+   /* nir_lower[_explicit]_io is lazy and emits mul+add chains even for
+    * offsets it could figure out are constant.  Do some constant folding
+    * before bifrost_nir_lower_store_component below.
+    */
+   NIR_PASS(_, nir, nir_opt_constant_folding);
+
+   pan_shader_lower_texture(nir, compile_input->gpu_id);
+   pan_shader_postprocess(nir, compile_input->gpu_id);
 
    if (stage == MESA_SHADER_VERTEX)
       NIR_PASS(_, nir, nir_shader_intrinsics_pass, panvk_lower_load_vs_input,
@@ -921,9 +949,11 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
    if (PAN_ARCH < 9 && stage == MESA_SHADER_VERTEX)
       NIR_PASS(_, nir, pan_lower_image_index, MAX_VS_ATTRIBS);
 
-   if (noperspective_varyings && stage == MESA_SHADER_VERTEX)
-      NIR_PASS(_, nir, pan_nir_lower_static_noperspective,
+   if (noperspective_varyings && stage == MESA_SHADER_VERTEX) {
+      NIR_PASS(_, nir, nir_inline_sysval,
+               nir_intrinsic_load_noperspective_varyings_pan,
                *noperspective_varyings);
+   }
 
    struct panvk_lower_sysvals_context lower_sysvals_ctx = {
       .shader = shader,
@@ -940,7 +970,7 @@ static VkResult
 panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
                   VkShaderCreateFlagsEXT shader_flags,
                   struct pan_compile_inputs *compile_input,
-                  struct panvk_shader *shader)
+                  struct panvk_shader_variant *shader)
 {
    const bool dump_asm =
       shader_flags & VK_SHADER_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_MESA;
@@ -948,6 +978,11 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
    struct util_dynarray binary;
    util_dynarray_init(&binary, NULL);
    pan_shader_compile(nir, compile_input, &binary, &shader->info);
+
+   /* Propagate potential additional FAU values into the panvk info struct. */
+   /* FAU consts are pushed as 32bit values, but total_count is for 64bit
+    * ones. */
+   shader->fau.total_count += DIV_ROUND_UP(shader->info.fau_consts_count, 2);
 
    void *bin_ptr = util_dynarray_element(&binary, uint8_t, 0);
    unsigned bin_size = util_dynarray_num_elements(&binary, uint8_t);
@@ -1030,7 +1065,7 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
          (nir->info.stage == MESA_SHADER_VERTEX ? MAX_VS_ATTRIBS : 0);
 #endif
 
-   switch (shader->info.stage) {
+   switch (nir->info.stage) {
    case MESA_SHADER_COMPUTE:
    case MESA_SHADER_KERNEL:
       shader->cs.local_size.x = nir->info.workgroup_size[0];
@@ -1051,7 +1086,7 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
 
 #if PAN_ARCH >= 9
 static enum mali_flush_to_zero_mode
-shader_ftz_mode(struct panvk_shader *shader)
+shader_ftz_mode(struct panvk_shader_variant *shader)
 {
    if (shader->info.ftz_fp32) {
       if (shader->info.ftz_fp16)
@@ -1069,7 +1104,8 @@ shader_ftz_mode(struct panvk_shader *shader)
 #endif
 
 static VkResult
-panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
+panvk_shader_upload(struct panvk_device *dev,
+                    struct panvk_shader_variant *shader,
                     const VkAllocationCallbacks *pAllocator)
 {
    shader->code_mem = (struct panvk_priv_mem){0};
@@ -1098,8 +1134,8 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
 
    pan_cast_and_pack(panvk_priv_mem_host_addr(shader->rsd), RENDERER_STATE,
                      cfg) {
-      pan_shader_prepare_rsd(&shader->info, panvk_shader_get_dev_addr(shader),
-                             &cfg);
+      pan_shader_prepare_rsd(&shader->info,
+                             panvk_shader_variant_get_dev_addr(shader), &cfg);
    }
 #else
    if (shader->info.stage != MESA_SHADER_VERTEX) {
@@ -1120,7 +1156,7 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
 
          cfg.register_allocation =
             pan_register_allocation(shader->info.work_reg_count);
-         cfg.binary = panvk_shader_get_dev_addr(shader);
+         cfg.binary = panvk_shader_variant_get_dev_addr(shader);
          cfg.preload.r48_r63 = (shader->info.preload >> 48);
          cfg.flush_to_zero_mode = shader_ftz_mode(shader);
 
@@ -1139,7 +1175,7 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
          cfg.stage = pan_shader_stage(&shader->info);
          cfg.register_allocation =
             pan_register_allocation(shader->info.work_reg_count);
-         cfg.binary = panvk_shader_get_dev_addr(shader);
+         cfg.binary = panvk_shader_variant_get_dev_addr(shader);
          cfg.preload.r48_r63 = (shader->info.preload >> 48);
          cfg.flush_to_zero_mode = shader_ftz_mode(shader);
       }
@@ -1154,8 +1190,8 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
          cfg.stage = pan_shader_stage(&shader->info);
          cfg.register_allocation =
             pan_register_allocation(shader->info.work_reg_count);
-         cfg.binary =
-            panvk_shader_get_dev_addr(shader) + shader->info.vs.no_psiz_offset;
+         cfg.binary = panvk_shader_variant_get_dev_addr(shader) +
+                      shader->info.vs.no_psiz_offset;
          cfg.preload.r48_r63 = (shader->info.preload >> 48);
          cfg.flush_to_zero_mode = shader_ftz_mode(shader);
       }
@@ -1171,7 +1207,7 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
          cfg.vertex_warp_limit = MALI_WARP_LIMIT_HALF;
          cfg.register_allocation =
             pan_register_allocation(shader->info.work_reg_count);
-         cfg.binary = panvk_shader_get_dev_addr(shader);
+         cfg.binary = panvk_shader_variant_get_dev_addr(shader);
          cfg.preload.r48_r63 = (shader->info.preload >> 48);
          cfg.flush_to_zero_mode = shader_ftz_mode(shader);
       }
@@ -1187,8 +1223,8 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
          cfg.vertex_warp_limit = MALI_WARP_LIMIT_HALF;
          cfg.register_allocation =
             pan_register_allocation(shader->info.work_reg_count);
-         cfg.binary =
-            panvk_shader_get_dev_addr(shader) + shader->info.vs.no_psiz_offset;
+         cfg.binary = panvk_shader_variant_get_dev_addr(shader) +
+                      shader->info.vs.no_psiz_offset;
          cfg.preload.r48_r63 = (shader->info.preload >> 48);
          cfg.flush_to_zero_mode = shader_ftz_mode(shader);
       }
@@ -1206,7 +1242,7 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
             cfg.stage = pan_shader_stage(&shader->info);
             cfg.vertex_warp_limit = MALI_WARP_LIMIT_FULL;
             cfg.register_allocation = pan_register_allocation(work_count);
-            cfg.binary = panvk_shader_get_dev_addr(shader) +
+            cfg.binary = panvk_shader_variant_get_dev_addr(shader) +
                          shader->info.vs.secondary_offset;
             cfg.preload.r48_r63 = (shader->info.vs.secondary_preload >> 48);
             cfg.flush_to_zero_mode = shader_ftz_mode(shader);
@@ -1220,13 +1256,8 @@ panvk_shader_upload(struct panvk_device *dev, struct panvk_shader *shader,
 }
 
 static void
-panvk_shader_destroy(struct vk_device *vk_dev, struct vk_shader *vk_shader,
-                     const VkAllocationCallbacks *pAllocator)
+panvk_shader_variant_destroy(struct panvk_shader_variant *shader)
 {
-   struct panvk_device *dev = to_panvk_device(vk_dev);
-   struct panvk_shader *shader =
-      container_of(vk_shader, struct panvk_shader, vk);
-
    free((void *)shader->asm_str);
    ralloc_free((void *)shader->nir_str);
 
@@ -1252,8 +1283,20 @@ panvk_shader_destroy(struct vk_device *vk_dev, struct vk_shader *vk_shader,
 
    if (shader->own_bin)
       free((void *)shader->bin_ptr);
+}
 
-   vk_shader_free(&dev->vk, pAllocator, &shader->vk);
+static void
+panvk_shader_destroy(struct vk_device *vk_dev, struct vk_shader *vk_shader,
+                     const VkAllocationCallbacks *pAllocator)
+{
+   struct panvk_shader *shader =
+      container_of(vk_shader, struct panvk_shader, vk);
+
+   panvk_shader_foreach_variant(shader, variant) {
+      panvk_shader_variant_destroy(variant);
+   }
+
+   vk_shader_free(vk_dev, pAllocator, &shader->vk);
 }
 
 static const struct vk_shader_ops panvk_shader_ops;
@@ -1275,47 +1318,118 @@ panvk_compile_shader(struct panvk_device *dev,
    /* We consume the NIR, regardless of success or failure */
    nir_shader *nir = info->nir;
 
+   size_t size =
+      sizeof(struct panvk_shader) + sizeof(struct panvk_shader_variant) *
+                                       panvk_shader_num_variants(info->stage);
    shader = vk_shader_zalloc(&dev->vk, &panvk_shader_ops, info->stage,
-                             pAllocator, sizeof(*shader));
+                             pAllocator, size);
    if (shader == NULL)
       return panvk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
 
-   shader->own_bin = true;
+   nir_variable_mode robust2_modes = 0;
+   if (info->robustness->uniform_buffers == VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT)
+      robust2_modes |= nir_var_mem_ubo;
+   if (info->robustness->storage_buffers == VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_ROBUST_BUFFER_ACCESS_2_EXT)
+      robust2_modes |= nir_var_mem_ssbo;
+
    struct pan_compile_inputs inputs = {
       .gpu_id = phys_dev->kmod.props.gpu_id,
+      .gpu_variant = phys_dev->kmod.props.gpu_variant,
       .view_mask = (state && state->rp) ? state->rp->view_mask : 0,
+      .robust2_modes = robust2_modes,
    };
 
    if (info->stage == MESA_SHADER_FRAGMENT && state != NULL &&
        state->ms != NULL && state->ms->sample_shading_enable)
       nir->info.fs.uses_sample_shading = true;
 
-   panvk_lower_nir(dev, nir, info->set_layout_count, info->set_layouts,
-                   info->robustness, noperspective_varyings, state, &inputs,
-                   shader);
+   if (info->stage == MESA_SHADER_VERTEX) {
+      struct pan_compile_inputs input_variants[PANVK_VS_VARIANTS] = {0};
+      nir_shader *nir_variants[PANVK_VS_VARIANTS] = {0};
+
+      /* First we apply lowering for variants */
+      for (enum panvk_vs_variant v = 0; v < PANVK_VS_VARIANTS; ++v) {
+         struct panvk_shader_variant *variant = &shader->variants[v];
+         bool last = (v + 1) == PANVK_VS_VARIANTS;
+
+         input_variants[v] = inputs;
+
+         /* Each variant gets its own NIR. To save an extra clone, we use the
+          * original NIR for the last stage.
+          */
+         nir_variants[v] = last ? nir : nir_shader_clone(NULL, nir);
+
+         panvk_lower_nir(dev, nir_variants[v], info->set_layout_count,
+                         info->set_layouts, info->robustness,
+                         noperspective_varyings, state, &input_variants[v],
+                         variant);
+
+         /* Allow the remaining FAU space to be filled with constants. */
+         input_variants[v].fau_consts.max_amount =
+            2 * (FAU_WORD_COUNT - variant->fau.total_count);
+         input_variants[v].fau_consts.offset = variant->fau.total_count * 2;
+         input_variants[v].fau_consts.values = &variant->info.fau_consts[0];
+         assert(input_variants[v].fau_consts.max_amount <= ARRAY_SIZE(variant->info.fau_consts));
+
+         variant->own_bin = true;
+
+         result = panvk_compile_nir(dev, nir_variants[v], info->flags,
+                                    &input_variants[v], variant);
+
+         /* We need to update info.push.count because it's used to initialize the
+         * RSD in pan_shader_prepare_rsd(). */
+         variant->info.push.count = variant->fau.total_count * 2;
+
+         if (result != VK_SUCCESS) {
+            panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
+            return result;
+         }
+
+         result = panvk_shader_upload(dev, variant, pAllocator);
+
+         if (result != VK_SUCCESS) {
+            panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
+            return result;
+         }
+      }
+   } else {
+      struct panvk_shader_variant *variant =
+         (struct panvk_shader_variant *)panvk_shader_only_variant(shader);
+      variant->own_bin = true;
+
+      panvk_lower_nir(dev, nir, info->set_layout_count, info->set_layouts,
+                      info->robustness, noperspective_varyings, state, &inputs,
+                      variant);
 
 #if PAN_ARCH >= 9
-   if (info->stage == MESA_SHADER_FRAGMENT)
-      /* Use LD_VAR_BUF[_IMM] for varyings if possible. */
-      inputs.valhall.use_ld_var_buf = panvk_use_ld_var_buf(shader);
+      if (info->stage == MESA_SHADER_FRAGMENT)
+         /* Use LD_VAR_BUF[_IMM] for varyings if possible. */
+         inputs.valhall.use_ld_var_buf = panvk_use_ld_var_buf(variant);
 #endif
 
-   result = panvk_compile_nir(dev, nir, info->flags, &inputs, shader);
+      /* Allow the remaining FAU space to be filled with constants. */
+      inputs.fau_consts.max_amount = 2 * (FAU_WORD_COUNT - variant->fau.total_count);
+      inputs.fau_consts.offset = variant->fau.total_count * 2;
+      inputs.fau_consts.values = &variant->info.fau_consts[0];
+      assert(inputs.fau_consts.max_amount <= ARRAY_SIZE(variant->info.fau_consts));
 
-   /* We need to update info.push.count because it's used to initialize the
-    * RSD in pan_shader_prepare_rsd(). */
-   shader->info.push.count = shader->fau.total_count * 2;
+      result = panvk_compile_nir(dev, nir, info->flags, &inputs, variant);
 
-   if (result != VK_SUCCESS) {
-      panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
-      return result;
-   }
+      /* We need to update info.push.count because it's used to initialize the
+      * RSD in pan_shader_prepare_rsd(). */
+      variant->info.push.count = variant->fau.total_count * 2;
 
-   result = panvk_shader_upload(dev, shader, pAllocator);
+      if (result != VK_SUCCESS) {
+         panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
+         return result;
+      }
 
-   if (result != VK_SUCCESS) {
-      panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
-      return result;
+      result = panvk_shader_upload(dev, variant, pAllocator);
+
+      if (result != VK_SUCCESS) {
+         panvk_shader_destroy(&dev->vk, &shader->vk, pAllocator);
+         return result;
+      }
    }
 
    *shader_out = &shader->vk;
@@ -1333,20 +1447,26 @@ panvk_per_arch(create_shader_from_binary)(struct panvk_device *dev,
    struct panvk_shader *shader;
    VkResult result;
 
+   size_t size =
+      sizeof(struct panvk_shader) + sizeof(struct panvk_shader_variant) *
+                                       panvk_shader_num_variants(info->stage);
    shader = vk_shader_zalloc(&dev->vk, &panvk_shader_ops, info->stage,
-                             &dev->vk.alloc, sizeof(*shader));
+                             &dev->vk.alloc, size);
    if (shader == NULL)
       return panvk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
 
-   shader->info = *info;
-   shader->cs.local_size = local_size;
-   shader->bin_ptr = bin_ptr;
-   shader->bin_size = bin_size;
-   shader->own_bin = false;
-   shader->nir_str = NULL;
-   shader->asm_str = NULL;
+   assert(panvk_shader_num_variants(info->stage) == 1);
 
-   result = panvk_shader_upload(dev, shader, &dev->vk.alloc);
+   struct panvk_shader_variant *variant = &shader->variants[0];
+   variant->info = *info;
+   variant->cs.local_size = local_size;
+   variant->bin_ptr = bin_ptr;
+   variant->bin_size = bin_size;
+   variant->own_bin = false;
+   variant->nir_str = NULL;
+   variant->asm_str = NULL;
+
+   result = panvk_shader_upload(dev, variant, &dev->vk.alloc);
 
    if (result != VK_SUCCESS) {
       panvk_shader_destroy(&dev->vk, &shader->vk, &dev->vk.alloc);
@@ -1378,10 +1498,9 @@ panvk_compile_shaders(struct vk_device *vk_dev, uint32_t shader_count,
    for (i = shader_count - 1; i >= 0; i--) {
       uint32_t *noperspective_varyings_ptr =
          use_static_noperspective ? &noperspective_varyings : NULL;
-      result = panvk_compile_shader(dev, &infos[i], state,
-                                    noperspective_varyings_ptr,
-                                    pAllocator,
-                                    &shaders_out[i]);
+      result =
+         panvk_compile_shader(dev, &infos[i], state, noperspective_varyings_ptr,
+                              pAllocator, &shaders_out[i]);
 
       if (result != VK_SUCCESS)
          goto err_cleanup;
@@ -1391,9 +1510,11 @@ panvk_compile_shaders(struct vk_device *vk_dev, uint32_t shader_count,
       if (infos[i].nir->info.stage == MESA_SHADER_FRAGMENT) {
          struct panvk_shader *shader =
             container_of(shaders_out[i], struct panvk_shader, vk);
+         const struct panvk_shader_variant *variant =
+            panvk_shader_only_variant(shader);
 
          use_static_noperspective = true;
-         noperspective_varyings = shader->info.varyings.noperspective;
+         noperspective_varyings = variant->info.varyings.noperspective;
       }
 
       /* Clean up NIR for the current shader */
@@ -1421,18 +1542,21 @@ err_cleanup:
 }
 
 static VkResult
-shader_desc_info_deserialize(struct blob_reader *blob,
-                             struct panvk_shader *shader)
+shader_desc_info_deserialize(struct panvk_device *dev,
+                             struct blob_reader *blob,
+                             struct panvk_shader_variant *shader)
 {
    shader->desc_info.used_set_mask = blob_read_uint32(blob);
 
 #if PAN_ARCH < 9
    shader->desc_info.dyn_ubos.count = blob_read_uint32(blob);
    blob_copy_bytes(blob, shader->desc_info.dyn_ubos.map,
-                   shader->desc_info.dyn_ubos.count);
+                   sizeof(*shader->desc_info.dyn_ubos.map) *
+                      shader->desc_info.dyn_ubos.count);
    shader->desc_info.dyn_ssbos.count = blob_read_uint32(blob);
    blob_copy_bytes(blob, shader->desc_info.dyn_ssbos.map,
-                   shader->desc_info.dyn_ssbos.count);
+                   sizeof(*shader->desc_info.dyn_ssbos.map) *
+                      shader->desc_info.dyn_ssbos.count);
 
    uint32_t others_count = 0;
    for (unsigned i = 0; i < ARRAY_SIZE(shader->desc_info.others.count); i++) {
@@ -1441,7 +1565,6 @@ shader_desc_info_deserialize(struct blob_reader *blob,
    }
 
    if (others_count) {
-      struct panvk_device *dev = to_panvk_device(shader->vk.base.device);
       struct panvk_pool_alloc_info alloc_info = {
          .size = others_count * sizeof(uint32_t),
          .alignment = sizeof(uint32_t),
@@ -1460,31 +1583,26 @@ shader_desc_info_deserialize(struct blob_reader *blob,
    shader->desc_info.dyn_bufs.count = blob_read_uint32(blob);
    blob_copy_bytes(blob, shader->desc_info.dyn_bufs.map,
                    sizeof(*shader->desc_info.dyn_bufs.map) *
-                   shader->desc_info.dyn_bufs.count);
+                      shader->desc_info.dyn_bufs.count);
+   shader->desc_info.max_varying_loads = blob_read_uint32(blob);
 #endif
 
    return VK_SUCCESS;
 }
 
 static VkResult
-panvk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
-                         uint32_t binary_version,
-                         const VkAllocationCallbacks *pAllocator,
-                         struct vk_shader **shader_out)
+panvk_deserialize_shader_variant(struct vk_device *vk_dev,
+                                 struct blob_reader *blob,
+                                 const VkAllocationCallbacks *pAllocator,
+                                 struct panvk_shader_variant *shader)
 {
    struct panvk_device *device = to_panvk_device(vk_dev);
-   struct panvk_shader *shader;
    struct pan_shader_info info;
    VkResult result;
 
    blob_copy_bytes(blob, &info, sizeof(info));
    if (blob->overrun)
       return panvk_error(device, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
-
-   shader = vk_shader_zalloc(vk_dev, &panvk_shader_ops, info.stage, pAllocator,
-                             sizeof(*shader));
-   if (shader == NULL)
-      return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
 
    shader->info = info;
    blob_copy_bytes(blob, &shader->fau, sizeof(shader->fau));
@@ -1508,45 +1626,71 @@ panvk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
 
    shader->bin_size = blob_read_uint32(blob);
 
-   if (blob->overrun) {
-      panvk_shader_destroy(vk_dev, &shader->vk, pAllocator);
+   if (blob->overrun)
       return panvk_error(device, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
-   }
 
    shader->bin_ptr = malloc(shader->bin_size);
-   if (shader->bin_ptr == NULL) {
-      panvk_shader_destroy(vk_dev, &shader->vk, pAllocator);
+   if (shader->bin_ptr == NULL)
       return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
-   }
 
+   shader->own_bin = true;
    blob_copy_bytes(blob, (void *)shader->bin_ptr, shader->bin_size);
 
-   result = shader_desc_info_deserialize(blob, shader);
+   result = shader_desc_info_deserialize(device, blob, shader);
 
-   if (result != VK_SUCCESS) {
-      panvk_shader_destroy(vk_dev, &shader->vk, pAllocator);
+   if (result != VK_SUCCESS)
       return panvk_error(device, result);
-   }
 
-   if (blob->overrun) {
-      panvk_shader_destroy(vk_dev, &shader->vk, pAllocator);
+   if (blob->overrun)
       return panvk_error(device, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
-   }
 
    result = panvk_shader_upload(device, shader, pAllocator);
 
-   if (result != VK_SUCCESS) {
-      panvk_shader_destroy(vk_dev, &shader->vk, pAllocator);
+   if (result != VK_SUCCESS)
       return result;
-   }
-
-   *shader_out = &shader->vk;
 
    return result;
 }
 
+static VkResult
+panvk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+                         uint32_t binary_version,
+                         const VkAllocationCallbacks *pAllocator,
+                         struct vk_shader **shader_out)
+{
+   struct panvk_device *device = to_panvk_device(vk_dev);
+   struct panvk_shader *shader;
+
+   mesa_shader_stage stage = blob_read_uint8(blob);
+   if (blob->overrun)
+      return vk_error(device, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
+
+   size_t size =
+      sizeof(struct panvk_shader) +
+      sizeof(struct panvk_shader_variant) * panvk_shader_num_variants(stage);
+   shader =
+      vk_shader_zalloc(vk_dev, &panvk_shader_ops, stage, pAllocator, size);
+   if (shader == NULL)
+      return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+
+   panvk_shader_foreach_variant(shader, variant) {
+      VkResult result =
+         panvk_deserialize_shader_variant(vk_dev, blob, pAllocator, variant);
+
+      if (result != VK_SUCCESS) {
+         panvk_shader_destroy(vk_dev, &shader->vk, pAllocator);
+         return result;
+      }
+   }
+
+   *shader_out = &shader->vk;
+
+   return VK_SUCCESS;
+}
+
 static void
-shader_desc_info_serialize(struct blob *blob, const struct panvk_shader *shader)
+shader_desc_info_serialize(struct blob *blob,
+                           const struct panvk_shader_variant *shader)
 {
    blob_write_uint32(blob, shader->desc_info.used_set_mask);
 
@@ -1573,17 +1717,16 @@ shader_desc_info_serialize(struct blob *blob, const struct panvk_shader *shader)
    blob_write_uint32(blob, shader->desc_info.dyn_bufs.count);
    blob_write_bytes(blob, shader->desc_info.dyn_bufs.map,
                     sizeof(*shader->desc_info.dyn_bufs.map) *
-                    shader->desc_info.dyn_bufs.count);
+                       shader->desc_info.dyn_bufs.count);
+   blob_write_uint32(blob, shader->desc_info.max_varying_loads);
 #endif
 }
 
 static bool
-panvk_shader_serialize(struct vk_device *vk_dev,
-                       const struct vk_shader *vk_shader, struct blob *blob)
+panvk_shader_serialize_variant(struct vk_device *vk_dev,
+                               const struct panvk_shader_variant *shader,
+                               struct blob *blob)
 {
-   struct panvk_shader *shader =
-      container_of(vk_shader, struct panvk_shader, vk);
-
    /**
     * We can't currently cache assembly
     * TODO: Implement seriaization with assembly
@@ -1617,38 +1760,91 @@ panvk_shader_serialize(struct vk_device *vk_dev,
    return !blob->out_of_memory;
 }
 
+static bool
+panvk_shader_serialize(struct vk_device *vk_dev,
+                       const struct vk_shader *vk_shader, struct blob *blob)
+{
+   struct panvk_shader *shader =
+      container_of(vk_shader, struct panvk_shader, vk);
+
+   blob_write_uint8(blob, vk_shader->stage);
+
+   panvk_shader_foreach_variant(shader, variant) {
+      panvk_shader_serialize_variant(vk_dev, variant, blob);
+   }
+
+   return !blob->out_of_memory;
+}
+
 static VkResult
 panvk_shader_get_executable_properties(
    UNUSED struct vk_device *device, const struct vk_shader *vk_shader,
    uint32_t *executable_count, VkPipelineExecutablePropertiesKHR *properties)
 {
-   UNUSED struct panvk_shader *shader =
+   struct panvk_shader *shader =
       container_of(vk_shader, struct panvk_shader, vk);
 
    VK_OUTARRAY_MAKE_TYPED(VkPipelineExecutablePropertiesKHR, out, properties,
                           executable_count);
 
-   vk_outarray_append_typed(VkPipelineExecutablePropertiesKHR, &out, props)
-   {
-      props->stages = mesa_to_vk_shader_stage(shader->info.stage);
-      props->subgroupSize = pan_subgroup_size(PAN_ARCH);
-      VK_COPY_STR(props->name,
-                  _mesa_shader_stage_to_string(shader->info.stage));
-      VK_PRINT_STR(props->description, "%s shader",
-                   _mesa_shader_stage_to_string(shader->info.stage));
-   }
+   panvk_shader_foreach_variant(shader, variant) {
+      /* Ignore absent variants but always add vertex on IDVS */
+      if (variant->bin_size == 0 &&
+          (variant->info.stage != MESA_SHADER_VERTEX || !variant->info.vs.idvs))
+         continue;
 
-   if (shader->info.stage == MESA_SHADER_VERTEX && shader->info.vs.idvs) {
+      const char *variant_name = panvk_shader_variant_name(shader, variant);
+      const char *stage_name = _mesa_shader_stage_to_string(shader->vk.stage);
+
       vk_outarray_append_typed(VkPipelineExecutablePropertiesKHR, &out, props)
       {
-         props->stages = mesa_to_vk_shader_stage(shader->info.stage);
+         props->stages = mesa_to_vk_shader_stage(shader->vk.stage);
          props->subgroupSize = pan_subgroup_size(PAN_ARCH);
-         VK_COPY_STR(props->name, "varying");
-         VK_COPY_STR(props->description, "Varying shader");
+
+         if (variant_name != NULL) {
+            VK_PRINT_STR(props->name, "%s %s", variant_name, stage_name);
+            VK_PRINT_STR(props->description, "%s %s shader", variant_name,
+                         stage_name);
+         } else {
+            VK_COPY_STR(props->name, stage_name);
+            VK_PRINT_STR(props->description, "%s shader", stage_name);
+         }
+      }
+
+      if (variant->info.stage == MESA_SHADER_VERTEX && variant->info.vs.idvs) {
+         vk_outarray_append_typed(VkPipelineExecutablePropertiesKHR, &out,
+                                  props)
+         {
+            props->stages = mesa_to_vk_shader_stage(shader->vk.stage);
+            props->subgroupSize = pan_subgroup_size(PAN_ARCH);
+            VK_COPY_STR(props->name, "varying");
+            VK_COPY_STR(props->description, "varying shader");
+         }
       }
    }
 
    return vk_outarray_status(&out);
+}
+
+static const struct panvk_shader_variant *
+get_variant_from_executable_index(struct panvk_shader *shader,
+                                  uint32_t executable_index)
+{
+   uint32_t i = 0;
+
+   panvk_shader_foreach_variant(shader, variant) {
+      /* Ignore absent variants but always add vertex on IDVS */
+      if (variant->bin_size == 0 &&
+          (variant->info.stage != MESA_SHADER_VERTEX || !variant->info.vs.idvs))
+         continue;
+
+      if (i == executable_index)
+         return variant;
+
+      i++;
+   }
+
+   return NULL;
 }
 
 static VkResult
@@ -1657,15 +1853,31 @@ panvk_shader_get_executable_statistics(
    uint32_t executable_index, uint32_t *statistic_count,
    VkPipelineExecutableStatisticKHR *statistics)
 {
-   UNUSED struct panvk_shader *shader =
+   struct panvk_shader *shader =
       container_of(vk_shader, struct panvk_shader, vk);
+
+   bool needs_vary = false;
+   if (shader->vk.stage == MESA_SHADER_VERTEX) {
+      assert(executable_index == 0 || executable_index == 1);
+
+      needs_vary = executable_index == 1;
+
+      /* Readjust index to skip embedded varying variant */
+      if (executable_index >= 1)
+         executable_index--;
+   }
+
+   assert(executable_index < panvk_shader_num_variants(shader->vk.stage));
+   const struct panvk_shader_variant *variant =
+      get_variant_from_executable_index(shader, executable_index);
+   assert(variant != NULL);
 
    VK_OUTARRAY_MAKE_TYPED(VkPipelineExecutableStatisticKHR, out, statistics,
                           statistic_count);
 
    assert(executable_index == 0 || executable_index == 1);
-   struct pan_stats *stats =
-      executable_index ? &shader->info.stats_idvs_varying : &shader->info.stats;
+   const struct pan_stats *stats =
+      needs_vary ? &variant->info.stats_idvs_varying : &variant->info.stats;
 
    vk_add_pan_stats(out, stats);
    return vk_outarray_status(&out);
@@ -1698,32 +1910,54 @@ panvk_shader_get_executable_internal_representations(
    uint32_t executable_index, uint32_t *internal_representation_count,
    VkPipelineExecutableInternalRepresentationKHR *internal_representations)
 {
-   UNUSED struct panvk_shader *shader =
+   struct panvk_shader *shader =
       container_of(vk_shader, struct panvk_shader, vk);
+
    VK_OUTARRAY_MAKE_TYPED(VkPipelineExecutableInternalRepresentationKHR, out,
                           internal_representations,
                           internal_representation_count);
+
+   bool needs_vary = false;
+   if (shader->vk.stage == MESA_SHADER_VERTEX) {
+      assert(executable_index == 0 || executable_index == 1);
+
+      needs_vary = executable_index == 1;
+
+      /* Readjust index to skip embedded varying variant */
+      if (executable_index >= 1)
+         executable_index--;
+   }
+
+   /* XXX: Varying shader assembly */
+   if (needs_vary)
+      return vk_outarray_status(&out);
+
+   assert(executable_index < panvk_shader_num_variants(shader->vk.stage));
+   const struct panvk_shader_variant *variant =
+      get_variant_from_executable_index(shader, executable_index);
+   assert(variant != NULL);
+
    bool incomplete_text = false;
 
-   if (shader->nir_str != NULL) {
+   if (variant->nir_str != NULL) {
       vk_outarray_append_typed(VkPipelineExecutableInternalRepresentationKHR,
                                &out, ir)
       {
          VK_COPY_STR(ir->name, "NIR shader");
          VK_COPY_STR(ir->description,
-                   "NIR shader before sending to the back-end compiler");
-         if (!write_ir_text(ir, shader->nir_str))
+                     "NIR shader before sending to the back-end compiler");
+         if (!write_ir_text(ir, variant->nir_str))
             incomplete_text = true;
       }
    }
 
-   if (shader->asm_str != NULL) {
+   if (variant->asm_str != NULL) {
       vk_outarray_append_typed(VkPipelineExecutableInternalRepresentationKHR,
                                &out, ir)
       {
          VK_COPY_STR(ir->name, "Assembly");
          VK_COPY_STR(ir->description, "Final Assembly");
-         if (!write_ir_text(ir, shader->asm_str))
+         if (!write_ir_text(ir, variant->asm_str))
             incomplete_text = true;
       }
    }
@@ -1733,7 +1967,7 @@ panvk_shader_get_executable_internal_representations(
 
 #if PAN_ARCH < 9
 static mali_pixel_format
-get_varying_format(gl_shader_stage stage, gl_varying_slot loc,
+get_varying_format(mesa_shader_stage stage, gl_varying_slot loc,
                    enum pipe_format pfmt)
 {
    switch (loc) {
@@ -1852,8 +2086,8 @@ emit_varying_attrs(struct panvk_pool *desc_pool,
 
 VkResult
 panvk_per_arch(link_shaders)(struct panvk_pool *desc_pool,
-                             const struct panvk_shader *vs,
-                             const struct panvk_shader *fs,
+                             const struct panvk_shader_variant *vs,
+                             const struct panvk_shader_variant *fs,
                              struct panvk_shader_link *link)
 {
    BITSET_DECLARE(active_attrs, VARYING_SLOT_MAX) = {0};
@@ -1953,7 +2187,7 @@ static const struct vk_shader_ops panvk_shader_ops = {
 };
 
 static void
-panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const gl_shader_stage stage,
+panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const mesa_shader_stage stage,
                       struct panvk_shader *shader)
 {
    switch (stage) {
@@ -1986,7 +2220,7 @@ panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const gl_shader_stage stage,
 
 static void
 panvk_cmd_bind_shaders(struct vk_command_buffer *vk_cmd, uint32_t stage_count,
-                       const gl_shader_stage *stages,
+                       const mesa_shader_stage *stages,
                        struct vk_shader **const shaders)
 {
    struct panvk_cmd_buffer *cmd =

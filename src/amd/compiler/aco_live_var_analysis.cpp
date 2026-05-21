@@ -7,6 +7,8 @@
 
 #include "aco_ir.h"
 
+#include "ac_shader_util.h"
+
 namespace aco {
 
 RegisterDemand
@@ -186,7 +188,8 @@ process_live_temps_per_block(live_ctx& ctx, Block* block)
          break;
 
       ctx.program->needs_vcc |= instr_needs_vcc(insn);
-      insn->register_demand = RegisterDemand(new_demand.vgpr, new_demand.sgpr);
+      RegisterDemand demand_after_instr = RegisterDemand(new_demand.vgpr, new_demand.sgpr);
+      insn->register_demand = demand_after_instr;
 
       bool has_vgpr_def = false;
 
@@ -371,6 +374,45 @@ process_live_temps_per_block(live_ctx& ctx, Block* block)
          }
       }
 
+      if (insn->isCall()) {
+         /* For call instructions, definitions are live at the time s_setpc finishes,
+          * which continues execution in the callee. This means that all definitions are
+          * live concurrently with operands.
+          */
+         operand_demand += insn->definitions[0].getTemp();
+         if (insn->definitions[1].physReg() == vcc)
+            operand_demand += insn->definitions[1].getTemp();
+
+         RegisterDemand limit = get_addr_regs_from_waves(ctx.program, ctx.program->min_waves);
+         insn->call().callee_preserved_limit = RegisterDemand();
+
+         BITSET_DECLARE(preserved_regs, 512);
+         insn->call().abi.preservedRegisters(preserved_regs, limit);
+         for (auto& op : insn->operands) {
+            if (!op.isTemp() || !op.isPrecolored() || op.isClobbered())
+               continue;
+
+            if (op.isKill())
+               insn->call().callee_preserved_limit -= op.getTemp();
+            for (unsigned i = 0; i < op.size(); ++i)
+               BITSET_SET(preserved_regs, op.physReg().reg() + i);
+         }
+
+         RegisterDemand preserved_reg_demand;
+         preserved_reg_demand.sgpr =
+            __bitset_prefix_sum(preserved_regs, limit.sgpr, 256 / BITSET_WORDBITS);
+         preserved_reg_demand.vgpr = __bitset_prefix_sum(preserved_regs + 256 / BITSET_WORDBITS,
+                                                         limit.vgpr, 256 / BITSET_WORDBITS);
+         insn->call().callee_preserved_limit += preserved_reg_demand;
+
+         insn->call().caller_preserved_demand = demand_after_instr;
+
+         for (unsigned i = 0; i < insn->definitions.size(); ++i) {
+            if (!insn->definitions[i].isKill())
+               insn->call().caller_preserved_demand -= insn->definitions[i].getTemp();
+         }
+      }
+
       operand_demand += new_demand;
       insn->register_demand.update(operand_demand);
       block->register_demand.update(insn->register_demand);
@@ -535,8 +577,8 @@ max_suitable_waves(Program* program, uint16_t waves)
    unsigned num_workgroups = waves * num_simd / waves_per_workgroup;
 
    /* Adjust #workgroups for LDS */
-   unsigned lds_per_workgroup = align(program->config->lds_size * program->dev.lds_encoding_granule,
-                                      program->dev.lds_alloc_granule);
+   unsigned lds_increment = ac_shader_get_lds_alloc_granularity(program->gfx_level);
+   unsigned lds_per_workgroup = align(program->config->lds_size, lds_increment);
 
    if (program->stage == fragment_fs) {
       /* PS inputs are moved from PC (parameter cache) to LDS before PS waves are launched.
@@ -545,7 +587,7 @@ max_suitable_waves(Program* program, uint16_t waves)
        */
       unsigned lds_bytes_per_interp = 3 * 16;
       unsigned lds_param_bytes = lds_bytes_per_interp * program->info.ps.num_inputs;
-      lds_per_workgroup += align(lds_param_bytes, program->dev.lds_alloc_granule);
+      lds_per_workgroup += align(lds_param_bytes, lds_increment);
    }
    unsigned lds_limit = program->wgp_mode ? program->dev.lds_limit * 2 : program->dev.lds_limit;
    if (lds_per_workgroup)

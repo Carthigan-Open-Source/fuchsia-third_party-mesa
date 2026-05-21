@@ -41,6 +41,7 @@
 #include "pipe/p_state.h"
 #include "util/compiler.h"
 #include "util/u_blitter.h"
+#include "util/u_dump.h"
 #include "util/u_inlines.h"
 #include "util/u_memory.h"
 #include "util/u_surface.h"
@@ -50,7 +51,7 @@ void
 etna_blit_save_state(struct etna_context *ctx, bool render_cond)
 {
    util_blitter_save_fragment_constant_buffer_slot(ctx->blitter,
-                                                   ctx->constant_buffer[PIPE_SHADER_FRAGMENT].cb);
+                                                   ctx->constant_buffer[MESA_SHADER_FRAGMENT].cb);
    util_blitter_save_vertex_buffers(ctx->blitter, ctx->vertex_buffer.vb,
                                     ctx->vertex_buffer.count);
    util_blitter_save_vertex_elements(ctx->blitter, ctx->vertex_elements);
@@ -73,8 +74,8 @@ etna_blit_save_state(struct etna_context *ctx, bool render_cond)
       util_blitter_save_render_condition(ctx->blitter,
             ctx->cond_query, ctx->cond_cond, ctx->cond_mode);
 
-   if (DBG_ENABLED(ETNA_DBG_DEQP))
-      util_blitter_save_so_targets(ctx->blitter, 0, NULL, 0);
+   util_blitter_save_so_targets(ctx->blitter, ctx->streamout.num_targets,
+                                ctx->streamout.targets, MESA_PRIM_UNKNOWN);
 }
 
 uint64_t
@@ -142,10 +143,10 @@ etna_blit(struct pipe_context *pctx, const struct pipe_blit_info *blit_info)
    }
 
    if (!util_blitter_is_blit_supported(ctx->blitter, &info)) {
-      DBG("blit unsupported %s -> %s",
-          util_format_short_name(info.src.resource->format),
-          util_format_short_name(info.dst.resource->format));
-      return;
+      fprintf(stderr, "\n");
+      util_dump_blit_info(stderr, &info);
+      fprintf(stderr, "\n\n");
+      UNREACHABLE("Unsupported blit");
    }
 
    etna_blit_save_state(ctx, info.render_condition_enable);

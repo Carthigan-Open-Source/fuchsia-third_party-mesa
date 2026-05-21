@@ -25,11 +25,13 @@ EPHEMERAL=(
     debhelper-compat
     dpkg-dev
     ninja-build
-    sudo
     unzip
 )
 
 DEPS=(
+    aapt
+    cuttlefish-base
+    cuttlefish-user
     iproute2
 )
 apt-get install -y --no-remove --no-install-recommends \
@@ -55,12 +57,6 @@ chmod +x eglinfo
 curl -L --retry 4 -f --retry-all-errors --retry-delay 60 \
   -o vulkaninfo "https://${S3_HOST}/${S3_ANDROID_BUCKET}/mesa/mesa/${DATA_STORAGE_PATH}/vulkaninfo-android-x86_64"
 chmod +x vulkaninfo
-
-curl -L --retry 4 -f --retry-all-errors --retry-delay 60 \
-  -o "build-tools_r${ANDROID_SDK_VERSION}-linux.zip" "https://dl.google.com/android/repository/build-tools_r${ANDROID_SDK_VERSION}-linux.zip"
-unzip "build-tools_r${ANDROID_SDK_VERSION}-linux.zip"
-rm "build-tools_r${ANDROID_SDK_VERSION}-linux.zip"
-mv "android-$ANDROID_VERSION" build-tools
 
 popd
 
@@ -89,7 +85,7 @@ DEBIAN_ARCH=amd64 \
 
 export ANDROID_NDK_HOME=/$ndk
 export RUST_TARGET=x86_64-linux-android
-. .gitlab-ci/container/build-rust.sh
+. .gitlab-ci/container/build-rust.sh test
 . .gitlab-ci/container/build-deqp-runner.sh
 
 # Properly uninstall rustup including cargo and init scripts on shells
@@ -116,7 +112,7 @@ rm -rf /VK-GL-CTS
 
 ############### Downloading Cuttlefish resources ...
 
-section_start cuttlefish "Downloading, building and installing Cuttlefish"
+section_start cuttlefish "Downloading and setting up Cuttlefish"
 
 mkdir /cuttlefish
 pushd /cuttlefish
@@ -140,24 +136,6 @@ curl -L --retry 4 -f --retry-all-errors --retry-delay 60 \
 
 popd
 
-############### Building and installing Debian package ...
-
-ANDROID_CUTTLEFISH_VERSION=v1.0.1
-
-mkdir android-cuttlefish
-pushd android-cuttlefish
-git init
-git remote add origin https://github.com/google/android-cuttlefish.git
-git fetch --depth 1 origin "$ANDROID_CUTTLEFISH_VERSION"
-git checkout FETCH_HEAD
-
-./tools/buildutils/build_packages.sh
-
-apt-get install -y --allow-downgrades ./cuttlefish-base_*.deb ./cuttlefish-user_*.deb
-
-popd
-rm -rf android-cuttlefish
-
 addgroup --system kvm
 usermod -a -G kvm,cvdnetwork root
 
@@ -173,7 +151,6 @@ section_switch debian_cleanup "Cleaning up base Debian system"
 
 rm -rf "/${ndk:?}"
 
-export SUDO_FORCE_REMOVE=yes
 apt-get purge -y "${EPHEMERAL[@]}"
 
 . .gitlab-ci/container/container_post_build.sh

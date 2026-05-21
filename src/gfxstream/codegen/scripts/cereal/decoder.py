@@ -565,11 +565,9 @@ def decode_vkFlushMappedMemoryRanges(typeInfo: VulkanTypeInfo, api, cgen):
     cgen.beginIf("m_prevSeqno")
     cgen.stmt("m_prevSeqno = m_prevSeqno.value() - 1")
     cgen.endIf()
-    cgen.stmt("return ptr - (unsigned char*)buf;")
+    cgen.stmt("return ptr - (unsigned char*)buf")
     cgen.endIf()
-    cgen.stmt("auto range = pMemoryRanges[i]")
     cgen.stmt("auto memory = pMemoryRanges[i].memory")
-    cgen.stmt("auto size = pMemoryRanges[i].size")
     cgen.stmt("auto offset = pMemoryRanges[i].offset")
     cgen.stmt("uint64_t readStream = 0")
     cgen.stmt("memcpy(&readStream, *readStreamPtrPtr, sizeof(uint64_t)); *readStreamPtrPtr += sizeof(uint64_t)")
@@ -581,7 +579,7 @@ def decode_vkFlushMappedMemoryRanges(typeInfo: VulkanTypeInfo, api, cgen):
     cgen.beginIf("m_prevSeqno")
     cgen.stmt("m_prevSeqno = m_prevSeqno.value() - 1")
     cgen.endIf()
-    cgen.stmt("return ptr - (unsigned char*)buf;")
+    cgen.stmt("return ptr - (unsigned char*)buf")
     cgen.endIf()
     cgen.stmt("sizeLeft -= readStream")
     cgen.stmt("uint8_t* targetRange = hostPtr + offset")
@@ -752,6 +750,10 @@ custom_decodes = {
     "vkDestroyRenderPass" : emit_global_state_wrapped_decoding,
     "vkCreateFramebuffer" : emit_global_state_wrapped_decoding,
     "vkDestroyFramebuffer" : emit_global_state_wrapped_decoding,
+    "vkCreateEvent" : emit_global_state_wrapped_decoding,
+    "vkDestroyEvent" : emit_global_state_wrapped_decoding,
+    "vkSetEvent" : emit_global_state_wrapped_decoding,
+    "vkResetEvent" : emit_global_state_wrapped_decoding,
     "vkDestroyFramebuffer" : emit_global_state_wrapped_decoding,
     "vkCmdBeginRenderPass" : emit_global_state_wrapped_decoding,
     "vkCmdBeginRenderPass2" : emit_global_state_wrapped_decoding,
@@ -787,6 +789,7 @@ custom_decodes = {
     "vkGetMemoryHostAddressInfoGOOGLE" : emit_global_state_wrapped_decoding,
     "vkGetBlobGOOGLE" : emit_global_state_wrapped_decoding,
     "vkGetSemaphoreGOOGLE" : emit_global_state_wrapped_decoding,
+    "vkTraceAsyncGOOGLE" : emit_global_state_wrapped_decoding,
 
     # Descriptor update templates
     "vkCreateDescriptorUpdateTemplate" : emit_global_state_wrapped_decoding,

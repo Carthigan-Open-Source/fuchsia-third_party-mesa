@@ -406,32 +406,44 @@ wsi_wl_display_add_drm_format_modifier(struct wsi_wl_display *display,
                                        struct u_vector *formats,
                                        uint32_t drm_format, uint64_t modifier)
 {
-   switch (drm_format) {
-#if 0
-   /* TODO: These are only available when VK_EXT_4444_formats is enabled, so
-    * we probably need to make their use conditional on this extension. */
-   case DRM_FORMAT_ARGB4444:
-      wsi_wl_display_add_vk_format_modifier(display, formats,
-                                            VK_FORMAT_A4R4G4B4_UNORM_PACK16,
-                                            WSI_WL_FMT_ALPHA, modifier);
-      break;
-   case DRM_FORMAT_XRGB4444:
-      wsi_wl_display_add_vk_format_modifier(display, formats,
-                                            VK_FORMAT_A4R4G4B4_UNORM_PACK16,
-                                            WSI_WL_FMT_OPAQUE, modifier);
-      break;
-   case DRM_FORMAT_ABGR4444:
-      wsi_wl_display_add_vk_format_modifier(display, formats,
-                                            VK_FORMAT_A4B4G4R4_UNORM_PACK16,
-                                            WSI_WL_FMT_ALPHA, modifier);
-      break;
-   case DRM_FORMAT_XBGR4444:
-      wsi_wl_display_add_vk_format_modifier(display, formats,
-                                            VK_FORMAT_A4B4G4R4_UNORM_PACK16,
-                                            WSI_WL_FMT_OPAQUE, modifier);
-      break;
-#endif
+   VK_FROM_HANDLE(vk_physical_device, pdevice, display->wsi_wl->physical_device);
+   /* From Vulkan 1.3 onwards, we can always try adding the 4444 formats.
+    * If the format isn't supported or isn't renderable,
+    * wsi_wl_display_add_vk_format() will reject it via
+    * vkGetPhysicalDeviceFormatProperties().
+    */
+   if (pdevice->supported_features.formatA4R4G4B4 ||
+       pdevice->properties.apiVersion >= VK_MAKE_VERSION(1, 3, 0)) {
+      switch (drm_format) {
+      case DRM_FORMAT_ARGB4444:
+         wsi_wl_display_add_vk_format_modifier(display, formats,
+                                               VK_FORMAT_A4R4G4B4_UNORM_PACK16,
+                                               WSI_WL_FMT_ALPHA, modifier);
+         break;
+      case DRM_FORMAT_XRGB4444:
+         wsi_wl_display_add_vk_format_modifier(display, formats,
+                                               VK_FORMAT_A4R4G4B4_UNORM_PACK16,
+                                               WSI_WL_FMT_OPAQUE, modifier);
+         break;
+      }
+   }
+   if (pdevice->supported_features.formatA4B4G4R4 ||
+       pdevice->properties.apiVersion >= VK_MAKE_VERSION(1, 3, 0)) {
+      switch (drm_format) {
+      case DRM_FORMAT_ABGR4444:
+         wsi_wl_display_add_vk_format_modifier(display, formats,
+                                               VK_FORMAT_A4B4G4R4_UNORM_PACK16,
+                                               WSI_WL_FMT_ALPHA, modifier);
+         break;
+      case DRM_FORMAT_XBGR4444:
+         wsi_wl_display_add_vk_format_modifier(display, formats,
+                                               VK_FORMAT_A4B4G4R4_UNORM_PACK16,
+                                               WSI_WL_FMT_OPAQUE, modifier);
+         break;
+      }
+   }
 
+   switch (drm_format) {
    /* Vulkan _PACKN formats have the same component order as DRM formats
     * on little endian systems, on big endian there exists no analog. */
 #if UTIL_ARCH_LITTLE_ENDIAN
@@ -634,12 +646,10 @@ static uint32_t
 wl_drm_format_for_vk_format(VkFormat vk_format, bool alpha)
 {
    switch (vk_format) {
-#if 0
    case VK_FORMAT_A4R4G4B4_UNORM_PACK16:
       return alpha ? DRM_FORMAT_ARGB4444 : DRM_FORMAT_XRGB4444;
    case VK_FORMAT_A4B4G4R4_UNORM_PACK16:
       return alpha ? DRM_FORMAT_ABGR4444 : DRM_FORMAT_XBGR4444;
-#endif
 #if UTIL_ARCH_LITTLE_ENDIAN
    case VK_FORMAT_R4G4B4A4_UNORM_PACK16:
       return alpha ? DRM_FORMAT_RGBA4444 : DRM_FORMAT_RGBX4444;
@@ -915,6 +925,7 @@ struct Colorspace {
    enum wp_color_manager_v1_primaries primaries;
    enum wp_color_manager_v1_transfer_function tf;
    bool should_use_hdr_metadata;
+   bool needs_extended_range;
 };
 struct Colorspace colorspace_mapping[] = {
    {
@@ -922,48 +933,56 @@ struct Colorspace colorspace_mapping[] = {
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB,
       .should_use_hdr_metadata = false,
+      .needs_extended_range = false,
    },
    {
       .colorspace = VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB,
       .should_use_hdr_metadata = false,
+      .needs_extended_range = false,
    },
    {
       .colorspace = VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR,
       .should_use_hdr_metadata = true,
+      .needs_extended_range = true,
    },
    {
       .colorspace = VK_COLOR_SPACE_DISPLAY_P3_LINEAR_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_DISPLAY_P3,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR,
       .should_use_hdr_metadata = false,
+      .needs_extended_range = false,
    },
    {
       .colorspace = VK_COLOR_SPACE_BT709_LINEAR_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR,
       .should_use_hdr_metadata = false,
+      .needs_extended_range = false,
    },
    {
       .colorspace = VK_COLOR_SPACE_BT709_NONLINEAR_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_BT1886,
       .should_use_hdr_metadata = false,
+      .needs_extended_range = false,
    },
    {
       .colorspace = VK_COLOR_SPACE_BT2020_LINEAR_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_BT2020,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR,
       .should_use_hdr_metadata = false,
+      .needs_extended_range = false,
    },
    {
       .colorspace = VK_COLOR_SPACE_HDR10_ST2084_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_BT2020,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ,
       .should_use_hdr_metadata = true,
+      .needs_extended_range = false,
    },
    /* VK_COLOR_SPACE_DOLBYVISION_EXT is left out because it's deprecated */
    {
@@ -971,22 +990,21 @@ struct Colorspace colorspace_mapping[] = {
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_BT2020,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_HLG,
       .should_use_hdr_metadata = true,
+      .needs_extended_range = false,
    },
    {
       .colorspace = VK_COLOR_SPACE_ADOBERGB_LINEAR_EXT,
       .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_ADOBE_RGB,
       .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR,
       .should_use_hdr_metadata = false,
+      .needs_extended_range = false,
    },
    /* VK_COLOR_SPACE_ADOBERGB_NONLINEAR_EXT is left out because there's no
     * exactly matching transfer function in the Wayland protocol */
    /* VK_COLOR_SPACE_PASS_THROUGH_EXT is handled elsewhere */
-   {
-      .colorspace = VK_COLOR_SPACE_EXTENDED_SRGB_NONLINEAR_EXT,
-      .primaries = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
-      .tf = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB,
-      .should_use_hdr_metadata = true,
-   },
+   /* VK_COLOR_SPACE_EXTENDED_SRGB_NONLINEAR_EXT is intentionally not added
+    * as it's a bit unclear how exactly it should be used
+    * and whether or not the transfer function should be gamma 2.2 or piece-wise */
    /* VK_COLOR_SPACE_DISPLAY_NATIVE_AMD isn't supported */
    /* VK_COLORSPACE_SRGB_NONLINEAR_KHR is just an alias */
    /* VK_COLOR_SPACE_DCI_P3_LINEAR_EXT is just an alias */
@@ -1022,6 +1040,9 @@ wsi_wl_display_determine_colorspaces(struct wsi_wl_display *display)
       if (!vector_contains(primaries, colorspace_mapping[i].primaries))
          continue;
       if (!vector_contains(tfs, colorspace_mapping[i].tf))
+         continue;
+      if (!display->color_features.extended_target_volume &&
+          colorspace_mapping[i].needs_extended_range)
          continue;
       VkColorSpaceKHR *new_cs = u_vector_add(&display->colorspaces);
       if (!new_cs)
@@ -1171,18 +1192,26 @@ is_hdr_metadata_legal(struct wayland_hdr_metadata *l)
    if (l->max_cll != 0) {
       if (l->max_cll * MIN_LUM_FACTOR < l->min_luminance)
          return false;
-      if (l->max_cll > l->max_luminance)
+      if (l->max_luminance != 0 && l->max_cll > l->max_luminance)
          return false;
    }
    if (l->max_fall != 0) {
       if (l->max_fall * MIN_LUM_FACTOR < l->min_luminance)
          return false;
-      if (l->max_fall > l->max_luminance)
+      if (l->max_luminance != 0 && l->max_fall > l->max_luminance)
          return false;
       if (l->max_cll != 0 && l->max_fall > l->max_cll) {
          return false;
       }
    }
+
+   /* Be lenient here for a zero (=undefined) max_luminance and handle
+    * this in the calling code instead, by not sending min/max mastering
+    * luminance data to Wayland, thereby avoiding protocol errors.
+    */
+   if (l->max_luminance == 0)
+      return true;
+
    return l->max_luminance * MIN_LUM_FACTOR > l->min_luminance;
 }
 
@@ -1300,9 +1329,15 @@ wsi_wl_swapchain_update_colorspace(struct wsi_wl_swapchain *chain)
                                                                                 green_x, green_y,
                                                                                 blue_x, blue_y,
                                                                                 white_x, white_y);
-         wp_image_description_creator_params_v1_set_mastering_luminance(creator,
-                                                                        wayland_hdr_metadata.min_luminance,
-                                                                        wayland_hdr_metadata.max_luminance);
+
+         /* A max_luminance of 0 is legal by spec and means "undefined", but would cause a
+          * Wayland protocol error, so skip setting mastering luminance for zero value.
+          */
+         if (wayland_hdr_metadata.max_luminance != 0) {
+            wp_image_description_creator_params_v1_set_mastering_luminance(creator,
+                                                                           wayland_hdr_metadata.min_luminance,
+                                                                           wayland_hdr_metadata.max_luminance);
+         }
       }
    }
 
@@ -3278,7 +3313,7 @@ wsi_wl_image_init(struct wsi_wl_swapchain *chain,
    }
 
    default:
-      unreachable("Invalid buffer type");
+      UNREACHABLE("Invalid buffer type");
    }
 
    if (!image->wayland_buffer.buffer)

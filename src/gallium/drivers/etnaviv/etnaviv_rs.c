@@ -284,6 +284,10 @@ etna_rs_gen_clear_cmd(struct etna_context *ctx,
    uint32_t format;
 
    switch (util_format_get_blocksizebits(psurf->format)) {
+   case 8:
+      assert(VIV_FEATURE(screen, ETNA_FEATURE_S8));
+      format = RS_FORMAT_S8;
+      break;
    case 16:
       format = RS_FORMAT_A4R4G4B4;
       break;
@@ -295,7 +299,7 @@ etna_rs_gen_clear_cmd(struct etna_context *ctx,
       format = RS_FORMAT_64BPP_CLEAR;
       break;
    default:
-      unreachable("bpp not supported for clear by RS");
+      UNREACHABLE("bpp not supported for clear by RS");
       break;
    }
 
@@ -608,7 +612,7 @@ etna_compute_tileoffset(const struct pipe_box *box, enum pipe_format format,
       offset = (y & ~0x3f) * stride + blocksize * ((x & ~0x3f) << 6);
       break;
    default:
-      unreachable("invalid resource layout");
+      UNREACHABLE("invalid resource layout");
    }
 
    return offset;

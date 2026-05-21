@@ -399,46 +399,21 @@ si_vpe_set_color_space(const struct pipe_vpp_desc *process_properties,
                        enum pipe_format format,
                        int which_surface)
 {
-   enum pipe_video_vpp_color_standard_type colors_standard;
    enum pipe_video_vpp_color_range color_range;
    enum pipe_video_vpp_chroma_siting chroma_siting;
    enum pipe_video_vpp_color_primaries colour_primaries;
    enum pipe_video_vpp_transfer_characteristic transfer_characteristics;
 
    if (which_surface == USE_SRC_SURFACE) {
-      colors_standard          = process_properties->in_colors_standard;
       color_range              = process_properties->in_color_range;
       chroma_siting            = process_properties->in_chroma_siting;
       colour_primaries         = process_properties->in_color_primaries;
       transfer_characteristics = process_properties->in_transfer_characteristics;
    } else {
-      colors_standard          = process_properties->out_colors_standard;
       color_range              = process_properties->out_color_range;
       chroma_siting            = process_properties->out_chroma_siting;
       colour_primaries         = process_properties->out_color_primaries;
       transfer_characteristics = process_properties->out_transfer_characteristics;
-   }
-
-   switch (colors_standard) {
-   case PIPE_VIDEO_VPP_COLOR_STANDARD_TYPE_EXPLICIT:
-      /* use original settings from user application */
-      break;
-
-   case PIPE_VIDEO_VPP_COLOR_STANDARD_TYPE_BT601:
-      colour_primaries         = PIPE_VIDEO_VPP_PRI_SMPTE170M;
-      transfer_characteristics = PIPE_VIDEO_VPP_TRC_SMPTE170M;
-      break;
-
-   case PIPE_VIDEO_VPP_COLOR_STANDARD_TYPE_BT2020:
-      colour_primaries         = PIPE_VIDEO_VPP_PRI_BT2020;
-      transfer_characteristics = PIPE_VIDEO_VPP_TRC_BT2020_10;
-      break;
-
-   default:
-   case PIPE_VIDEO_VPP_COLOR_STANDARD_TYPE_BT709:
-      colour_primaries         = PIPE_VIDEO_VPP_PRI_BT709;
-      transfer_characteristics = PIPE_VIDEO_VPP_TRC_BT709;
-      break;
    }
 
    switch (format) {
@@ -511,9 +486,9 @@ si_vpe_set_plane_info(struct vpe_video_processor *vpeproc,
    enum pipe_format format;
 
    if (which_surface == USE_SRC_SURFACE)
-      format = process_properties->base.input_format;
+      format = vpeproc->src_buffer->buffer_format;
    else
-      format = process_properties->base.output_format;
+      format = vpeproc->dst_buffer->buffer_format;
 
    /* Trusted memory not supported now */
    plane_address->tmz_surface = false;
@@ -581,13 +556,13 @@ si_vpe_set_surface_info(struct vpe_video_processor *vpeproc,
       return VPE_STATUS_NOT_SUPPORTED;
 
    struct vpe_plane_dcc_param *dcc_param = &surface_info->dcc;
-   dcc_param->enable                   = false;
-   dcc_param->meta_pitch               = 0;
-   dcc_param->independent_64b_blks     = false;
-   dcc_param->dcc_ind_blk              = 0;
-   dcc_param->meta_pitch_c             = 0;
-   dcc_param->independent_64b_blks_c   = false;
-   dcc_param->dcc_ind_blk_c            = 0;
+   dcc_param->enable                     = false;
+   dcc_param->src.meta_pitch             = 0;
+   dcc_param->src.independent_64b_blks   = false;
+   dcc_param->src.dcc_ind_blk            = 0;
+   dcc_param->src.meta_pitch_c           = 0;
+   dcc_param->src.independent_64b_blks_c = false;
+   dcc_param->src.dcc_ind_blk_c          = 0;
 
    return VPE_STATUS_OK;
 }
@@ -916,8 +891,7 @@ si_vpe_processor_destroy(struct pipe_video_codec *codec)
       vpe_destroy(&vpeproc->vpe_handle);
 
    if (vpeproc->vpe_build_param) {
-      if (vpeproc->vpe_build_param->streams)
-         FREE(vpeproc->vpe_build_param->streams);
+      FREE(vpeproc->vpe_build_param->streams);
       FREE(vpeproc->vpe_build_param);
    }
 
@@ -931,14 +905,11 @@ si_vpe_processor_destroy(struct pipe_video_codec *codec)
    if (vpeproc->gm_handle)
       tm_destroy(&vpeproc->gm_handle);
    
-   if (vpeproc->lut_data)
-      FREE(vpeproc->lut_data);
+   FREE(vpeproc->lut_data);
 
-   if (vpeproc->geometric_scaling_ratios)
-      FREE(vpeproc->geometric_scaling_ratios);
+   FREE(vpeproc->geometric_scaling_ratios);
 
-   if (vpeproc->lanczos_info)
-      FREE(vpeproc->lanczos_info);
+   FREE(vpeproc->lanczos_info);
 
    if (vpeproc->geometric_buf[0])
       vpeproc->geometric_buf[0]->destroy(vpeproc->geometric_buf[0]);
@@ -963,6 +934,7 @@ si_vpe_processor_begin_frame(struct pipe_video_codec *codec,
 
    dst_surfaces = target->get_surfaces(target);
    memcpy(vpeproc->dst_surfaces, dst_surfaces, sizeof(vpeproc->dst_surfaces));
+   vpeproc->dst_buffer = target;
 }
 
 static void
@@ -1335,6 +1307,7 @@ si_vpe_processor_process_frame(struct pipe_video_codec *codec,
 
    /* Get input surface */
    memcpy(vpeproc->src_surfaces, input_texture->get_surfaces(input_texture), sizeof(vpeproc->src_surfaces));
+   vpeproc->src_buffer = input_texture;
 
    /* Get scaling ratio info */
    src_rect_width  = process_properties->src_region.x1 - process_properties->src_region.x0;
@@ -1425,17 +1398,13 @@ si_vpe_processor_process_frame(struct pipe_video_codec *codec,
        * Sould copy the source setting and destination setting from original command.
        * Complete the CSC at the first round.
        */
-      process_geoscl.base.input_format            = process_properties->base.input_format;
-      process_geoscl.base.output_format           = process_properties->base.output_format;
       process_geoscl.orientation                  = process_properties->orientation;
       process_geoscl.blend.mode                   = process_properties->blend.mode;
       process_geoscl.blend.global_alpha           = process_properties->blend.global_alpha;
       process_geoscl.background_color             = 0;
 
-      process_geoscl.in_colors_standard           = process_properties->in_colors_standard;
       process_geoscl.in_color_range               = process_properties->in_color_range;
       process_geoscl.in_chroma_siting             = process_properties->in_chroma_siting;
-      process_geoscl.out_colors_standard          = process_properties->out_colors_standard;
       process_geoscl.out_color_range              = PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL;
       process_geoscl.out_chroma_siting            = process_properties->out_chroma_siting;
 
@@ -1473,10 +1442,8 @@ si_vpe_processor_process_frame(struct pipe_video_codec *codec,
        * The source format should be reset to the format of DstFormat.
        * And other option should be cleaned.
        */
-      process_geoscl.base.input_format            = process_properties->base.output_format;
       process_geoscl.orientation                  = PIPE_VIDEO_VPP_ORIENTATION_DEFAULT;
       process_geoscl.blend.global_alpha           = 1.0f;
-      process_geoscl.in_colors_standard           = process_properties->out_colors_standard;
       process_geoscl.in_color_range               = PIPE_VIDEO_VPP_CHROMA_COLOR_RANGE_FULL;
       process_geoscl.in_chroma_siting             = process_properties->out_chroma_siting;
       process_geoscl.in_color_primaries           = process_properties->out_color_primaries;

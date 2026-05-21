@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "ac_shader_util.h"
 #include "amd_family.h"
 #include "si_build_pm4.h"
 #include "si_pipe.h"
@@ -264,6 +265,7 @@ si_sqtt_resize_bo(struct si_context *sctx)
    /* Destroy the previous thread trace BO. */
    struct pb_buffer_lean *bo = sctx->sqtt->bo;
    radeon_bo_reference(sctx->screen->ws, &bo, NULL);
+   sctx->sqtt->bo = NULL;
 
    /* Double the size of the thread trace buffer per SE. */
    sctx->sqtt->buffer_size *= 2;
@@ -369,8 +371,7 @@ void si_destroy_sqtt(struct si_context *sctx)
    struct pb_buffer_lean *bo = sctx->sqtt->bo;
    radeon_bo_reference(sctx->screen->ws, &bo, NULL);
 
-   if (sctx->sqtt->trigger_file)
-      free(sctx->sqtt->trigger_file);
+   free(sctx->sqtt->trigger_file);
 
    for (int i = 0; i < ARRAY_SIZE(sctx->sqtt->start_cs); i++) {
       sscreen->ws->cs_destroy(sctx->sqtt->start_cs[i]);
@@ -412,7 +413,7 @@ void si_destroy_sqtt(struct si_context *sctx)
 
    ac_sqtt_finish(sctx->sqtt);
 
-   hash_table_foreach (sctx->sqtt->pipeline_bos->table, entry) {
+   hash_table_foreach (&sctx->sqtt->pipeline_bos->table, entry) {
       struct si_sqtt_fake_pipeline *pipeline =
          (struct si_sqtt_fake_pipeline *)entry->data;
       si_resource_reference(&pipeline->bo, NULL);
@@ -490,11 +491,14 @@ void si_handle_sqtt(struct si_context *sctx, struct radeon_cmdbuf *rcs)
 
          if (sctx->spm.ptr)
             sctx->ws->buffer_unmap(sctx->ws, sctx->spm.bo);
-      } else {
-         mesa_loge("Failed to read the trace");
+      } else if (sctx->sqtt->bo) {
          if (!sctx->sqtt->trigger_file) {
             sctx->sqtt->start_frame = num_frames + 10;
          }
+
+         /* Restart SQTT to try to capture the next frame. */
+         si_begin_sqtt(sctx, rcs);
+         sctx->sqtt_enabled = true;
       }
    }
 
@@ -697,10 +701,10 @@ bool si_sqtt_pipeline_is_registered(struct ac_sqtt *sqtt,
 }
 
 static enum rgp_hardware_stages
-si_sqtt_pipe_to_rgp_shader_stage(union si_shader_key *key, enum pipe_shader_type stage)
+si_sqtt_pipe_to_rgp_shader_stage(union si_shader_key *key, mesa_shader_stage stage)
 {
    switch (stage) {
-      case PIPE_SHADER_VERTEX:
+      case MESA_SHADER_VERTEX:
          if (key->ge.as_ls)
             return RGP_HW_STAGE_LS;
          else if (key->ge.as_es)
@@ -709,23 +713,23 @@ si_sqtt_pipe_to_rgp_shader_stage(union si_shader_key *key, enum pipe_shader_type
             return RGP_HW_STAGE_GS;
          else
             return RGP_HW_STAGE_VS;
-      case PIPE_SHADER_TESS_CTRL:
+      case MESA_SHADER_TESS_CTRL:
          return RGP_HW_STAGE_HS;
-      case PIPE_SHADER_TESS_EVAL:
+      case MESA_SHADER_TESS_EVAL:
          if (key->ge.as_es)
             return RGP_HW_STAGE_ES;
          else if (key->ge.as_ngg)
             return RGP_HW_STAGE_GS;
          else
             return RGP_HW_STAGE_VS;
-      case PIPE_SHADER_GEOMETRY:
+      case MESA_SHADER_GEOMETRY:
          return RGP_HW_STAGE_GS;
-      case PIPE_SHADER_FRAGMENT:
+      case MESA_SHADER_FRAGMENT:
          return RGP_HW_STAGE_PS;
-      case PIPE_SHADER_COMPUTE:
+      case MESA_SHADER_COMPUTE:
          return RGP_HW_STAGE_CS;
       default:
-         unreachable("invalid mesa shader stage");
+         UNREACHABLE("invalid mesa shader stage");
    }
 }
 
@@ -752,11 +756,11 @@ si_sqtt_add_code_object(struct si_context *sctx,
       enum rgp_hardware_stages hw_stage;
 
       if (is_compute) {
-         if (i != PIPE_SHADER_COMPUTE)
+         if (i != MESA_SHADER_COMPUTE)
             continue;
          shader = &sctx->cs_shader_state.program->shader;
          hw_stage = RGP_HW_STAGE_CS;
-      } else if (i <= PIPE_SHADER_FRAGMENT) {
+      } else if (i <= MESA_SHADER_FRAGMENT) {
          if (!sctx->shaders[i].cso || !sctx->shaders[i].current)
             continue;
          shader = sctx->shaders[i].current;
@@ -773,8 +777,6 @@ si_sqtt_add_code_object(struct si_context *sctx,
       memcpy(code, shader->binary.uploaded_code, shader->binary.uploaded_code_size);
 
       uint64_t va = pipeline->bo->gpu_address + (is_compute ? 0 : gfx_sh_offsets[i]);
-      unsigned lds_increment = sctx->gfx_level >= GFX11 && i == MESA_SHADER_FRAGMENT ?
-         1024 : sctx->screen->info.lds_encode_granularity;
 
       memset(record->shader_data[i].rt_shader_name, 0, sizeof(record->shader_data[i].rt_shader_name));
       record->shader_data[i].hash[0] = _mesa_hash_data(code, shader->binary.uploaded_code_size);
@@ -788,7 +790,7 @@ si_sqtt_add_code_object(struct si_context *sctx,
       record->shader_data[i].hw_stage = hw_stage;
       record->shader_data[i].is_combined = false;
       record->shader_data[i].scratch_memory_size = shader->config.scratch_bytes_per_wave;
-      record->shader_data[i].lds_size = shader->config.lds_size * lds_increment;
+      record->shader_data[i].lds_size = ALIGN(shader->config.lds_size, ac_shader_get_lds_alloc_granularity(sctx->gfx_level));
       record->shader_data[i].wavefront_size = shader->wave_size;
 
       record->shader_stages_mask |= 1 << i;

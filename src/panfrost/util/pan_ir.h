@@ -97,6 +97,7 @@ unsigned pan_lookup_pushed_ubo(struct pan_ubo_push *push, unsigned ubo,
 
 struct pan_compile_inputs {
    unsigned gpu_id;
+   uint32_t gpu_variant;
    bool is_blend, is_blit;
    struct {
       unsigned nr_samples;
@@ -104,6 +105,8 @@ struct pan_compile_inputs {
    } blend;
    bool no_idvs;
    uint32_t view_mask;
+
+   nir_variable_mode robust2_modes;
 
    /* Mask of UBOs that may be moved to push constants */
    uint32_t pushable_ubos;
@@ -117,6 +120,15 @@ struct pan_compile_inputs {
     * For modern APIs (GLES or VK), this should be 0.
     */
    uint32_t fixed_varying_mask;
+
+   /* Settings to move constants into the FAU. */
+   struct {
+      uint32_t *values;
+      /* In multiples of 32bit. */
+      uint32_t max_amount;
+      /* In multiples of 32bit. */
+      uint32_t offset;
+   } fau_consts;
 
    union {
       struct {
@@ -192,7 +204,7 @@ struct midgard_shader_info {
 };
 
 struct pan_shader_info {
-   gl_shader_stage stage;
+   mesa_shader_stage stage;
    unsigned work_reg_count;
    unsigned tls_size;
    unsigned wls_size;
@@ -201,6 +213,9 @@ struct pan_shader_info {
 
    /* Bit mask of preloaded registers */
    uint64_t preload;
+
+   uint32_t fau_consts_count;
+   uint32_t fau_consts[128];
 
    union {
       struct {
@@ -348,8 +363,6 @@ bool pan_nir_lower_image_ms(nir_shader *shader);
 bool pan_nir_lower_frag_coord_zw(nir_shader *shader);
 bool pan_nir_lower_noperspective_vs(nir_shader *shader);
 bool pan_nir_lower_noperspective_fs(nir_shader *shader);
-bool pan_nir_lower_static_noperspective(nir_shader *shader,
-                                        uint32_t noperspective_varyings);
 
 bool pan_lower_helper_invocation(nir_shader *shader);
 bool pan_lower_sample_pos(nir_shader *shader);

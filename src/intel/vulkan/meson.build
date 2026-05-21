@@ -25,6 +25,7 @@ anv_entrypoints = custom_target(
     '--device-prefix', 'gfx20',
     '--device-prefix', 'gfx30',
     '--device-prefix', 'anv_doom64',
+    '--device-prefix', 'anv_furmark',
     '--device-prefix', 'anv_hitman3',
     '--device-prefix', 'anv_android',
     '--device-prefix', 'anv_rmv',
@@ -45,6 +46,8 @@ else
   anv_flags += '-DANV_SUPPORT_RT=0'
 endif
 
+icd_file_name = libname_prefix + 'vulkan_intel.' + libname_suffix
+
 intel_icd = custom_target(
   'intel_icd',
   input : [vk_icd_gen, vk_api_xml],
@@ -53,8 +56,7 @@ intel_icd = custom_target(
     prog_python, '@INPUT0@',
     '--api-version', '1.4', '--xml', '@INPUT1@',
     '--sizeof-pointer', sizeof_pointer,
-    '--lib-path', join_paths(get_option('prefix'), get_option('libdir'),
-                             'libvulkan_intel.so'),
+    '--lib-path', vulkan_icd_lib_path / icd_file_name,
     '--out', '@OUTPUT@',
   ],
   build_by_default : true,
@@ -72,7 +74,7 @@ _dev_icd = custom_target(
     prog_python, '@INPUT0@',
     '--api-version', '1.4', '--xml', '@INPUT1@',
     '--sizeof-pointer', sizeof_pointer,
-    '--lib-path', meson.current_build_dir() / 'libvulkan_intel.so',
+    '--lib-path', meson.current_build_dir() / icd_file_name,
     '--out', '@OUTPUT@',
   ],
   build_by_default : true,
@@ -96,9 +98,9 @@ anv_per_hw_ver_files = files(
   'genX_gpu_memcpy.c',
   'genX_init_state.c',
   'genX_internal_kernels.c',
-  'genX_pipeline.c',
   'genX_query.c',
   'genX_simple_shader.c',
+  'genX_shader.c',
 )
 if with_intel_vk_rt
   anv_per_hw_ver_files += files(
@@ -137,6 +139,7 @@ libanv_files = files(
   'i915/anv_queue.h',
   'layers/anv_android_layer.c',
   'layers/anv_doom64.c',
+  'layers/anv_furmark.c',
   'layers/anv_hitman3.c',
   'layers/anv_rmv_layer.c',
   'xe/anv_batch_chain.c',
@@ -151,12 +154,12 @@ libanv_files = files(
   'anv_astc_emu.c',
   'anv_batch_chain.c',
   'anv_blorp.c',
-  'anv_bo_sync.c',
   'anv_buffer.c',
   'anv_buffer_view.c',
   'anv_cmd_buffer.c',
   'anv_descriptor_set.c',
   'anv_device.c',
+  'anv_embedded_sampler.c',
   'anv_event.c',
   'anv_formats.c',
   'anv_genX.h',
@@ -176,16 +179,18 @@ libanv_files = files(
   'anv_nir_lower_multiview.c',
   'anv_nir_lower_ubo_loads.c',
   'anv_nir_lower_resource_intel.c',
+  'anv_nir_lower_unaligned_dispatch.c',
   'anv_nir_push_descriptor_analysis.c',
   'anv_perf.c',
   'anv_physical_device.c',
-  'anv_pipeline.c',
   'anv_pipeline_cache.c',
   'anv_private.h',
   'anv_queue.c',
   'anv_rmv.c',
   'anv_rmv.h',
   'anv_sampler.c',
+  'anv_shader.c',
+  'anv_shader_compile.c',
   'anv_slab_bo.c',
   'anv_slab_bo.h',
   'anv_sparse.c',
@@ -209,6 +214,7 @@ anv_deps = [
   idep_vulkan_wsi_headers,
   idep_intel_shaders,
   idep_intel_blorp,
+  idep_mda,
 ]
 
 if with_platform_x11

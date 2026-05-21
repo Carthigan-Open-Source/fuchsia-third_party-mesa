@@ -2,7 +2,6 @@
 [[deqp]]
 deqp = "/deqp-vk/external/vulkancts/modules/vulkan/deqp-vk"
 caselists = ["/deqp-vk/mustpass/vk-main.txt"]
-skips = ["install/freedreno-a6xx-skips.txt"]
 renderer_check = "Turnip Adreno .* 750"
 tests_per_group = 10000
 
@@ -11,10 +10,9 @@ tests_per_group = 10000
 [[deqp]]
 deqp = "/deqp-vk/external/vulkancts/modules/vulkan/deqp-vk"
 caselists = ["/deqp-vk/mustpass/vk-main.txt"]
-skips = ["install/freedreno-a6xx-skips.txt"]
 prefix = "gmem-"
 fraction = 20
-tests_per_group = 1000
+tests_per_group = 10000
 [deqp.env]
 TU_DEBUG = "gmem,forcebin"
 
@@ -22,11 +20,10 @@ TU_DEBUG = "gmem,forcebin"
 [[deqp]]
 deqp = "/deqp-vk/external/vulkancts/modules/vulkan/deqp-vk"
 caselists = ["/deqp-vk/mustpass/vk-main.txt"]
-skips = ["install/freedreno-a6xx-skips.txt"]
-include = ["dEQP-VK.renderpass.*"]
+include = ["dEQP-VK.renderpass2.*"]
 prefix = "gmem-unaligned-"
 fraction = 10
-tests_per_group = 1000
+tests_per_group = 10000
 [deqp.env]
 TU_DEBUG = "gmem,unaligned_store"
 
@@ -34,11 +31,10 @@ TU_DEBUG = "gmem,unaligned_store"
 [[deqp]]
 deqp = "/deqp-vk/external/vulkancts/modules/vulkan/deqp-vk"
 caselists = ["/deqp-vk/mustpass/vk-main.txt"]
-skips = ["install/freedreno-a6xx-skips.txt"]
 include = ["dEQP-VK.renderpass.*"]
 prefix = "bypass-"
 fraction = 10
-tests_per_group = 1000
+tests_per_group = 10000
 [deqp.env]
 TU_DEBUG = "sysmem"
 
@@ -47,7 +43,6 @@ TU_DEBUG = "sysmem"
 # [[deqp]]
 # deqp = "/deqp-vk/external/vulkancts/modules/vulkan/deqp-vk"
 # caselists = ["/deqp-vk/mustpass/vk-main.txt"]
-# skips = ["install/freedreno-a6xx-skips.txt"]
 # include = ["dEQP-VK.graphicsfuzz.*"]
 # prefix = "spill-"
 # fraction = 10
@@ -59,7 +54,6 @@ TU_DEBUG = "sysmem"
 [[deqp]]
 deqp = "/deqp-vk/external/vulkancts/modules/vulkan/deqp-vk"
 caselists = ["/deqp-vk/mustpass/vk-main.txt"]
-skips = ["install/freedreno-a6xx-skips.txt"]
 include = ["dEQP-VK.renderpass2.*"]
 prefix = "dynamic-"
 tests_per_group = 10000
@@ -71,7 +65,6 @@ TU_DEBUG = "dynamic"
 # [[deqp]]
 # deqp = "/deqp-vk/external/vulkancts/modules/vulkan/deqp-vk"
 # caselists = ["/deqp-vk/mustpass/vk-main.txt"]
-# skips = ["install/freedreno-a6xx-skips.txt"]
 # prefix = "stale-regs-"
 # fraction = 100
 # tests_per_group = 1000

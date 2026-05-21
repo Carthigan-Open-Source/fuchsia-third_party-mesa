@@ -47,8 +47,11 @@ build_cube_select(nir_builder *b, nir_def *ma, nir_def *id, nir_def *deriv,
       nir_bcsel(b, is_ma_positive, nir_imm_float(b, 1.0), nir_imm_float(b, -1.0));
    nir_def *neg_sgn_ma = nir_fneg(b, sgn_ma);
 
-   nir_def *is_ma_z = nir_fge_imm(b, id, 4.0);
-   nir_def *is_ma_y = nir_fge_imm(b, id, 2.0);
+   nir_def *face_id_half = nir_fmul_imm(b, id, 0.5);
+   nir_def *face_id_pos = nir_ftrunc(b, face_id_half);
+   nir_def *face_neg = nir_fneu(b, face_id_pos, face_id_half);
+   nir_def *is_ma_z = nir_fge_imm(b, face_id_pos, 2.0);
+   nir_def *is_ma_y = nir_fge_imm(b, face_id_pos, 1.0);
    is_ma_y = nir_iand(b, is_ma_y, nir_inot(b, is_ma_z));
    nir_def *is_not_ma_x = nir_ior(b, is_ma_z, is_ma_y);
 
@@ -65,7 +68,10 @@ build_cube_select(nir_builder *b, nir_def *ma, nir_def *id, nir_def *deriv,
 
    /* Select ma */
    tmp = nir_bcsel(b, is_ma_z, deriv_z, nir_bcsel(b, is_ma_y, deriv_y, deriv_x));
-   *out_ma = nir_fmul_imm(b, nir_fabs(b, tmp), 2.0);
+   sgn = nir_bcsel(b, face_neg, nir_imm_float(b, -1.0), sgn_ma);
+   *out_ma = nir_fmul(b, tmp, sgn);
+
+   *out_ma = nir_fmul_imm(b, *out_ma, 2.0);
 }
 
 static void
@@ -233,7 +239,7 @@ can_move_coord(nir_scalar scalar, coord_info *info)
    if (!nir_scalar_is_intrinsic(scalar))
       return false;
 
-   nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(scalar.def->parent_instr);
+   nir_intrinsic_instr *intrin = nir_def_as_intrinsic(scalar.def);
    if (intrin->intrinsic == nir_intrinsic_load_input ||
        intrin->intrinsic == nir_intrinsic_load_per_primitive_input) {
       info->bary = NULL;
@@ -250,8 +256,8 @@ can_move_coord(nir_scalar scalar, coord_info *info)
        !nir_scalar_is_intrinsic(coord_y) || coord_y.comp != 1)
       return false;
 
-   nir_intrinsic_instr *intrin_x = nir_instr_as_intrinsic(coord_x.def->parent_instr);
-   nir_intrinsic_instr *intrin_y = nir_instr_as_intrinsic(coord_y.def->parent_instr);
+   nir_intrinsic_instr *intrin_x = nir_def_as_intrinsic(coord_x.def);
+   nir_intrinsic_instr *intrin_y = nir_def_as_intrinsic(coord_y.def);
    if (intrin_x->intrinsic != intrin_y->intrinsic ||
        (intrin_x->intrinsic != nir_intrinsic_load_barycentric_sample &&
         intrin_x->intrinsic != nir_intrinsic_load_barycentric_pixel &&
@@ -291,7 +297,7 @@ build_coordinate(struct move_tex_coords_state *state, nir_scalar scalar, coord_i
    } else {
       res = nir_load_input(b, 1, 32, zero);
    }
-   nir_intrinsic_instr *intrin = nir_instr_as_intrinsic(res->parent_instr);
+   nir_intrinsic_instr *intrin = nir_def_as_intrinsic(res);
    nir_intrinsic_set_base(intrin, nir_intrinsic_base(info.load));
    nir_intrinsic_set_component(intrin, nir_intrinsic_component(info.load) + scalar.comp);
    nir_intrinsic_set_dest_type(intrin, nir_intrinsic_dest_type(info.load));
@@ -398,7 +404,7 @@ move_ddxy(struct move_tex_coords_state *state, nir_function_impl *impl, nir_intr
 
    nir_def *def = nir_vec_scalars(&state->toplevel_b, components, num_components);
    def = _nir_build_ddx(&state->toplevel_b, def->bit_size, def);
-   nir_instr_as_intrinsic(def->parent_instr)->intrinsic = instr->intrinsic;
+   nir_def_as_intrinsic(def)->intrinsic = instr->intrinsic;
    nir_def_rewrite_uses(&instr->def, def);
 
    state->num_wqm_vgprs += num_components;
@@ -474,7 +480,7 @@ move_coords_from_divergent_cf(struct move_tex_coords_state *state, nir_function_
          break;
       }
       case nir_cf_node_function:
-         unreachable("Invalid cf type");
+         UNREACHABLE("Invalid cf type");
       }
    }
 
@@ -499,7 +505,7 @@ ac_nir_lower_tex(nir_shader *nir, const ac_nir_lower_tex_options *options)
                                                          &impl->body,
                                                          &divergent_discard,
                                                          false);
-      nir_progress(impl_progress, impl, nir_metadata_control_flow);
+      progress |= nir_progress(impl_progress, impl, nir_metadata_control_flow);
    }
 
    progress |= nir_shader_instructions_pass(

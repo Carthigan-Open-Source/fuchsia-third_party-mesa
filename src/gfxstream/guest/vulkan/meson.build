@@ -18,6 +18,14 @@ if with_platform_wayland
    gfxstream_vk_wsi_args += '-DGFXSTREAM_VK_WAYLAND'
 endif
 
+gfxstream_deps = [dep_libdrm, idep_vulkan_wsi_headers,
+                  idep_vulkan_lite_runtime, idep_vulkan_util_headers,
+                  idep_vulkan_wsi, dep_valgrind]
+
+if with_perfetto
+  gfxstream_deps += dep_perfetto
+endif
+
 lib_vulkan_gfxstream = shared_library(
    'vulkan_gfxstream',
    files_lib_vulkan_gfxstream + files_lib_vulkan_enc + gfxstream_vk_entrypoints +
@@ -32,11 +40,11 @@ lib_vulkan_gfxstream = shared_library(
                libconnection_manager, libaemu],
    link_args: [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections],
    link_depends: vulkan_icd_link_depends,
-   dependencies: [dep_libdrm, idep_vulkan_wsi_headers,
-                  idep_vulkan_lite_runtime, idep_vulkan_util_headers,
-                  idep_vulkan_wsi, dep_valgrind],
+   dependencies: gfxstream_deps,
    install: true,
 )
+
+icd_file_name = libname_prefix + 'vulkan_gfxstream.' + libname_suffix
 
 gfxstream_icd = custom_target(
   'gfxstream_vk_icd',
@@ -46,8 +54,7 @@ gfxstream_icd = custom_target(
     prog_python, '@INPUT0@',
     '--api-version', '1.1', '--xml', '@INPUT1@',
     '--sizeof-pointer', sizeof_pointer,
-    '--lib-path', join_paths(get_option('prefix'), get_option('libdir'),
-                             'libvulkan_gfxstream.so'),
+    '--lib-path', vulkan_icd_lib_path / icd_file_name,
     '--out', '@OUTPUT@',
   ],
   build_by_default : true,
@@ -64,7 +71,7 @@ _dev_icd = custom_target(
     prog_python, '@INPUT0@',
     '--api-version', '1.3', '--xml', '@INPUT1@',
     '--sizeof-pointer', sizeof_pointer,
-    '--lib-path', meson.current_build_dir() / 'libvulkan_gfxstream.so',
+    '--lib-path', meson.current_build_dir() / icd_file_name,
     '--out', '@OUTPUT@',
   ],
   build_by_default : true,

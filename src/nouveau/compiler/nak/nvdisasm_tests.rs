@@ -7,7 +7,6 @@ use compiler::cfg::CFGBuilder;
 use rustc_hash::FxBuildHasher;
 
 use std::io::Write;
-use std::mem;
 use std::process;
 use std::process::Command;
 use std::slice;
@@ -22,7 +21,7 @@ fn run_nvdisasm(s: &Shader) -> String {
     let slice_u8: &[u8] = unsafe {
         slice::from_raw_parts(
             code.as_ptr() as *const u8,
-            code.len() * mem::size_of::<u32>(),
+            code.len() * size_of::<u32>(),
         )
     };
 
@@ -48,7 +47,7 @@ fn run_nvdisasm(s: &Shader) -> String {
     stdout.into()
 }
 
-fn disassemble_instrs(instrs: Vec<Box<Instr>>, sm: u8) -> Vec<String> {
+fn disassemble_instrs(instrs: Vec<Instr>, sm: u8) -> Vec<String> {
     let mut label_alloc = LabelAllocator::new();
     let block = BasicBlock {
         label: label_alloc.alloc(),
@@ -117,7 +116,7 @@ fn disassemble_instrs(instrs: Vec<Box<Instr>>, sm: u8) -> Vec<String> {
 }
 
 struct DisasmCheck {
-    instrs: Vec<Box<Instr>>,
+    instrs: Vec<Instr>,
     expected: Vec<String>,
 }
 
@@ -130,7 +129,7 @@ impl DisasmCheck {
     }
 
     fn push(&mut self, instr: impl Into<Instr>, expected: impl Into<String>) {
-        self.instrs.push(Box::new(instr.into()));
+        self.instrs.push(instr.into());
         self.expected.push(expected.into());
     }
 
@@ -748,6 +747,33 @@ pub fn test_match() {
             }
         }
 
+        c.check(sm);
+    }
+}
+
+#[test]
+pub fn test_sgxt() {
+    let r0 = RegRef::new(RegFile::GPR, 0, 1);
+    let r1 = RegRef::new(RegFile::GPR, 1, 1);
+    let r2 = RegRef::new(RegFile::GPR, 2, 1);
+
+    for sm in SM_LIST {
+        let mut c = DisasmCheck::new();
+        for signed in [false, true] {
+            let instr = OpSgxt {
+                dst: Dst::Reg(r0),
+                a: SrcRef::Reg(r1).into(),
+                bits: SrcRef::Reg(r2).into(),
+                signed,
+            };
+
+            let disasm = if signed {
+                "sgxt r0, r1, r2;"
+            } else {
+                "sgxt.u32 r0, r1, r2;"
+            };
+            c.push(instr, disasm);
+        }
         c.check(sm);
     }
 }

@@ -26,6 +26,7 @@ struct ir3_compiler;
 struct ir3;
 struct ir3_instruction;
 struct ir3_block;
+struct linear_context;
 
 struct ir3_info {
    /* Size in bytes of the shader binary, including NIR constants and
@@ -50,6 +51,7 @@ struct ir3_info {
    int8_t max_reg; /* highest GPR # used by shader */
    int8_t max_half_reg;
    int16_t max_const;
+   unsigned constlen;
    /* This is the maximum # of waves that can executed at once in one core,
     * assuming that they are all executing this shader.
     */
@@ -185,6 +187,17 @@ typedef enum ir3_register_flags {
     * IR3_REG_FIRST_ALIAS set.
     */
    IR3_REG_FIRST_ALIAS = BIT(22),
+
+   /* Set for registers that should be ignored by all passes. For example, the
+    * dummy src and dst of prefetch sam/ldc/resinfo.
+    */
+   IR3_REG_DUMMY = BIT(23),
+
+   /* Used to mark predicate registers as uniform. Uniform predicate registers
+    * can be written by the scalar ALU but can only be read as a vector, needing
+    * (ss) to synchronize like any scalar ALU result.
+    */
+   IR3_REG_UNIFORM = BIT(24),
 } ir3_register_flags;
 
 struct ir3_register {
@@ -390,6 +403,20 @@ typedef enum ir3_instruction_flags {
     * their sources.
     */
    IR3_INSTR_IMM_OFFSET = BIT(21),
+
+   /* a7xx, set on a nop after all cat6 */
+   IR3_INSTR_EOLM = BIT(22),
+
+   /* a7xx, set on a nop after all cat5/cat6 */
+   IR3_INSTR_EOGM = BIT(23),
+
+   /* Residency ChecK. Returns if the equivalent access would've accesssed a
+    * non-resident page. Only allowed for cat5 texture loads and ldib.
+    */
+   IR3_INSTR_RCK = BIT(24),
+
+   /* Clamp computed LOD using the given minimum. Only for cat5. */
+   IR3_INSTR_CLP = BIT(25),
 } ir3_instruction_flags;
 
 struct ir3_instruction {
@@ -613,7 +640,12 @@ struct ir3_instruction_rpt {
 
 struct ir3 {
    struct ir3_compiler *compiler;
-   gl_shader_stage type;
+   mesa_shader_stage type;
+
+   /* Ralloc linear context we use for instructions and regs, to reduce
+    * allocation overhead and pack better than using ralloc directly.
+    */
+   struct linear_ctx *lin_ctx;
 
    DECLARE_ARRAY(struct ir3_instruction *, inputs);
 
@@ -838,6 +870,7 @@ unsigned ir3_block_get_pred_index(struct ir3_block *block,
 
 void ir3_calc_dominance(struct ir3 *ir);
 bool ir3_block_dominates(struct ir3_block *a, struct ir3_block *b);
+struct ir3_block *ir3_dominance_lca(struct ir3_block *b1, struct ir3_block *b2);
 
 struct ir3_shader_variant;
 
@@ -1216,6 +1249,12 @@ is_shared(struct ir3_instruction *instr)
 }
 
 static inline bool
+has_dummy_dst(struct ir3_instruction *instr)
+{
+   return !!(instr->dsts[0]->flags & IR3_REG_DUMMY);
+}
+
+static inline bool
 is_store(struct ir3_instruction *instr)
 {
    /* these instructions, the "destination" register is
@@ -1254,7 +1293,7 @@ is_load(struct ir3_instruction *instr)
       /* probably some others too.. */
       return true;
    case OPC_LDC:
-      return instr->dsts_count > 0;
+      return !has_dummy_dst(instr);
    default:
       return false;
    }
@@ -1302,7 +1341,7 @@ uses_helpers(struct ir3_instruction *instr)
 
    /* sam requires helper invocations except for dummy prefetch instructions */
    case OPC_SAM:
-      return instr->dsts_count != 0;
+      return !has_dummy_dst(instr);
 
    /* Subgroup operations don't require helper invocations to be present, but
     * will use helper invocations if they are present.
@@ -2177,7 +2216,7 @@ static inline bool
 is_ss_producer(struct ir3_instruction *instr)
 {
    foreach_dst (dst, instr) {
-      if (dst->flags & IR3_REG_SHARED)
+      if (dst->flags & (IR3_REG_SHARED | IR3_REG_UNIFORM))
          return true;
    }
 
@@ -2271,7 +2310,7 @@ soft_sy_delay(struct ir3_instruction *instr, struct ir3 *shader)
          case 2: return 60 / 2;
          case 3: return 77 / 2;
          case 4: return 79 / 2;
-         default: unreachable("bad number of components");
+         default: UNREACHABLE("bad number of components");
          }
       } else {
          switch (components) {
@@ -2279,7 +2318,7 @@ soft_sy_delay(struct ir3_instruction *instr, struct ir3 *shader)
          case 2: return 53;
          case 3: return 62;
          case 4: return 64;
-         default: unreachable("bad number of components");
+         default: UNREACHABLE("bad number of components");
          }
       }
    } else {
@@ -2415,7 +2454,7 @@ ir3_cursor_current_block(struct ir3_cursor cursor)
       return cursor.instr->block;
    }
 
-   unreachable("illegal cursor option");
+   UNREACHABLE("illegal cursor option");
 }
 
 static inline struct ir3_cursor
@@ -3138,7 +3177,7 @@ ir3_SAM(struct ir3_builder *build, opc_t opc, type_t type, unsigned wrmask,
        * case. It needs to be shared so that we don't accidentally disable early
        * preamble, and this is what the blob does.
        */
-      ir3_src_create(sam, regid(48, 0), IR3_REG_SHARED);
+      ir3_src_create(sam, regid(48, 0), IR3_REG_SHARED | IR3_REG_DUMMY);
    }
    if (src1) {
       __ssa_src(sam, src1, 0);
@@ -3287,34 +3326,28 @@ __regmask_file(regmask_t *regmask, enum ir3_reg_file file)
    case IR3_FILE_NONGPR:
       return regmask->nongpr;
    }
-   unreachable("bad file");
+   UNREACHABLE("bad file");
 }
 
 static inline bool
 __regmask_get(regmask_t *regmask, enum ir3_reg_file file, unsigned n, unsigned size)
 {
    BITSET_WORD *regs = __regmask_file(regmask, file);
-   for (unsigned i = 0; i < size; i++) {
-      if (BITSET_TEST(regs, n + i))
-         return true;
-   }
-   return false;
+   return BITSET_TEST_RANGE(regs, n, n + size - 1);
 }
 
 static inline void
 __regmask_set(regmask_t *regmask, enum ir3_reg_file file, unsigned n, unsigned size)
 {
    BITSET_WORD *regs = __regmask_file(regmask, file);
-   for (unsigned i = 0; i < size; i++)
-      BITSET_SET(regs, n + i);
+   BITSET_SET_RANGE(regs, n, n + size - 1);
 }
 
 static inline void
 __regmask_clear(regmask_t *regmask, enum ir3_reg_file file, unsigned n, unsigned size)
 {
    BITSET_WORD *regs = __regmask_file(regmask, file);
-   for (unsigned i = 0; i < size; i++)
-      BITSET_CLEAR(regs, n + i);
+   BITSET_CLEAR_RANGE(regs, n, n + size - 1);
 }
 
 static inline void

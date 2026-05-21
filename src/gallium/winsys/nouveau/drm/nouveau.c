@@ -75,10 +75,12 @@ nouveau_drm_new(int fd, struct nouveau_drm **pdrm)
    drm->version = (ver->version_major << 24) |
                   (ver->version_minor << 8) |
                    ver->version_patchlevel;
+
+   drmFreeVersion(ver);
+
    if (drm->version < 0x01000301)
       goto out_err;
 
-   drmFreeVersion(ver);
    return 0;
 
 out_err:
@@ -425,7 +427,7 @@ nouveau_device_new(struct nouveau_object *parent, struct nouveau_device **pdev)
       nvdev->base.info.type = NV_DEVICE_TYPE_SOC;
       break;
    default:
-      unreachable("unhandled nvidia device type");
+      UNREACHABLE("unhandled nvidia device type");
       break;
    }
 
@@ -852,7 +854,7 @@ nouveau_bo_set_prime(struct nouveau_bo *bo, int *prime_fd)
    struct nouveau_bo_priv *nvbo = nouveau_bo(bo);
    int ret;
 
-   ret = drmPrimeHandleToFD(drm->fd, nvbo->base.handle, O_CLOEXEC, prime_fd);
+   ret = drmPrimeHandleToFD(drm->fd, nvbo->base.handle, DRM_CLOEXEC | DRM_RDWR, prime_fd);
    if (ret)
       return ret;
 

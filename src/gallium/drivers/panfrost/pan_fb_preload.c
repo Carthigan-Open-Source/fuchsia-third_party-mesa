@@ -59,7 +59,7 @@ nir_type_to_reg_fmt(nir_alu_type in)
    case nir_type_uint32:
       return MALI_REGISTER_FILE_FORMAT_U32;
    default:
-      unreachable("Invalid type");
+      UNREACHABLE("Invalid type");
    }
 }
 #endif
@@ -422,7 +422,7 @@ pan_preload_get_shader(struct pan_fb_preload_cache *cache,
          type_str = "int";
          break;
       default:
-         unreachable("Invalid type\n");
+         UNREACHABLE("Invalid type\n");
       }
 
       switch (key->surfaces[i].dim) {
@@ -439,7 +439,7 @@ pan_preload_get_shader(struct pan_fb_preload_cache *cache,
          dim_str = "3D";
          break;
       default:
-         unreachable("Invalid dim\n");
+         UNREACHABLE("Invalid dim\n");
       }
 
       coord_comps = MAX2(coord_comps, (key->surfaces[i].dim ?: 3) +
@@ -493,7 +493,7 @@ pan_preload_get_shader(struct pan_fb_preload_cache *cache,
          sampler_dim = GLSL_SAMPLER_DIM_CUBE;
          break;
       default:
-         unreachable("Invalid dimension");
+         UNREACHABLE("Invalid dimension");
       }
 
       nir_tex_instr *tex = nir_tex_instr_create(b.shader, ms ? 3 : 1);
@@ -547,6 +547,7 @@ pan_preload_get_shader(struct pan_fb_preload_cache *cache,
 
    struct pan_compile_inputs inputs = {
       .gpu_id = cache->gpu_id,
+      .gpu_variant = cache->gpu_variant,
       .is_blit = true,
       .no_idvs = true,
    };
@@ -562,6 +563,9 @@ pan_preload_get_shader(struct pan_fb_preload_cache *cache,
       BITSET_SET(b.shader->info.textures_used, i);
 
    pan_shader_preprocess(b.shader, inputs.gpu_id);
+   pan_shader_lower_texture_early(b.shader, inputs.gpu_id);
+   pan_shader_lower_texture(b.shader, inputs.gpu_id);
+   pan_shader_postprocess(b.shader, inputs.gpu_id);
 
    if (PAN_ARCH == 4) {
       NIR_PASS(_, b.shader, nir_shader_intrinsics_pass,
@@ -1414,11 +1418,12 @@ pan_preload_prefill_preload_shader_cache(struct pan_fb_preload_cache *cache)
 
 void
 GENX(pan_fb_preload_cache_init)(
-   struct pan_fb_preload_cache *cache, unsigned gpu_id,
+   struct pan_fb_preload_cache *cache, unsigned gpu_id, uint32_t gpu_variant,
    struct pan_blend_shader_cache *blend_shader_cache, struct pan_pool *bin_pool,
    struct pan_pool *desc_pool)
 {
    cache->gpu_id = gpu_id;
+   cache->gpu_variant = gpu_variant;
    cache->shaders.preload = pan_preload_shader_key_table_create(NULL);
    cache->shaders.pool = bin_pool;
    pthread_mutex_init(&cache->shaders.lock, NULL);

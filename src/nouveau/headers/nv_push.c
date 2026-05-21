@@ -3,29 +3,9 @@
 #include "nv_device_info.h"
 
 #include <inttypes.h>
+#include "util/os_misc.h"
 
-#include "nv_push_cl902d.h"
-#include "nv_push_cl9039.h"
-#include "nv_push_cl906f.h"
-#include "nv_push_cl9097.h"
-#include "nv_push_cl90b5.h"
-#include "nv_push_cla097.h"
-#include "nv_push_cla0b5.h"
-#include "nv_push_cla040.h"
-#include "nv_push_cla0c0.h"
-#include "nv_push_cla140.h"
-#include "nv_push_clb197.h"
-#include "nv_push_clc0c0.h"
-#include "nv_push_clc1b5.h"
-#include "nv_push_clc397.h"
-#include "nv_push_clc3c0.h"
-#include "nv_push_clc597.h"
-#include "nv_push_clc5c0.h"
-#include "nv_push_clc697.h"
-#include "nv_push_clc6c0.h"
-#include "nv_push_clc797.h"
-#include "nv_push_clc7c0.h"
-#include "nv_push_clc9b5.h"
+#include "nv_push_class_dump.h"
 
 #ifndef NDEBUG
 void
@@ -71,6 +51,12 @@ vk_push_print(FILE *fp, const struct nv_push *push,
               const struct nv_device_info *devinfo)
 {
    uint32_t *cur = push->start;
+   uint16_t curr_subchans[8] = {0};
+   curr_subchans[0] = devinfo->cls_eng3d;
+   curr_subchans[1] = devinfo->cls_compute;
+   curr_subchans[2] = devinfo->cls_m2mf;
+   curr_subchans[3] = devinfo->cls_eng2d;
+   curr_subchans[4] = devinfo->cls_copy;
 
    const bool print_offsets = true;
 
@@ -153,115 +139,24 @@ vk_push_print(FILE *fp, const struct nv_push *push,
       }
 
       while (count--) {
-         if (!is_tert) {
-            if (mthd < 0x100) {
-               mthd_name = P_PARSE_NV906F_MTHD(mthd);
-            } else {
-               switch (subchan) {
-               case 0:
-                  if (devinfo->cls_eng3d >= 0xc797)
-                     mthd_name = P_PARSE_NVC797_MTHD(mthd);
-                  else if (devinfo->cls_eng3d >= 0xc697)
-                     mthd_name = P_PARSE_NVC697_MTHD(mthd);
-                  else if (devinfo->cls_eng3d >= 0xc597)
-                     mthd_name = P_PARSE_NVC597_MTHD(mthd);
-                  else if (devinfo->cls_eng3d >= 0xc397)
-                     mthd_name = P_PARSE_NVC397_MTHD(mthd);
-                  else if (devinfo->cls_eng3d >= 0xb197)
-                     mthd_name = P_PARSE_NVB197_MTHD(mthd);
-                  else if (devinfo->cls_eng3d >= 0xa097)
-                     mthd_name = P_PARSE_NVA097_MTHD(mthd);
-                  else
-                     mthd_name = P_PARSE_NV9097_MTHD(mthd);
-                  break;
-               case 1:
-                  if (devinfo->cls_compute >= 0xc7c0)
-                     mthd_name = P_PARSE_NVC7C0_MTHD(mthd);
-                  else if (devinfo->cls_compute >= 0xc6c0)
-                     mthd_name = P_PARSE_NVC6C0_MTHD(mthd);
-                  else if (devinfo->cls_compute >= 0xc5c0)
-                     mthd_name = P_PARSE_NVC5C0_MTHD(mthd);
-                  else if (devinfo->cls_compute >= 0xc3c0)
-                     mthd_name = P_PARSE_NVC3C0_MTHD(mthd);
-                  else if (devinfo->cls_compute >= 0xc0c0)
-                     mthd_name = P_PARSE_NVC0C0_MTHD(mthd);
-                  else
-                     mthd_name = P_PARSE_NVA0C0_MTHD(mthd);
-                  break;
-               case 2:
-                  if (devinfo->cls_m2mf >= 0xa140)
-                     mthd_name = P_PARSE_NVA140_MTHD(mthd);
-                  else if (devinfo->cls_m2mf >= 0xa040)
-                     mthd_name = P_PARSE_NVA040_MTHD(mthd);
-                  else if (devinfo->cls_m2mf >= 0x9039)
-                     mthd_name = P_PARSE_NV9039_MTHD(mthd);
-                  break;
-               case 3:
-                  mthd_name = P_PARSE_NV902D_MTHD(mthd);
-                  break;
-               case 4:
-                  if (devinfo->cls_copy >= 0xc9b5)
-                     mthd_name = P_PARSE_NVC9B5_MTHD(mthd);
-                  else if (devinfo->cls_copy >= 0xc1b5)
-                     mthd_name = P_PARSE_NVC1B5_MTHD(mthd);
-                  else if (devinfo->cls_copy >= 0xa0b5)
-                     mthd_name = P_PARSE_NVA0B5_MTHD(mthd);
-                  else
-                     mthd_name = P_PARSE_NV90B5_MTHD(mthd);
-                  break;
-               default:
-                  mthd_name = "unknown method";
-                  break;
-               }
-            }
-         }
-
          if (!is_immd)
             value = *cur;
 
-         fprintf(fp, "\tmthd %04x %s\n", mthd, mthd_name);
-         if (mthd < 0x100) {
-            P_DUMP_NV906F_MTHD_DATA(fp, mthd, value, "\t\t");
-         } else {
-            switch (subchan) {
-            case 0:
-               if (devinfo->cls_eng3d >= 0xc597)
-                  P_DUMP_NVC597_MTHD_DATA(fp, mthd, value, "\t\t");
-               else if (devinfo->cls_eng3d >= 0xc397)
-                  P_DUMP_NVC397_MTHD_DATA(fp, mthd, value, "\t\t");
-               else if (devinfo->cls_eng3d >= 0xb197)
-                  P_DUMP_NVB197_MTHD_DATA(fp, mthd, value, "\t\t");
-               else if (devinfo->cls_eng3d >= 0xa097)
-                  P_DUMP_NVA097_MTHD_DATA(fp, mthd, value, "\t\t");
-               else
-                  P_DUMP_NV9097_MTHD_DATA(fp, mthd, value, "\t\t");
-               break;
-            case 1:
-               if (devinfo->cls_compute >= 0xc3c0)
-                  P_DUMP_NVC3C0_MTHD_DATA(fp, mthd, value, "\t\t");
-               else if (devinfo->cls_compute >= 0xc0c0)
-                  P_DUMP_NVC0C0_MTHD_DATA(fp, mthd, value, "\t\t");
-               else
-                  P_DUMP_NVA0C0_MTHD_DATA(fp, mthd, value, "\t\t");
-               break;
-            case 3:
-               P_DUMP_NV902D_MTHD_DATA(fp, mthd, value, "\t\t");
-               break;
-            case 4:
-               if (devinfo->cls_copy >= 0xc9b5)
-                  P_DUMP_NVC9B5_MTHD_DATA(fp, mthd, value, "\t\t");
-               else if (devinfo->cls_copy >= 0xc1b5)
-                  P_DUMP_NVC1B5_MTHD_DATA(fp, mthd, value, "\t\t");
-               else if (devinfo->cls_copy >= 0xa0b5)
-                  P_DUMP_NVA0B5_MTHD_DATA(fp, mthd, value, "\t\t");
-               else
-                  P_DUMP_NV90B5_MTHD_DATA(fp, mthd, value, "\t\t");
-               break;
-            default:
-               fprintf(fp, "%s.VALUE = 0x%x\n", "\t\t", value);
-               break;
-            }
+         if (mthd == 0) { /* SET_OBJECT */
+            curr_subchans[subchan] = value & 0xffff;
          }
+         int class_id = curr_subchans[subchan];
+
+         /* If the sub channel is unbound, the expected behavior is to have it
+          * routed to the GPFIFO class */
+         if (class_id == 0)
+            class_id = devinfo->cls_gpfifo;
+
+         if (!is_tert)
+            mthd_name = P_PARSE_NV_MTHD(class_id, mthd);
+
+         fprintf(fp, "\tmthd %04x %s\n", mthd, mthd_name);
+         P_DUMP_NV_MTHD_DATA(fp, class_id, mthd, value, "\t\t");
 
          if (!is_immd)
             cur++;

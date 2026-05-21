@@ -13,6 +13,8 @@
 #include "tu_common.h"
 #include "fdl/freedreno_lrz_layout.h"
 
+#include "tu_knl.h"
+
 #define TU_MAX_PLANE_COUNT 3
 
 #define tu_fdl_view_stencil(view, x)                                         \
@@ -35,9 +37,14 @@ struct tu_image
    uint64_t total_size;
 
    /* Set when bound */
-   struct tu_bo *bo;
-   uint64_t bo_offset;
    uint64_t iova;
+   union {
+      struct {
+         struct tu_device_memory *mem;
+         uint64_t mem_offset;
+      };
+      struct tu_sparse_vma vma;
+   };
 
    /* For fragment density map */
    void *map;
@@ -115,6 +122,7 @@ bool
 ubwc_possible(struct tu_device *device,
               VkFormat format,
               VkImageType type,
+              VkImageCreateFlags flags,
               VkImageUsageFlags usage,
               VkImageUsageFlags stencil_usage,
               const struct fd_dev_info *info,
@@ -136,5 +144,10 @@ tu_fragment_density_map_sample(const struct tu_image_view *fdm,
 VkResult
 tu_image_update_layout(struct tu_device *device, struct tu_image *image,
                        uint64_t modifier, const VkSubresourceLayout *plane_layouts);
+
+void
+tu_bind_sparse_image(struct tu_device *device, void *submit,
+                     struct tu_image *image,
+                     const VkSparseImageMemoryBind *bind);
 
 #endif /* TU_IMAGE_H */

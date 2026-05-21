@@ -11,6 +11,7 @@
 #include "freedreno_dev_info.h"
 
 #include "ir3_compiler.h"
+#include "ir3_nir.h"
 
 static const struct debug_named_value shader_debug_options[] = {
    /* clang-format off */
@@ -112,6 +113,12 @@ static const nir_shader_compiler_options ir3_base_options = {
    .lower_uniforms_to_ubo = true,
    .max_unroll_iterations = 32,
 
+   /* Not actually supported but we want fmulz to be produced and then be
+    * lowered with the abs min pattern since we have free abs on min.
+    */
+   .has_fmulz = true,
+   .lower_fmulz_with_abs_min = true,
+
    .lower_cs_local_index_to_id = true,
    .lower_wpos_pntc = true,
 
@@ -143,6 +150,8 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
    if (ir3_shader_override_path) {
       ir3_shader_debug |= IR3_DBG_NOCACHE;
    }
+
+   ir3_shader_bisect_init();
 
    compiler->dev = dev;
    compiler->dev_id = dev_id;
@@ -244,6 +253,7 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
       compiler->predtf_nop_quirk = dev_info->a6xx.predtf_nop_quirk;
       compiler->prede_nop_quirk = dev_info->a6xx.prede_nop_quirk;
       compiler->has_scalar_alu = dev_info->a6xx.has_scalar_alu;
+      compiler->has_scalar_predicates = dev_info->a6xx.has_scalar_predicates;
       compiler->has_isam_v = dev_info->a6xx.has_isam_v;
       compiler->has_ssbo_imm_offsets = dev_info->a6xx.has_ssbo_imm_offsets;
       compiler->fs_must_have_non_zero_constlen_quirk = dev_info->a7xx.fs_must_have_non_zero_constlen_quirk;
@@ -330,6 +340,7 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
    compiler->bool_type = (compiler->gen >= 5) ? TYPE_U16 : TYPE_U32;
    compiler->has_shared_regfile = compiler->gen >= 5;
    compiler->has_bitwise_triops = compiler->gen >= 5;
+   compiler->cat3_rel_offset_0_quirk = compiler->gen <= 5;
 
    /* The driver can't request this unless preambles are supported. */
    if (options->push_ubo_with_preamble)
@@ -375,7 +386,8 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
    compiler->nir_options.support_indirect_inputs =
       BITFIELD_BIT(MESA_SHADER_TESS_CTRL) |
       BITFIELD_BIT(MESA_SHADER_TESS_EVAL) | BITFIELD_BIT(MESA_SHADER_FRAGMENT);
-   compiler->nir_options.support_indirect_outputs = (uint8_t)BITFIELD_MASK(PIPE_SHADER_TYPES);
+   compiler->nir_options.support_indirect_outputs = (uint8_t)BITFIELD_MASK(MESA_SHADER_STAGES);
+   compiler->nir_options.max_offset_shift = ir3_nir_max_offset_shift;
 
    if (!options->disable_cache)
       ir3_disk_cache_init(compiler);

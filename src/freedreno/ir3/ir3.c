@@ -36,6 +36,7 @@ ir3_create(struct ir3_compiler *compiler, struct ir3_shader_variant *v)
 
    shader->compiler = compiler;
    shader->type = v->type;
+   shader->lin_ctx = linear_context(shader);
 
    list_inithead(&shader->block_list);
    list_inithead(&shader->array_list);
@@ -605,7 +606,7 @@ ir3_collect_info(struct ir3_shader_variant *v)
 static struct ir3_register *
 reg_create(struct ir3 *shader, int num, int flags)
 {
-   struct ir3_register *reg = ir3_alloc(shader, sizeof(struct ir3_register));
+   struct ir3_register *reg = linear_zalloc(shader->lin_ctx, struct ir3_register);
    reg->wrmask = 1;
    reg->flags = flags;
    reg->num = num;
@@ -660,7 +661,7 @@ ir3_find_end(struct ir3 *ir)
             return instr;
       }
    }
-   unreachable("couldn't find end instruction");
+   UNREACHABLE("couldn't find end instruction");
 }
 
 static struct ir3_instruction *
@@ -750,7 +751,7 @@ ir3_find_shpe(struct ir3 *ir)
       }
    }
 
-   unreachable("preamble without shpe");
+   UNREACHABLE("preamble without shpe");
 }
 
 struct ir3_instruction *
@@ -870,7 +871,7 @@ ir3_block_get_pred_index(struct ir3_block *block, struct ir3_block *pred)
       }
    }
 
-   unreachable("ir3_block_get_pred_index() invalid predecessor");
+   UNREACHABLE("ir3_block_get_pred_index() invalid predecessor");
 }
 
 static struct ir3_instruction *
@@ -882,7 +883,7 @@ instr_create(struct ir3_block *block, opc_t opc, int ndst, int nsrc)
    struct ir3_instruction *instr;
    unsigned sz = sizeof(*instr) + (ndst * sizeof(instr->dsts[0])) +
                  (nsrc * sizeof(instr->srcs[0]));
-   char *ptr = ir3_alloc(block->shader, sz);
+   char *ptr = linear_zalloc_child(block->shader->lin_ctx, sz);
 
    instr = (struct ir3_instruction *)ptr;
    ptr += sizeof(*instr);
@@ -1011,7 +1012,7 @@ ir3_instr_add_dep(struct ir3_instruction *instr, struct ir3_instruction *dep)
          return;
    }
 
-   array_insert(instr, instr->deps, dep);
+   array_insert(instr->block->shader, instr->deps, dep);
 }
 
 void
@@ -1367,7 +1368,8 @@ is_scalar_alu(struct ir3_instruction *instr,
       instr->opc != OPC_SCAN_CLUSTERS_MACRO &&
       instr->opc != OPC_SCAN_MACRO &&
       instr->opc != OPC_MOVS &&
-      is_alu(instr) && (instr->dsts[0]->flags & IR3_REG_SHARED) &&
+      is_alu(instr) &&
+      (instr->dsts[0]->flags & (IR3_REG_SHARED | IR3_REG_UNIFORM)) &&
       /* scalar->scalar mov instructions (but NOT cov) were supported before the
        * scalar ALU was supported, but they still required (ss) whereas on GPUs
        * that have a scalar ALU they are executed on it and do not require (ss).
@@ -1748,7 +1750,7 @@ ir3_valid_flags(struct ir3_instruction *instr, unsigned n, unsigned flags)
          return true;
 
       /* cat2/cat3 scalar ALU instructions must not have regular sources. */
-      if (instr->dsts[0]->flags & IR3_REG_SHARED) {
+      if (instr->dsts[0]->flags & (IR3_REG_SHARED | IR3_REG_UNIFORM)) {
          if (!(flags & (IR3_REG_SHARED | IR3_REG_IMMED | IR3_REG_CONST)))
             return false;
       }
@@ -1760,10 +1762,7 @@ ir3_valid_flags(struct ir3_instruction *instr, unsigned n, unsigned flags)
           */
          if (m < instr->srcs_count) {
             struct ir3_register *reg = instr->srcs[m];
-            if (instr->dsts[0]->flags & IR3_REG_SHARED) {
-               if ((flags & IR3_REG_CONST) && (reg->flags & IR3_REG_CONST))
-                  return false;
-            } else {
+            if (!(instr->dsts[0]->flags & IR3_REG_SHARED)) {
                if ((flags & (IR3_REG_CONST | IR3_REG_SHARED)) &&
                    (reg->flags & (IR3_REG_CONST | IR3_REG_SHARED)))
                   return false;

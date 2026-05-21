@@ -110,7 +110,7 @@ struct ac_llvm_compiler;
 #define SI_RESOURCE_FLAG_32BIT             (PIPE_RESOURCE_FLAG_DRV_PRIV << 6)
 #define SI_RESOURCE_FLAG_CLEAR             (PIPE_RESOURCE_FLAG_DRV_PRIV << 7)
 
-#define SI_SQTT_STATE_DIRTY_BIT            BITFIELD_BIT(PIPE_SHADER_COMPUTE + 1)
+#define SI_SQTT_STATE_DIRTY_BIT            BITFIELD_BIT(MESA_SHADER_COMPUTE + 1)
 
 enum si_has_gs {
    GS_OFF,
@@ -186,10 +186,6 @@ enum
    DBG_NO_FAST_DISPLAY_LIST,
    DBG_NO_DMA_SHADERS,
 
-   /* Multimedia options: */
-   DBG_NO_EFC,
-   DBG_LOW_LATENCY_ENCODE,
-
    /* 3D engine options: */
    DBG_NO_NGG,
    DBG_ALWAYS_NGG_CULLING_ALL,
@@ -216,6 +212,7 @@ enum
 
    DBG_TMZ,
    DBG_SQTT,
+   DBG_EXPORT_MODIFIER,
 
    DBG_COUNT
 };
@@ -254,6 +251,18 @@ enum
 
    DBG_USE_ACO,
    DBG_USE_LLVM,
+};
+
+/* Debug options for multimedia. */
+enum
+{
+   DBG_NO_EFC,
+   DBG_LOW_LATENCY_ENCODE,
+   DBG_NO_VIDEO_TILING,
+   DBG_NO_DECODE_TIER1,
+   DBG_NO_DECODE_TIER2,
+   DBG_NO_DECODE_TIER3,
+   DBG_NO_ENCODE_TIER2,
 };
 
 enum
@@ -526,6 +535,7 @@ struct si_screen {
    struct nir_shader_compiler_options *nir_options;
    uint64_t debug_flags;
    uint64_t shader_debug_flags;
+   uint64_t multimedia_debug_flags;
    char renderer_string[183];
 
    unsigned pa_sc_raster_config;
@@ -548,7 +558,7 @@ struct si_screen {
    /* Force a single shader to use ACO, debug usage. */
    blake3_hash *use_aco_shader_blakes;
    unsigned num_use_aco_shader_blakes;
-   enum pipe_shader_type use_aco_shader_type;
+   mesa_shader_stage use_aco_shader_type;
 
    struct {
 #define OPT_BOOL(name, dflt, description) bool name : 1;
@@ -1144,12 +1154,6 @@ struct si_context {
    uint16_t vertex_buffer_unaligned; /* bitmask of not dword-aligned buffers */
    struct pipe_vertex_buffer vertex_buffer[SI_NUM_VERTEX_BUFFERS];
 
-   /* Even though we don't need this variable, u_upload_alloc has an optimization that skips
-    * reference counting when the new upload buffer is the same as the last one. So keep
-    * the last upload buffer here and always pass &last_const_upload_buffer to u_upload_alloc.
-    */
-   struct si_resource *last_const_upload_buffer;
-
    /* MSAA config state. */
    uint8_t ps_iter_samples;
    uint8_t last_ps_iter_samples;
@@ -1453,7 +1457,8 @@ struct si_resource *si_aligned_buffer_create(struct pipe_screen *screen, unsigne
 struct pipe_resource *si_buffer_from_winsys_buffer(struct pipe_screen *screen,
                                                    const struct pipe_resource *templ,
                                                    struct pb_buffer_lean *imported_buf,
-                                                   uint64_t offset);
+                                                   uint64_t offset,
+                                                   bool take_ownership);
 void si_replace_buffer_storage(struct pipe_context *ctx, struct pipe_resource *dst,
                                struct pipe_resource *src, unsigned num_rebinds,
                                uint32_t rebind_mask, uint32_t delete_buffer_id);

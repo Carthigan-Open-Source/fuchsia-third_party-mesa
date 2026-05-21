@@ -8,6 +8,7 @@
 #include "ac_nir.h"
 #include "ac_nir_helpers.h"
 #include "nir_builder.h"
+#include "nir_intrinsics.h"
 
 /* Set NIR options shared by ACO, LLVM, RADV, and radeonsi. */
 void ac_nir_set_options(struct radeon_info *info, bool use_llvm,
@@ -89,6 +90,8 @@ void ac_nir_set_options(struct radeon_info *info, bool use_llvm,
    options->has_shfr32 = true;
    options->has_mul24_relaxed = true;
    options->has_f2e4m3fn_satfn = !use_llvm && info->gfx_level >= GFX12;
+   options->has_atomic_isub = true;
+   options->has_atomic_load_store = true;
    options->lower_int64_options = nir_lower_imul64 | nir_lower_imul_high64 | nir_lower_imul_2x32_64 | nir_lower_divmod64 |
                                   nir_lower_minmax64 | nir_lower_iabs64 | nir_lower_iadd_sat64 | nir_lower_conv64 |
                                   nir_lower_bitfield_extract64;
@@ -114,6 +117,10 @@ void ac_nir_set_options(struct radeon_info *info, bool use_llvm,
       BITFIELD_BIT(nir_lower_packing_op_unpack_32_2x16) |
       BITFIELD_BIT(nir_lower_packing_op_pack_32_4x8) |
       BITFIELD_BIT(nir_lower_packing_op_unpack_32_4x8);
+   options->max_workgroup_invocations = 1024;
+   options->max_workgroup_count[0] = UINT32_MAX;
+   options->max_workgroup_count[1] = UINT16_MAX;
+   options->max_workgroup_count[2] = UINT16_MAX;
 }
 
 /* Sleep for the given number of clock cycles. */
@@ -163,7 +170,7 @@ ac_nir_load_arg_upper_bound(nir_builder *b, const struct ac_shader_args *ac_args
                             unsigned upper_bound)
 {
    nir_def *value = ac_nir_load_arg_at_offset(b, ac_args, arg, 0);
-   nir_intrinsic_set_arg_upper_bound_u32_amd(nir_instr_as_intrinsic(value->parent_instr),
+   nir_intrinsic_set_arg_upper_bound_u32_amd(nir_def_as_intrinsic(value),
                                              upper_bound);
    return value;
 }
@@ -309,6 +316,23 @@ ac_get_global_ids(nir_builder *b, unsigned num_components, unsigned bit_size)
    return nir_iadd(b, nir_imul(b, block_ids, block_size), local_ids);
 }
 
+nir_def *
+ac_nir_load_smem(nir_builder *b, unsigned num_components, nir_def *addr, nir_def *offset,
+                 unsigned align_mul, enum gl_access_qualifier access)
+{
+   /* Only 1 flag is allowed. */
+   assert(!(access & ~ACCESS_CAN_SPECULATE));
+   assert(align_mul >= 4 && util_is_power_of_two_nonzero(align_mul));
+   if (addr->bit_size == 32)
+      addr = nir_iadd_nuw(b, addr, offset);
+   else
+      addr = nir_iadd(b, addr, nir_u2u64(b, offset));
+
+   return nir_build_load_global(b, num_components, 32, addr,
+                            .align_mul = align_mul,
+                            .access = access | ACCESS_CAN_REORDER | ACCESS_NON_WRITEABLE | ACCESS_SMEM_AMD);
+}
+
 unsigned
 ac_nir_varying_expression_max_cost(nir_shader *producer, nir_shader *consumer)
 {
@@ -332,7 +356,7 @@ ac_nir_varying_expression_max_cost(nir_shader *producer, nir_shader *consumer)
       return 12;
 
    default:
-      unreachable("unexpected shader stage");
+      UNREACHABLE("unexpected shader stage");
    }
 }
 
@@ -361,7 +385,6 @@ lower_bit_size_callback(const nir_instr *instr, enum amd_gfx_level chip, bool di
    if (alu->def.bit_size & (8 | 16)) {
       unsigned bit_size = alu->def.bit_size;
       switch (alu->op) {
-      case nir_op_bitfield_select:
       case nir_op_imul_high:
       case nir_op_umul_high:
       case nir_op_uadd_carry:
@@ -468,7 +491,6 @@ ac_nir_mem_vectorize_callback(unsigned align_mul, unsigned align_offset, unsigne
    bool uses_smem = (nir_intrinsic_has_access(low) &&
                      nir_intrinsic_access(low) & ACCESS_SMEM_AMD) ||
                     /* These don't have the "access" field. */
-                    low->intrinsic == nir_intrinsic_load_smem_amd ||
                     low->intrinsic == nir_intrinsic_load_push_constant;
    bool is_store = !nir_intrinsic_infos[low->intrinsic].has_dest;
    bool swizzled = low->intrinsic == nir_intrinsic_load_stack ||
@@ -491,12 +513,11 @@ ac_nir_mem_vectorize_callback(unsigned align_mul, unsigned align_offset, unsigne
           nir_deref_mode_is(nir_src_as_deref(low->src[0]), nir_var_mem_shared));
 
    /* Don't vectorize descriptor loads for LLVM due to excessive SGPR and VGPR spilling. */
-   if (!config->uses_aco && low->intrinsic == nir_intrinsic_load_smem_amd)
+   if (!config->uses_aco && low->intrinsic == nir_intrinsic_load_global && uses_smem)
       return false;
 
    /* Reject opcodes we don't vectorize. */
    switch (low->intrinsic) {
-   case nir_intrinsic_load_smem_amd:
    case nir_intrinsic_load_push_constant:
    case nir_intrinsic_load_ubo:
    case nir_intrinsic_load_stack:
@@ -521,8 +542,9 @@ ac_nir_mem_vectorize_callback(unsigned align_mul, unsigned align_offset, unsigne
 
    /* Align the size to what the hw supports. */
    unsigned unaligned_new_size = num_components * bit_size;
-   unsigned aligned_new_size = align_load_store_size(config->gfx_level, unaligned_new_size,
-                                                     uses_smem, is_shared);
+   unsigned aligned_new_size = nir_round_up_components(num_components) * bit_size;
+   aligned_new_size = align_load_store_size(config->gfx_level, aligned_new_size,
+                                            uses_smem, is_shared);
 
    if (uses_smem) {
       /* Maximize SMEM vectorization except for LLVM, which suffers from SGPR and VGPR spilling.
@@ -551,8 +573,8 @@ ac_nir_mem_vectorize_callback(unsigned align_mul, unsigned align_offset, unsigne
                                    low->intrinsic == nir_intrinsic_load_global ? NIR_ALIGN_MUL_MAX : 4;
          uint32_t page_size = 4096;
          uint32_t mul = MIN3(align_mul, page_size, resource_align);
-         unsigned end = (align_offset + unaligned_new_size / 8u) & (mul - 1);
-         if ((aligned_new_size - unaligned_new_size) / 8u > (mul - end))
+         unsigned end = (align_offset + unaligned_new_size / 8u);
+         if ((aligned_new_size - unaligned_new_size) / 8u > (align(end, mul) - end))
             return false;
       }
 
@@ -595,11 +617,7 @@ ac_nir_mem_vectorize_callback(unsigned align_mul, unsigned align_offset, unsigne
          return false;
    }
 
-   uint32_t align;
-   if (align_offset)
-      align = 1 << (ffs(align_offset) - 1);
-   else
-      align = align_mul;
+   uint32_t align = nir_combined_align(align_mul, align_offset);
 
    /* Don't cross swizzle elements. stack/scratch intrinsics use scratch_* instructions, which
     * seem to work fine.
@@ -614,14 +632,23 @@ ac_nir_mem_vectorize_callback(unsigned align_mul, unsigned align_offset, unsigne
    if (!is_shared) {
       return (align % (bit_size / 8u)) == 0 && num_components <= NIR_MAX_VEC_COMPONENTS;
    } else {
+      /* Due to NIR limitations, we can't efficiently bitcast 8-bit vectors into 16-bit.
+       * We don't do this check for VMEM/SMEM because those are just later lowered to 16/32-bit
+       * loads instead.
+       */
+      if (!is_store && bit_size == 8 && (low->def.bit_size == 16 || high->def.bit_size == 16))
+         return false;
+
+      /* 96-bit and 128-bit LDS loads are slow. Don't use them. */
+      if (!is_store && bit_size * num_components > 64)
+         return false;
       if (bit_size >= 32 && num_components == 3) {
          /* AMD hardware can't do 3-component loads except for 96-bit loads. */
          return bit_size == 32 && align % 16 == 0;
       }
-      unsigned req = bit_size >= 32 ? bit_size * num_components : bit_size;
-      if (req == 64 || req == 128) /* 64-bit and 128-bit loads can use ds_read2_b{32,64} */
-         req /= 2u;
-      return align % (req / 8u) == 0;
+
+      /* DS loads and stores require the alignment of the size. */
+      return align % (aligned_new_size / 8u) == 0;
    }
    return false;
 }
@@ -658,37 +685,24 @@ bool ac_nir_scalarize_overfetching_loads_callback(const nir_instr *instr, const 
    return used_load_size < align_load_store_size(gfx_level, load_size, uses_smem, is_shared);
 }
 
-/* Get chip-agnostic memory instruction access flags (as opposed to chip-specific GLC/DLC/SLC)
- * from a NIR memory intrinsic.
- */
-enum gl_access_qualifier ac_nir_get_mem_access_flags(const nir_intrinsic_instr *instr)
+/* Determine if the store can be subdword (for the GFX6 TC L1 bug workaround) */
+bool ac_nir_store_may_be_subdword(const nir_intrinsic_instr *instr)
 {
-   enum gl_access_qualifier access =
-      nir_intrinsic_has_access(instr) ? nir_intrinsic_access(instr) : 0;
+   assert(!nir_intrinsic_infos[instr->intrinsic].has_dest);
+   switch (instr->intrinsic) {
+   case nir_intrinsic_store_ssbo:
+   case nir_intrinsic_store_buffer_amd:
+   case nir_intrinsic_store_global:
+   case nir_intrinsic_store_global_amd:
+      return (nir_intrinsic_has_align_offset(instr) && nir_intrinsic_align(instr) % 4 != 0) ||
+             ((instr->src[0].ssa->bit_size / 8) * instr->src[0].ssa->num_components) % 4 != 0;
 
-   /* Determine ACCESS_MAY_STORE_SUBDWORD. (for the GFX6 TC L1 bug workaround) */
-   if (!nir_intrinsic_infos[instr->intrinsic].has_dest) {
-      switch (instr->intrinsic) {
-      case nir_intrinsic_bindless_image_store:
-         access |= ACCESS_MAY_STORE_SUBDWORD;
-         break;
 
-      case nir_intrinsic_store_ssbo:
-      case nir_intrinsic_store_buffer_amd:
-      case nir_intrinsic_store_global:
-      case nir_intrinsic_store_global_amd:
-         if (access & ACCESS_USES_FORMAT_AMD ||
-             (nir_intrinsic_has_align_offset(instr) && nir_intrinsic_align(instr) % 4 != 0) ||
-             ((instr->src[0].ssa->bit_size / 8) * instr->src[0].ssa->num_components) % 4 != 0)
-            access |= ACCESS_MAY_STORE_SUBDWORD;
-         break;
-
-      default:
-         unreachable("unexpected store instruction");
-      }
+   default:
+      UNREACHABLE("unexpected store instruction");
    }
 
-   return access;
+   return false;
 }
 
 /**
@@ -760,7 +774,7 @@ summarize_repack(nir_builder *b, nir_def *packed_counts, bool mask_lane_id, unsi
          return nir_msad_4x8(b, nir_unpack_64_2x32_split_y(b, sad_op), nir_imm_int(b, 0), sum);
       }
    } else {
-      unreachable("Unimplemented NGG wave count");
+      UNREACHABLE("Unimplemented NGG wave count");
    }
 }
 
@@ -827,12 +841,12 @@ ac_nir_repack_invocations_in_workgroup(nir_builder *b, nir_def **input_bool,
    nir_def *dont_care = nir_undef(b, 1, num_lds_dwords * 32);
    nir_def *packed_counts = NULL;
 
-   nir_if *if_use_lds = nir_push_if(b, nir_inverse_ballot(b, 1, nir_imm_intN_t(b, ballot, wave_size)));
+   nir_if *if_use_lds = nir_push_if(b, nir_inverse_ballot_imm(b, ballot, wave_size));
    {
       nir_def *store_val = surviving_invocations_in_current_wave[0];
 
       if (num_repacks == 2) {
-         nir_def *lane_id_0 = nir_inverse_ballot(b, 1, nir_imm_intN_t(b, 1, wave_size));
+         nir_def *lane_id_0 = nir_inverse_ballot_imm(b, 1, wave_size);
          nir_def *off = nir_bcsel(b, lane_id_0, nir_imm_int(b, 0), nir_imm_int(b, num_lds_dwords * 4));
          lds_addr_base = nir_iadd_nuw(b, lds_addr_base, off);
          store_val = nir_bcsel(b, lane_id_0, store_val, surviving_invocations_in_current_wave[1]);
@@ -891,4 +905,21 @@ ac_nir_lower_phis_to_scalar_cb(const nir_instr *instr, const void *_)
       return 1;
 
    return 32 / phi->def.bit_size;
+}
+
+bool
+ac_nir_allow_offset_wrap_cb(nir_intrinsic_instr *instr, const void *data)
+{
+   enum amd_gfx_level gfx_level = *(enum amd_gfx_level *)data;
+   switch (instr->intrinsic) {
+   case nir_intrinsic_load_shared:
+   case nir_intrinsic_store_shared:
+   case nir_intrinsic_shared_atomic:
+   case nir_intrinsic_shared_atomic_swap:
+   case nir_intrinsic_load_shared2_amd:
+   case nir_intrinsic_store_shared2_amd:
+      /* GFX6 uses a 16-bit adder and can't handle unsigned wrap. */
+      return gfx_level >= GFX7;
+   default: return false;
+   }
 }

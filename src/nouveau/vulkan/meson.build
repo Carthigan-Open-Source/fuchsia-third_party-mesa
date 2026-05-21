@@ -130,8 +130,6 @@ nvk_deps = [
 nvk_flags = []
 
 if with_platform_android
-  nvk_deps += [dep_android, idep_u_gralloc]
-  nvk_flags += '-DVK_USE_PLATFORM_ANDROID_KHR'
   nvk_files += files('nvk_android.c')
 endif
 
@@ -163,12 +161,7 @@ libvulkan_nouveau = shared_library(
   install : true,
 )
 
-icd_lib_path = join_paths(get_option('prefix'), get_option('libdir'))
-icd_file_name = 'libvulkan_nouveau.so'
-if with_platform_windows
-  icd_lib_path = import('fs').relative_to(get_option('bindir'), with_vulkan_icd_dir)
-  icd_file_name = 'vulkan_nouveau.dll'
-endif
+icd_file_name = libname_prefix + 'vulkan_nouveau.' + libname_suffix
 
 nouveau_icd = custom_target(
   'nouveau_icd',
@@ -178,7 +171,7 @@ nouveau_icd = custom_target(
     prog_python, '@INPUT0@',
     '--api-version', '1.4', '--xml', '@INPUT1@',
     '--sizeof-pointer', sizeof_pointer,
-    '--lib-path', join_paths(icd_lib_path, icd_file_name),
+    '--lib-path', vulkan_icd_lib_path / icd_file_name,
     '--out', '@OUTPUT@',
   ],
   build_by_default : true,

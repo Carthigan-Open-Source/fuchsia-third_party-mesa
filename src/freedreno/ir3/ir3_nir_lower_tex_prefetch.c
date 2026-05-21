@@ -72,7 +72,7 @@ coord_offset(nir_def *ssa, gl_system_value *bary_type)
       return -1;
 
    nir_intrinsic_instr *interp =
-      nir_instr_as_intrinsic(input->src[0].ssa->parent_instr);
+      nir_def_as_intrinsic(input->src[0].ssa);
 
    if (interp->intrinsic != nir_intrinsic_load_barycentric_pixel &&
        interp->intrinsic != nir_intrinsic_load_barycentric_sample &&
@@ -178,7 +178,8 @@ lower_tex_prefetch_block(nir_block *block, ir3_prefetch_state *state)
          continue;
 
       /* only prefetch for simple 2d tex fetch case */
-      if (tex->sampler_dim != GLSL_SAMPLER_DIM_2D || tex->is_array)
+      if (tex->sampler_dim != GLSL_SAMPLER_DIM_2D || tex->is_array ||
+          tex->is_sparse)
          continue;
 
       if (!ok_tex_samp(tex))

@@ -409,11 +409,11 @@ replace_scalar_component_uses(nir_builder *b, nir_scalar old, nir_scalar rep)
    for (unsigned dst_comp = 0; dst_comp < old.def->num_components; ++dst_comp) {
       nir_scalar old_dst = nir_get_scalar(old.def, dst_comp);
       nir_scalar new_dst = dst_comp == old.comp ? rep : old_dst;
-      dst[dst_comp] = nir_channel(b, new_dst.def, new_dst.comp);
+      dst[dst_comp] = nir_mov_scalar(b, new_dst);
    }
 
    nir_def *replacement = nir_vec(b, dst, old.def->num_components);
-   nir_def_rewrite_uses_after(old.def, replacement, replacement->parent_instr);
+   nir_def_rewrite_uses_after(old.def, replacement);
 }
 
 static bool
@@ -752,6 +752,12 @@ save_reusable_variables(nir_builder *b, lower_ngg_nogs_state *s)
    ASSERTED int vec_ok = u_vector_init(&s->reusable_nondeferred_variables, 4, sizeof(reusable_nondeferred_variable));
    assert(vec_ok);
 
+   /* Subgroup ops make divergence information useless for our purpose,
+    * we would need workgroup divergence.
+    */
+   if (b->shader->info.uses_wide_subgroup_intrinsics)
+      return;
+
    /* Upper limit on reusable uniforms in order to reduce SGPR spilling. */
    unsigned remaining_reusable_uniforms = 48;
 
@@ -795,7 +801,7 @@ save_reusable_variables(nir_builder *b, lower_ngg_nogs_state *s)
                      : nir_after_instr(instr);
          nir_store_var(b, saved->var, saved->ssa, BITFIELD_MASK(ssa->num_components));
          nir_def *reloaded = nir_load_var(b, saved->var);
-         nir_def_rewrite_uses_after(ssa, reloaded, reloaded->parent_instr);
+         nir_def_rewrite_uses_after(ssa, reloaded);
       }
 
       /* Look at the next CF node. */
@@ -907,7 +913,7 @@ clipdist_culling_es_part(nir_builder *b, lower_ngg_nogs_state *s,
 }
 
 static unsigned
-ngg_nogs_get_culling_pervertex_lds_size(gl_shader_stage stage,
+ngg_nogs_get_culling_pervertex_lds_size(mesa_shader_stage stage,
                                         bool uses_instance_id,
                                         bool uses_primitive_id,
                                         unsigned *num_repacked_variables)
@@ -1087,7 +1093,7 @@ add_deferred_attribute_culling(nir_builder *b, nir_cf_list *original_extracted_c
          if (s->deferred.uses_tess_primitive_id)
             nir_store_var(b, repacked_variables[2], nir_load_primitive_id(b), 0x1u);
       } else {
-         unreachable("Should be VS or TES.");
+         UNREACHABLE("Should be VS or TES.");
       }
    }
    nir_pop_if(b, if_es_thread);
@@ -1283,7 +1289,7 @@ add_deferred_attribute_culling(nir_builder *b, nir_cf_list *original_extracted_c
 
       nir_overwrite_tes_arguments_amd(b, u, v, prim_id, rel_patch_id);
    } else {
-      unreachable("Should be VS or TES.");
+      UNREACHABLE("Should be VS or TES.");
    }
 }
 
@@ -1404,7 +1410,7 @@ ngg_nogs_build_streamout(nir_builder *b, lower_ngg_nogs_state *s)
 
 static unsigned
 ngg_nogs_get_pervertex_lds_size(lower_ngg_nogs_state *s,
-                                gl_shader_stage stage,
+                                mesa_shader_stage stage,
                                 bool streamout_enabled,
                                 bool export_prim_id,
                                 bool has_user_edgeflags)
@@ -1455,7 +1461,7 @@ ngg_nogs_gather_outputs(nir_builder *b, struct exec_list *cf_list, lower_ngg_nog
 
 static unsigned
 ac_ngg_nogs_get_pervertex_lds_size(lower_ngg_nogs_state *s,
-                                   gl_shader_stage stage,
+                                   mesa_shader_stage stage,
                                    bool streamout_enabled,
                                    bool export_prim_id,
                                    bool has_user_edgeflags,
@@ -1795,7 +1801,7 @@ ac_nir_lower_ngg_nogs(nir_shader *shader, const ac_nir_lower_ngg_options *option
 }
 
 unsigned
-ac_ngg_get_scratch_lds_size(gl_shader_stage stage,
+ac_ngg_get_scratch_lds_size(mesa_shader_stage stage,
                             unsigned workgroup_size,
                             unsigned wave_size,
                             bool streamout_enabled,
@@ -1817,10 +1823,25 @@ ac_ngg_get_scratch_lds_size(gl_shader_stage stage,
    } else {
       assert(stage == MESA_SHADER_GEOMETRY);
 
+      /* Repacking output vertices at the end in ngg_gs_finale() uses 1 dword per 4 waves */
       scratch_lds_size = ALIGN(max_num_waves, 4u);
-      /* streamout take 8 dwords for buffer offset and emit vertex per stream */
-      if (streamout_enabled)
-         scratch_lds_size = MAX2(scratch_lds_size, 32);
+
+      /* For streamout:
+       * - Repacking streamout vertices takes 1 dword per 4 waves per stream
+       *   (max 16 bytes for Wave64, 32 bytes for Wave32)
+       * - 1 dword per stream for buffer info
+       *   (16 bytes)
+       * - 1 dword per buffer for buffer info
+       *   (16 bytes)
+       */
+      if (streamout_enabled) {
+         const unsigned num_streams = 4;
+         const unsigned num_so_buffers = 4;
+         const unsigned streamout_scratch_size =
+            num_streams * ALIGN(max_num_waves, 4u) + num_streams * 4 + num_so_buffers * 4;
+
+         scratch_lds_size += streamout_scratch_size;
+      }
    }
 
    return scratch_lds_size;

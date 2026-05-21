@@ -11,7 +11,6 @@
 #ifndef RADV_AMDGPU_WINSYS_H
 #define RADV_AMDGPU_WINSYS_H
 
-#include <amdgpu.h>
 #include <pthread.h>
 #include "util/list.h"
 #include "util/rwlock.h"
@@ -31,9 +30,9 @@ struct radv_amdgpu_winsys {
 
    bool debug_all_bos;
    bool debug_log_bos;
-   bool use_ib_bos;
+   FILE *bo_history_logfile;
+   bool chain_ib;
    bool zero_all_vram_allocs;
-   bool reserve_vmid;
    uint64_t perftest;
 
    alignas(8) uint64_t allocated_vram;

@@ -130,7 +130,7 @@ util_fast_log2(float x)
 static inline int
 util_ifloor(float f)
 {
-#if defined(USE_X86_ASM) && defined(__GNUC__) && defined(__i386__)
+#if DETECT_ARCH_X86 && DETECT_CC_GCC
    /*
     * IEEE floor for computers that round to nearest or even.
     * 'f' must be between -4194304 and 4194303.
@@ -332,6 +332,37 @@ uid(uint64_t ui)
    union di di;
    di.ui = ui;
    return di.d;
+}
+
+
+/* Unlike C's fmax, this follows IEEE 754-2019
+ * maximumNumber rules (except sNaN vs qNaN behavior).
+ * This means, +0.0 is strictly greater than -0.0
+ * and NaN less than any number.
+ */
+static inline double
+util_max_num(double a, double b)
+{
+   /* Handle signed zero. (And sign bit.) */
+   if (a == b)
+      return uid(dui(a) & dui(b));
+
+   return fmax(a, b);
+}
+
+/* Unlike C's fmin, this follows IEEE 754-2019
+ * minimumNumber rules (except sNaN vs qNaN behavior).
+ * This means, -0.0 is strictly less than +0.0
+ * and NaN greater than any number.
+ */
+static inline double
+util_min_num(double a, double b)
+{
+   /* Handle signed zero. (Or sign bit.) */
+   if (a == b)
+      return uid(dui(a) | dui(b));
+
+   return fmin(a, b);
 }
 
 /**
@@ -733,6 +764,12 @@ util_align_npot(size_t value, size_t alignment)
    if (value % alignment)
       return value + (alignment - (value % alignment));
    return value;
+}
+
+static inline size_t
+util_round_down_npot(size_t value, size_t alignment)
+{
+   return value - (value % alignment);
 }
 
 static inline unsigned

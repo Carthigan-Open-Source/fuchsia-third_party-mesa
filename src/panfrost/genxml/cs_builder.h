@@ -248,6 +248,7 @@ cs_builder_init(struct cs_builder *b, const struct cs_builder_conf *conf,
                 struct cs_buffer root_buffer)
 {
    memset(b, 0, sizeof(*b));
+   util_dynarray_init(&b->blocks.instrs, NULL);
    b->conf = *conf;
    b->root_chunk.buffer = root_buffer;
    b->cur_chunk.buffer = root_buffer;
@@ -261,6 +262,13 @@ cs_builder_init(struct cs_builder *b, const struct cs_builder_conf *conf,
    b->conf.nr_kernel_registers = MAX2(b->conf.nr_kernel_registers, 3);
 
    util_dynarray_init(&b->blocks.instrs, NULL);
+}
+
+static inline void
+cs_builder_fini(struct cs_builder *b)
+{
+   util_dynarray_fini(&b->blocks.instrs);
+   ralloc_free(b->maybe_ctx);
 }
 
 static inline bool
@@ -285,7 +293,7 @@ cs_root_chunk_gpu_addr(struct cs_builder *b)
 static inline uint32_t
 cs_root_chunk_size(struct cs_builder *b)
 {
-   /* Make sure cs_finish() was called. */
+   /* Make sure cs_end() was called. */
    struct cs_chunk empty_chunk;
    memset(&empty_chunk, 0, sizeof(empty_chunk));
    assert(!memcmp(&b->cur_chunk, &empty_chunk, sizeof(b->cur_chunk)));
@@ -295,7 +303,7 @@ cs_root_chunk_size(struct cs_builder *b)
 
 /*
  * Wrap the current queue. External users shouldn't call this function
- * directly, they should call cs_finish() when they are done building
+ * directly, they should call cs_end() when they are done building
  * the command stream, which will in turn call cs_wrap_queue().
  *
  * Internally, this is also used to finalize internal CS chunks when
@@ -494,6 +502,25 @@ cs_extract32(struct cs_builder *b, struct cs_index idx, unsigned word)
    return cs_reg32(b, idx.reg + word);
 }
 
+static inline struct cs_index
+cs_extract64(struct cs_builder *b, struct cs_index idx, unsigned word)
+{
+   assert(idx.type == CS_INDEX_REGISTER && "unsupported");
+   assert(word + 1 < idx.size && "overrun");
+
+   return cs_reg64(b, idx.reg + word);
+}
+
+static inline struct cs_index
+cs_extract_tuple(struct cs_builder *b, struct cs_index idx, unsigned word,
+                 unsigned size)
+{
+   assert(idx.type == CS_INDEX_REGISTER && "unsupported");
+   assert(word + size < idx.size && "overrun");
+
+   return cs_reg_tuple(b, idx.reg + word, size);
+}
+
 static inline struct cs_block *
 cs_cur_block(struct cs_builder *b)
 {
@@ -515,6 +542,17 @@ cs_reserve_instrs(struct cs_builder *b, uint32_t num_instrs)
    if (unlikely(!cs_is_valid(b)))
       return false;
 
+   /* Make sure we have sufficient capacity if we wont allocate more */
+   if (b->conf.alloc_buffer == NULL) {
+      if (unlikely(b->cur_chunk.size + num_instrs > b->cur_chunk.buffer.capacity)) {
+         assert(!"Out of CS space");
+         b->invalid = true;
+         return false;
+      }
+
+      return true;
+   }
+
    /* Lazy root chunk allocation. */
    if (unlikely(!b->root_chunk.buffer.cpu)) {
       b->root_chunk.buffer = b->conf.alloc_buffer(b->conf.cookie);
@@ -532,8 +570,10 @@ cs_reserve_instrs(struct cs_builder *b, uint32_t num_instrs)
     * We actually do this a few instructions before running out, because the
     * sequence to jump to a new queue takes multiple instructions.
     */
-   if (unlikely((b->cur_chunk.size + num_instrs + JUMP_SEQ_INSTR_COUNT) >
-                b->cur_chunk.buffer.capacity)) {
+   bool jump_to_next_chunk =
+      (b->cur_chunk.size + num_instrs + JUMP_SEQ_INSTR_COUNT) >
+      b->cur_chunk.buffer.capacity;
+   if (unlikely(jump_to_next_chunk)) {
       /* Now, allocate a new chunk */
       struct cs_buffer newbuf = b->conf.alloc_buffer(b->conf.cookie);
 
@@ -721,7 +761,7 @@ cs_alloc_ins(struct cs_builder *b)
  * it for submission.
  */
 static inline void
-cs_finish(struct cs_builder *b)
+cs_end(struct cs_builder *b)
 {
    if (!cs_is_valid(b))
       return;
@@ -731,9 +771,6 @@ cs_finish(struct cs_builder *b)
 
    /* This prevents adding instructions after that point. */
    memset(&b->cur_chunk, 0, sizeof(b->cur_chunk));
-
-   util_dynarray_fini(&b->blocks.instrs);
-   ralloc_free(b->maybe_ctx);
 }
 
 /*
@@ -1070,9 +1107,9 @@ cs_invert_cond(enum mali_cs_condition cond)
    case MALI_CS_CONDITION_GEQUAL:
       return MALI_CS_CONDITION_LESS;
    case MALI_CS_CONDITION_ALWAYS:
-      unreachable("cannot invert ALWAYS");
+      UNREACHABLE("cannot invert ALWAYS");
    default:
-      unreachable("invalid cond");
+      UNREACHABLE("invalid cond");
    }
 }
 
@@ -1116,7 +1153,7 @@ cs_branch_label_cond64(struct cs_builder *b, struct cs_label *label,
       cs_branch_label_cond32(b, label, MALI_CS_CONDITION_EQUAL, val_hi);
       break;
    default:
-      unreachable("unsupported 64bit condition");
+      UNREACHABLE("unsupported 64bit condition");
    }
 
    cs_set_label(b, &false_label);
@@ -1426,7 +1463,7 @@ cs_maybe_end(struct cs_builder *b, struct cs_maybe_state *state,
         __state != NULL; cs_maybe_end(__b, __state, __maybe),                  \
         __state = NULL)
 
-/* Must be called before cs_finish */
+/* Must be called before cs_end */
 static inline void
 cs_patch_maybe(struct cs_builder *b, struct cs_maybe *maybe)
 {
