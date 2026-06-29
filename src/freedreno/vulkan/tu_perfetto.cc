@@ -3,30 +3,32 @@
  * SPDX-License-Identifier: MIT
  */
 
-#include "tu_perfetto.h"
-
 #include <perfetto.h>
+
+#include "tu_perfetto.h"
+#include "tu_buffer.h"
+#include "tu_device.h"
+#include "tu_queue.h"
+#include "tu_image.h"
 
 #include "util/hash_table.h"
 #include "util/perf/u_perfetto.h"
 #include "util/perf/u_perfetto_renderpass.h"
-#include "vk_object.h"
-#include "vk_util.h"
 
-#include "tu_buffer.h"
 #include "tu_cmd_buffer.h"
-#include "tu_device.h"
-#include "tu_image.h"
-#include "tu_queue.h"
 #include "tu_tracepoints.h"
 #include "tu_tracepoints_perfetto.h"
+#include "vk_object.h"
+#include "vk_util.h"
 
 /* we can't include tu_knl.h and tu_device.h */
 
 int
-tu_device_get_gpu_timestamp(struct tu_device *dev, uint64_t *ts);
+tu_device_get_gpu_timestamp(struct tu_device *dev,
+                            uint64_t *ts);
 int
-tu_device_get_suspend_count(struct tu_device *dev, uint64_t *suspend_count);
+tu_device_get_suspend_count(struct tu_device *dev,
+                            uint64_t *suspend_count);
 uint64_t
 tu_device_ticks_to_ns(struct tu_device *dev, uint64_t ts);
 
@@ -45,9 +47,9 @@ enum {
     *   multiple command buffers or multiple queue submissions."
     *
     * This means labels can start in one renderpass and end in another command
-    * buffer, which breaks our assumption that stages can be modeled as a
-    * stack. While applications aren't expected to use labels in such extreme
-    * ways, even simpler cases can break our assumptions.
+    * buffer, which breaks our assumption that stages can be modeled as a stack.
+    * While applications aren't expected to use labels in such extreme ways,
+    * even simpler cases can break our assumptions.
     *
     * Having annotations in a separate track prevents the main track(s) from
     * entering an invalid state.
@@ -83,37 +85,31 @@ static const struct {
    const char *name;
    const char *desc;
 } queues[] = {
-   [DEFAULT_HW_QUEUE_ID] = { "GPU Queue 0", "Default Adreno Hardware Queue" },
-   [ANNOTATIONS_QUEUE_ID] = { "Annotations", "Annotations Queue" },
+   [DEFAULT_HW_QUEUE_ID] = {"GPU Queue 0", "Default Adreno Hardware Queue"},
+   [ANNOTATIONS_QUEUE_ID] = {"Annotations", "Annotations Queue"},
 };
 
 static const struct {
    const char *name;
    const char *desc;
 } stages[] = {
-   [CMD_BUFFER_STAGE_ID] = { "Command Buffer" },
-   [CMD_BUFFER_ANNOTATION_STAGE_ID] = { "Annotation",
-                                        "Command Buffer Annotation" },
-   [RENDER_PASS_STAGE_ID] = { "Render Pass" },
+   [CMD_BUFFER_STAGE_ID]     = { "Command Buffer" },
+   [CMD_BUFFER_ANNOTATION_STAGE_ID]     = { "Annotation", "Command Buffer Annotation" },
+   [RENDER_PASS_STAGE_ID]    = { "Render Pass" },
    [SECONDARY_CMD_BUFFER_STAGE_ID] = { "Secondary Command Buffer" },
-   [CMD_BUFFER_ANNOTATION_RENDER_PASS_STAGE_ID] = { "Annotation",
-                                                    "Render Pass Command Buffer Annotation" },
-   [BINNING_STAGE_ID] = { "Binning",
-                          "Perform Visibility pass and determine target bins" },
-   [GMEM_STAGE_ID] = { "GMEM", "Rendering to GMEM" },
-   [BYPASS_STAGE_ID] = { "Bypass", "Rendering to system memory" },
-   [BLIT_STAGE_ID] = { "Blit", "Performing a Blit operation" },
-   [DRAW_STAGE_ID] = { "Draw", "Performing a graphics-pipeline draw" },
-   [COMPUTE_STAGE_ID] = { "Compute", "Compute job" },
-   [CLEAR_SYSMEM_STAGE_ID] = { "Clear Sysmem", "" },
-   [CLEAR_GMEM_STAGE_ID] = { "Clear GMEM", "Per-tile (GMEM) clear" },
-   [GENERIC_CLEAR_STAGE_ID] = { "Clear Sysmem/Gmem", "" },
-   [GMEM_LOAD_STAGE_ID] = { "GMEM Load",
-                            "Per tile system memory to GMEM load" },
-   [GMEM_STORE_STAGE_ID] = { "GMEM Store",
-                             "Per tile GMEM to system memory store" },
-   [SYSMEM_RESOLVE_STAGE_ID] = { "SysMem Resolve",
-                                 "System memory MSAA resolve" },
+   [CMD_BUFFER_ANNOTATION_RENDER_PASS_STAGE_ID]    = { "Annotation", "Render Pass Command Buffer Annotation" },
+   [BINNING_STAGE_ID]        = { "Binning", "Perform Visibility pass and determine target bins" },
+   [GMEM_STAGE_ID]           = { "GMEM", "Rendering to GMEM" },
+   [BYPASS_STAGE_ID]         = { "Bypass", "Rendering to system memory" },
+   [BLIT_STAGE_ID]           = { "Blit", "Performing a Blit operation" },
+   [DRAW_STAGE_ID]           = { "Draw", "Performing a graphics-pipeline draw" },
+   [COMPUTE_STAGE_ID]        = { "Compute", "Compute job" },
+   [CLEAR_SYSMEM_STAGE_ID]   = { "Clear Sysmem", "" },
+   [CLEAR_GMEM_STAGE_ID]     = { "Clear GMEM", "Per-tile (GMEM) clear" },
+   [GENERIC_CLEAR_STAGE_ID]  = { "Clear Sysmem/Gmem", ""},
+   [GMEM_LOAD_STAGE_ID]      = { "GMEM Load", "Per tile system memory to GMEM load" },
+   [GMEM_STORE_STAGE_ID]     = { "GMEM Store", "Per tile GMEM to system memory store" },
+   [SYSMEM_RESOLVE_STAGE_ID] = { "SysMem Resolve", "System memory MSAA resolve" },
    // TODO add the rest
 };
 
@@ -122,13 +118,11 @@ struct TuRenderpassTraits : public perfetto::DefaultDataSourceTraits {
    using IncrementalStateType = MesaRenderpassIncrementalState;
 };
 
-class TuRenderpassDataSource
-    : public MesaRenderpassDataSource<TuRenderpassDataSource,
-                                      TuRenderpassTraits> {
+class TuRenderpassDataSource : public MesaRenderpassDataSource<TuRenderpassDataSource,
+                                                               TuRenderpassTraits> {
    void OnStart(const StartArgs &args) override
    {
-      MesaRenderpassDataSource<TuRenderpassDataSource,
-                               TuRenderpassTraits>::OnStart(args);
+      MesaRenderpassDataSource<TuRenderpassDataSource, TuRenderpassTraits>::OnStart(args);
 
       /* See: https://perfetto.dev/docs/concepts/clock-sync
        *
@@ -161,8 +155,10 @@ emit_sync_timestamp(struct tu_perfetto_clocks &clocks)
    uint32_t cpu_clock_id = perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME;
    uint64_t gpu_ts = clocks.gpu_ts + clocks.gpu_ts_offset;
    TuRenderpassDataSource::Trace([=](auto tctx) {
-      MesaRenderpassDataSource<TuRenderpassDataSource, TuRenderpassTraits>::
-         EmitClockSync(tctx, clocks.cpu, gpu_ts, cpu_clock_id, gpu_clock_id);
+      MesaRenderpassDataSource<TuRenderpassDataSource,
+                               TuRenderpassTraits>::EmitClockSync(tctx, clocks.cpu,
+                                                                  gpu_ts, cpu_clock_id,
+                                                                  gpu_clock_id);
    });
 }
 
@@ -180,8 +176,7 @@ setup_incremental_state(TuRenderpassDataSource::TraceContext &ctx)
    auto packet = ctx.NewTracePacket();
 
    /* This must be set before interned data is sent. */
-   packet->set_sequence_flags(
-      perfetto::protos::pbzero::TracePacket::SEQ_INCREMENTAL_STATE_CLEARED);
+   packet->set_sequence_flags(perfetto::protos::pbzero::TracePacket::SEQ_INCREMENTAL_STATE_CLEARED);
 
    packet->set_timestamp(0);
 
@@ -262,7 +257,7 @@ stage_start(struct tu_device *dev,
    }
 
    if (payload) {
-      void *new_payload = malloc(payload_size);
+      void* new_payload = malloc(payload_size);
       if (new_payload)
          memcpy(new_payload, payload, payload_size);
       else
@@ -287,11 +282,9 @@ stage_start(struct tu_device *dev,
 }
 
 static void
-stage_end(struct tu_device *dev,
-          uint64_t ts_ns,
-          enum tu_stage_id stage_id,
+stage_end(struct tu_device *dev, uint64_t ts_ns, enum tu_stage_id stage_id,
           const void *flush_data,
-          const void *payload = nullptr,
+          const void* payload = nullptr,
           const void *indirect = nullptr,
           trace_payload_as_extra_func payload_as_extra = nullptr)
 {
@@ -312,8 +305,8 @@ stage_end(struct tu_device *dev,
       return;
 
    if (stage->stage_id != stage_id) {
-      PERFETTO_ELOG("stage %d ended while stage %d is expected", stage_id,
-                    stage->stage_id);
+      PERFETTO_ELOG("stage %d ended while stage %d is expected",
+            stage_id, stage->stage_id);
       return;
    }
 
@@ -332,47 +325,45 @@ stage_end(struct tu_device *dev,
 
    uint32_t queue_id = DEFAULT_HW_QUEUE_ID;
    switch (stage->stage_id) {
-   case CMD_BUFFER_ANNOTATION_STAGE_ID:
-   case CMD_BUFFER_ANNOTATION_RENDER_PASS_STAGE_ID:
-      queue_id = ANNOTATIONS_QUEUE_ID;
-      break;
-   default:
-      break;
+      case CMD_BUFFER_ANNOTATION_STAGE_ID:
+      case CMD_BUFFER_ANNOTATION_RENDER_PASS_STAGE_ID:
+         queue_id = ANNOTATIONS_QUEUE_ID;
+         break;
+      default:
+         break;
    }
 
-   TuRenderpassDataSource::Trace(
-      [=](TuRenderpassDataSource::TraceContext tctx) {
-         setup_incremental_state(tctx);
+   TuRenderpassDataSource::Trace([=](TuRenderpassDataSource::TraceContext tctx) {
+      setup_incremental_state(tctx);
 
-         auto packet = tctx.NewTracePacket();
+      auto packet = tctx.NewTracePacket();
 
-         state->gpu_max_timestamp =
-            MAX2(state->gpu_max_timestamp, ts_ns + gpu_ts_offset);
+      state->gpu_max_timestamp = MAX2(state->gpu_max_timestamp, ts_ns + gpu_ts_offset);
 
-         packet->set_timestamp(stage->start_ts + gpu_ts_offset);
-         packet->set_timestamp_clock_id(gpu_clock_id);
+      packet->set_timestamp(stage->start_ts + gpu_ts_offset);
+      packet->set_timestamp_clock_id(gpu_clock_id);
 
-         auto event = packet->set_gpu_render_stage_event();
-         event->set_event_id(0); // ???
-         event->set_hw_queue_id(queue_id);
-         event->set_duration(ts_ns - stage->start_ts);
-         if (stage->stage_iid)
-            event->set_stage_iid(stage->stage_iid);
-         else
-            event->set_stage_id(stage->stage_id);
-         event->set_context((uintptr_t) dev);
-         event->set_submission_id(submission_id);
+      auto event = packet->set_gpu_render_stage_event();
+      event->set_event_id(0); // ???
+      event->set_hw_queue_id(queue_id);
+      event->set_duration(ts_ns - stage->start_ts);
+      if (stage->stage_iid)
+         event->set_stage_iid(stage->stage_iid);
+      else
+         event->set_stage_id(stage->stage_id);
+      event->set_context((uintptr_t) dev);
+      event->set_submission_id(submission_id);
 
-         if (stage->payload) {
-            if (stage->start_payload_function)
-               ((trace_payload_as_extra_func) stage->start_payload_function)(
-                  event, stage->payload, nullptr);
-            free((void *) stage->payload);
-         }
+      if (stage->payload) {
+         if (stage->start_payload_function)
+            ((trace_payload_as_extra_func) stage->start_payload_function)(
+               event, stage->payload, nullptr);
+         free((void *)stage->payload);
+      }
 
-         if (payload && payload_as_extra)
-            payload_as_extra(event, payload, indirect);
-      });
+      if (payload && payload_as_extra)
+         payload_as_extra(event, payload, indirect);
+   });
 }
 
 class TuMemoryDataSource : public perfetto::DataSource<TuMemoryDataSource> {
@@ -394,6 +385,7 @@ class TuMemoryDataSource : public perfetto::DataSource<TuMemoryDataSource> {
 
 PERFETTO_DECLARE_DATA_SOURCE_STATIC_MEMBERS(TuMemoryDataSource);
 PERFETTO_DEFINE_DATA_SOURCE_STATIC_MEMBERS(TuMemoryDataSource);
+
 
 #ifdef __cplusplus
 extern "C" {
@@ -452,8 +444,7 @@ sync_clocks(struct tu_device *dev,
        * equal to GetBootTimeNs.
        */
 
-      clocks.gpu_ts_offset =
-         MAX2(state->gpu_timestamp_offset, clocks.gpu_ts_offset);
+      clocks.gpu_ts_offset = MAX2(state->gpu_timestamp_offset, clocks.gpu_ts_offset);
       state->gpu_timestamp_offset = clocks.gpu_ts_offset;
    } else {
       clocks.gpu_ts = 0;
@@ -494,8 +485,7 @@ sync_clocks(struct tu_device *dev,
        * if we cannot retrieve suspend count.
        */
       if (state->last_sync_gpu_ts > gpu_absolute_ts) {
-         gpu_absolute_ts +=
-            (state->gpu_max_timestamp - state->gpu_timestamp_offset);
+         gpu_absolute_ts += (state->gpu_max_timestamp - state->gpu_timestamp_offset);
          state->gpu_timestamp_offset = state->gpu_max_timestamp;
          clocks.gpu_ts = gpu_absolute_ts - state->gpu_timestamp_offset;
       }
@@ -533,21 +523,19 @@ tu_perfetto_end_submit(struct tu_queue *queue,
       mtx_unlock(&state->pending_clocks_sync_mtx);
    }
 
-   TuRenderpassDataSource::Trace(
-      [=](TuRenderpassDataSource::TraceContext tctx) {
-         auto packet = tctx.NewTracePacket();
+   TuRenderpassDataSource::Trace([=](TuRenderpassDataSource::TraceContext tctx) {
+      auto packet = tctx.NewTracePacket();
 
-         packet->set_timestamp(start_ts);
-         packet->set_timestamp_clock_id(
-            perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
+      packet->set_timestamp(start_ts);
+      packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
 
-         auto event = packet->set_vulkan_api_event();
-         auto submit = event->set_vk_queue_submit();
+      auto event = packet->set_vulkan_api_event();
+      auto submit = event->set_vk_queue_submit();
 
-         submit->set_duration_ns(clocks.cpu - start_ts);
-         submit->set_vk_queue((uintptr_t) queue);
-         submit->set_submission_id(submission_id);
-      });
+      submit->set_duration_ns(clocks.cpu - start_ts);
+      submit->set_vk_queue((uintptr_t) queue);
+      submit->set_submission_id(submission_id);
+   });
 
    return clocks;
 }
@@ -564,27 +552,25 @@ tu_perfetto_end_submit(struct tu_queue *queue,
  * mapping.
  */
 
-#define CREATE_EVENT_CALLBACK(event_name, stage_id)                          \
-   void tu_perfetto_start_##event_name(                                      \
-      struct tu_device *dev, uint64_t ts_ns, uint16_t tp_idx,                \
-      const void *flush_data,                                                \
-      const struct trace_start_##event_name *payload,                        \
-      const void *indirect_data)                                             \
-   {                                                                         \
-      stage_start(dev, ts_ns, stage_id, NULL, payload, sizeof(*payload),     \
-                  indirect_data,                                             \
-                  (trace_payload_as_extra_func) &                            \
-                     trace_payload_as_extra_start_##event_name);             \
-   }                                                                         \
-                                                                             \
-   void tu_perfetto_end_##event_name(                                        \
-      struct tu_device *dev, uint64_t ts_ns, uint16_t tp_idx,                \
-      const void *flush_data, const struct trace_end_##event_name *payload,  \
-      const void *indirect_data)                                             \
-   {                                                                         \
-      stage_end(dev, ts_ns, stage_id, flush_data, payload, indirect_data,    \
-                (trace_payload_as_extra_func) &                              \
-                   trace_payload_as_extra_end_##event_name);                 \
+#define CREATE_EVENT_CALLBACK(event_name, stage_id)                                 \
+   void tu_perfetto_start_##event_name(                                             \
+      struct tu_device *dev, uint64_t ts_ns, uint16_t tp_idx,                       \
+      const void *flush_data, const struct trace_start_##event_name *payload,       \
+      const void *indirect_data)                                                    \
+   {                                                                                \
+      stage_start(                                                                  \
+         dev, ts_ns, stage_id, NULL, payload, sizeof(*payload), indirect_data,      \
+         (trace_payload_as_extra_func) &trace_payload_as_extra_start_##event_name); \
+   }                                                                                \
+                                                                                    \
+   void tu_perfetto_end_##event_name(                                               \
+      struct tu_device *dev, uint64_t ts_ns, uint16_t tp_idx,                       \
+      const void *flush_data, const struct trace_end_##event_name *payload,         \
+      const void *indirect_data)                                                    \
+   {                                                                                \
+      stage_end(                                                                    \
+         dev, ts_ns, stage_id, flush_data, payload, indirect_data,                  \
+         (trace_payload_as_extra_func) &trace_payload_as_extra_end_##event_name);   \
    }
 
 CREATE_EVENT_CALLBACK(cmd_buffer, CMD_BUFFER_STAGE_ID)
@@ -615,8 +601,8 @@ tu_perfetto_start_cmd_buffer_annotation(
    const void *indirect_data)
 {
    /* No extra func necessary, the only arg is in the end payload.*/
-   stage_start(dev, ts_ns, CMD_BUFFER_ANNOTATION_STAGE_ID, payload->str,
-               payload, sizeof(*payload), NULL);
+   stage_start(dev, ts_ns, CMD_BUFFER_ANNOTATION_STAGE_ID, payload->str, payload,
+               sizeof(*payload), NULL);
 }
 
 void
@@ -631,8 +617,8 @@ tu_perfetto_end_cmd_buffer_annotation(
    /* Pass the payload string as the app_event, which will appear right on the
     * event block, rather than as metadata inside.
     */
-   stage_end(dev, ts_ns, CMD_BUFFER_ANNOTATION_STAGE_ID, flush_data, payload,
-             NULL);
+   stage_end(dev, ts_ns, CMD_BUFFER_ANNOTATION_STAGE_ID, flush_data,
+             payload, NULL);
 }
 
 void
@@ -665,20 +651,16 @@ tu_perfetto_end_cmd_buffer_annotation_rp(
              flush_data, payload, NULL);
 }
 
+
 static void
-log_mem(
-   struct tu_device *dev,
-   struct tu_buffer *buffer,
-   struct tu_image *image,
-   perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::Operation
-      op)
+log_mem(struct tu_device *dev, struct tu_buffer *buffer, struct tu_image *image,
+        perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::Operation op)
 {
    TuMemoryDataSource::Trace([=](TuMemoryDataSource::TraceContext tctx) {
       auto packet = tctx.NewTracePacket();
 
       packet->set_timestamp(perfetto::base::GetBootTimeNs().count());
-      packet->set_timestamp_clock_id(
-         perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
+      packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_BOOTTIME);
 
       auto event = packet->set_vulkan_memory_event();
 
@@ -687,86 +669,68 @@ log_mem(
       event->set_pid(getpid());
 
       if (buffer) {
-         event->set_source(
-            perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::
-               SOURCE_BUFFER);
+         event->set_source(perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::SOURCE_BUFFER);
          event->set_memory_size(buffer->vk.size);
          if (buffer->vk.device_address)
             event->set_memory_address(buffer->vk.device_address);
       } else {
          assert(image);
-         event->set_source(
-            perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::
-               SOURCE_IMAGE);
+         event->set_source(perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::SOURCE_IMAGE);
          event->set_memory_size(image->layout[0].size);
          if (image->iova)
             event->set_memory_address(image->iova);
       }
+
    });
 }
 
 void
 tu_perfetto_log_create_buffer(struct tu_device *dev, struct tu_buffer *buffer)
 {
-   log_mem(dev, buffer, NULL,
-           perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::
-              OP_CREATE);
+   log_mem(dev, buffer, NULL, perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_CREATE);
 }
 
 void
 tu_perfetto_log_bind_buffer(struct tu_device *dev, struct tu_buffer *buffer)
 {
-   log_mem(dev, buffer, NULL,
-           perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::
-              OP_BIND);
+   log_mem(dev, buffer, NULL, perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_BIND);
 }
 
 void
-tu_perfetto_log_destroy_buffer(struct tu_device *dev,
-                               struct tu_buffer *buffer)
+tu_perfetto_log_destroy_buffer(struct tu_device *dev, struct tu_buffer *buffer)
 {
-   log_mem(dev, buffer, NULL,
-           buffer->bo
-              ? perfetto::protos::pbzero::
-                   perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY_BOUND
-              : perfetto::protos::pbzero::
-                   perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY);
+   log_mem(dev, buffer, NULL, buffer->bo ?
+      perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY_BOUND :
+      perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY);
 }
 
 void
 tu_perfetto_log_create_image(struct tu_device *dev, struct tu_image *image)
 {
-   log_mem(dev, NULL, image,
-           perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::
-              OP_CREATE);
+   log_mem(dev, NULL, image, perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_CREATE);
 }
 
 void
 tu_perfetto_log_bind_image(struct tu_device *dev, struct tu_image *image)
 {
-   log_mem(dev, NULL, image,
-           perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::
-              OP_BIND);
+   log_mem(dev, NULL, image, perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_BIND);
 }
 
 void
 tu_perfetto_log_destroy_image(struct tu_device *dev, struct tu_image *image)
 {
-   log_mem(dev, NULL, image,
-           image->mem
-              ? perfetto::protos::pbzero::
-                   perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY_BOUND
-              : perfetto::protos::pbzero::
-                   perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY);
+   log_mem(dev, NULL, image, image->mem ?
+      perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY_BOUND :
+      perfetto::protos::pbzero::perfetto_pbzero_enum_VulkanMemoryEvent::OP_DESTROY);
 }
 
+
+
 void
-tu_perfetto_set_debug_utils_object_name(
-   const VkDebugUtilsObjectNameInfoEXT *pNameInfo)
+tu_perfetto_set_debug_utils_object_name(const VkDebugUtilsObjectNameInfoEXT *pNameInfo)
 {
    TuRenderpassDataSource::Trace([=](auto tctx) {
-      /* Do we need this for SEQ_INCREMENTAL_STATE_CLEARED for the object name
-       * to stick? */
+      /* Do we need this for SEQ_INCREMENTAL_STATE_CLEARED for the object name to stick? */
       setup_incremental_state(tctx);
 
       tctx.GetDataSourceLocked()->SetDebugUtilsObjectNameEXT(tctx, pNameInfo);
@@ -774,16 +738,13 @@ tu_perfetto_set_debug_utils_object_name(
 }
 
 void
-tu_perfetto_refresh_debug_utils_object_name(
-   const struct vk_object_base *object)
+tu_perfetto_refresh_debug_utils_object_name(const struct vk_object_base *object)
 {
    TuRenderpassDataSource::Trace([=](auto tctx) {
-      /* Do we need this for SEQ_INCREMENTAL_STATE_CLEARED for the object name
-       * to stick? */
+      /* Do we need this for SEQ_INCREMENTAL_STATE_CLEARED for the object name to stick? */
       setup_incremental_state(tctx);
 
-      tctx.GetDataSourceLocked()->RefreshSetDebugUtilsObjectNameEXT(tctx,
-                                                                    object);
+      tctx.GetDataSourceLocked()->RefreshSetDebugUtilsObjectNameEXT(tctx, object);
    });
 }
 

@@ -9,17 +9,18 @@
 
 #include "tu_image.h"
 
-#include "common/freedreno_lrz.h"
-#include "drm-uapi/drm_fourcc.h"
 #include "fdl/fd6_format_table.h"
-#include "fdl/freedreno_layout.h"
-#include "vulkan/vulkan_core.h"
+#include "common/freedreno_lrz.h"
 
-#include "util/format/u_format.h"
 #include "util/u_debug.h"
+#include "util/format/u_format.h"
 #include "vk_android.h"
 #include "vk_debug_utils.h"
 #include "vk_util.h"
+#include "drm-uapi/drm_fourcc.h"
+#include "vulkan/vulkan_core.h"
+
+#include "fdl/freedreno_layout.h"
 
 #include "tu_buffer.h"
 #include "tu_cs.h"
@@ -59,8 +60,7 @@ tu6_plane_format(VkFormat format, uint32_t plane)
       return !plane ? PIPE_FORMAT_Y8_UNORM : PIPE_FORMAT_R8G8_UNORM;
 
    default:
-      return vk_format_to_pipe_format(
-         vk_format_get_plane_format(format, plane));
+      return vk_format_to_pipe_format(vk_format_get_plane_format(format, plane));
    }
 }
 
@@ -96,9 +96,9 @@ tu_format_for_aspect(enum pipe_format format, VkImageAspectFlags aspect_mask)
    switch (format) {
    case PIPE_FORMAT_Z24_UNORM_S8_UINT:
       /* VK_IMAGE_ASPECT_COLOR_BIT is used internally for blits (despite we
-       * also incorrectly advertise VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT
-       * for depth formats).  Return PIPE_FORMAT_Z24_UNORM_S8_UINT_AS_R8G8B8A8
-       * in this case.
+       * also incorrectly advertise VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT for
+       * depth formats).  Return PIPE_FORMAT_Z24_UNORM_S8_UINT_AS_R8G8B8A8 in
+       * this case.
        *
        * Otherwise, return the appropriate pipe format and let fdl6_view_init
        * take care of the rest.
@@ -143,9 +143,7 @@ tu_layer_address(const struct fdl6_view *iview, uint32_t layer)
 }
 
 void
-tu_cs_image_ref(struct tu_cs *cs,
-                const struct fdl6_view *iview,
-                uint32_t layer)
+tu_cs_image_ref(struct tu_cs *cs, const struct fdl6_view *iview, uint32_t layer)
 {
    tu_cs_emit(cs, A6XX_RB_MRT_PITCH(0, iview->pitch).value);
    tu_cs_emit(cs, iview->layer_size >> 6);
@@ -153,48 +151,36 @@ tu_cs_image_ref(struct tu_cs *cs,
 }
 
 void
-tu_cs_image_stencil_ref(struct tu_cs *cs,
-                        const struct tu_image_view *iview,
-                        uint32_t layer)
+tu_cs_image_stencil_ref(struct tu_cs *cs, const struct tu_image_view *iview, uint32_t layer)
 {
    tu_cs_emit(cs, A6XX_RB_STENCIL_BUFFER_PITCH(iview->stencil_pitch).value);
    tu_cs_emit(cs, iview->stencil_layer_size >> 6);
-   tu_cs_emit_qw(
-      cs, iview->stencil_base_addr + iview->stencil_layer_size * layer);
+   tu_cs_emit_qw(cs, iview->stencil_base_addr + iview->stencil_layer_size * layer);
 }
 
 void
-tu_cs_image_depth_ref(struct tu_cs *cs,
-                      const struct tu_image_view *iview,
-                      uint32_t layer)
+tu_cs_image_depth_ref(struct tu_cs *cs, const struct tu_image_view *iview, uint32_t layer)
 {
    tu_cs_emit(cs, A6XX_RB_DEPTH_BUFFER_PITCH(iview->depth_pitch).value);
    tu_cs_emit(cs, iview->depth_layer_size >> 6);
-   tu_cs_emit_qw(cs,
-                 iview->depth_base_addr + iview->depth_layer_size * layer);
+   tu_cs_emit_qw(cs, iview->depth_base_addr + iview->depth_layer_size * layer);
 }
 
 template <chip CHIP>
 void
-tu_cs_image_ref_2d(struct tu_cs *cs,
-                   const struct fdl6_view *iview,
-                   uint32_t layer,
-                   bool src)
+tu_cs_image_ref_2d(struct tu_cs *cs, const struct fdl6_view *iview, uint32_t layer, bool src)
 {
    tu_cs_emit_qw(cs, iview->base_addr + iview->layer_size * layer);
    /* TPL1_A2D_SRC_TEXTURE_PITCH has shifted pitch field */
    if (src)
-      tu_cs_emit(
-         cs, TPL1_A2D_SRC_TEXTURE_PITCH(CHIP, .pitch = iview->pitch).value);
+      tu_cs_emit(cs, TPL1_A2D_SRC_TEXTURE_PITCH(CHIP, .pitch = iview->pitch).value);
    else
       tu_cs_emit(cs, A6XX_RB_A2D_DEST_BUFFER_PITCH(iview->pitch).value);
 }
 TU_GENX(tu_cs_image_ref_2d);
 
 void
-tu_cs_image_flag_ref(struct tu_cs *cs,
-                     const struct fdl6_view *iview,
-                     uint32_t layer)
+tu_cs_image_flag_ref(struct tu_cs *cs, const struct fdl6_view *iview, uint32_t layer)
 {
    tu_cs_emit_qw(cs, iview->ubwc_addr + iview->ubwc_layer_size * layer);
    tu_cs_emit(cs, iview->FLAG_BUFFER_PITCH);
@@ -212,10 +198,8 @@ tu_image_view_init(struct tu_device *device,
 
    const struct VkSamplerYcbcrConversionInfo *ycbcr_conversion =
       vk_find_struct_const(pCreateInfo->pNext, SAMPLER_YCBCR_CONVERSION_INFO);
-   const struct vk_ycbcr_conversion *conversion =
-      ycbcr_conversion
-         ? vk_ycbcr_conversion_from_handle(ycbcr_conversion->conversion)
-         : NULL;
+   const struct vk_ycbcr_conversion *conversion = ycbcr_conversion ?
+      vk_ycbcr_conversion_from_handle(ycbcr_conversion->conversion) : NULL;
 
    vk_image_view_init(&device->vk, &iview->vk, pCreateInfo);
    assert(iview->vk.format != VK_FORMAT_UNDEFINED);
@@ -224,8 +208,7 @@ tu_image_view_init(struct tu_device *device,
 
    const struct fdl_layout *layouts[3];
 
-   layouts[0] =
-      &image->layout[tu6_plane_index(image->vk.format, aspect_mask)];
+   layouts[0] = &image->layout[tu6_plane_index(image->vk.format, aspect_mask)];
 
    enum pipe_format format;
    if (iview->vk.format == VK_FORMAT_D32_SFLOAT_S8_UINT)
@@ -268,10 +251,12 @@ tu_image_view_init(struct tu_device *device,
       unsigned char conversion_swiz[4], create_swiz[4];
       memcpy(create_swiz, args.swiz, sizeof(create_swiz));
 
-      VkComponentMapping component = { .r = conversion->state.mapping[0],
-                                       .g = conversion->state.mapping[1],
-                                       .b = conversion->state.mapping[2],
-                                       .a = conversion->state.mapping[3] };
+      VkComponentMapping component = {
+         .r = conversion->state.mapping[0],
+         .g = conversion->state.mapping[1],
+         .b = conversion->state.mapping[2],
+         .a = conversion->state.mapping[3]
+      };
       vk_component_mapping_to_pipe_swizzle(component, conversion_swiz);
       util_format_compose_swizzles(create_swiz, conversion_swiz, args.swiz);
    }
@@ -296,34 +281,26 @@ tu_image_view_init(struct tu_device *device,
       UNREACHABLE("unknown view type");
    }
 
-   STATIC_ASSERT((unsigned) VK_CHROMA_LOCATION_COSITED_EVEN ==
-                 (unsigned) FDL_CHROMA_LOCATION_COSITED_EVEN);
-   STATIC_ASSERT((unsigned) VK_CHROMA_LOCATION_MIDPOINT ==
-                 (unsigned) FDL_CHROMA_LOCATION_MIDPOINT);
+   STATIC_ASSERT((unsigned)VK_CHROMA_LOCATION_COSITED_EVEN == (unsigned)FDL_CHROMA_LOCATION_COSITED_EVEN);
+   STATIC_ASSERT((unsigned)VK_CHROMA_LOCATION_MIDPOINT == (unsigned)FDL_CHROMA_LOCATION_MIDPOINT);
    if (conversion) {
-      args.chroma_offsets[0] =
-         (enum fdl_chroma_location) conversion->state.chroma_offsets[0];
-      args.chroma_offsets[1] =
-         (enum fdl_chroma_location) conversion->state.chroma_offsets[1];
+      args.chroma_offsets[0] = (enum fdl_chroma_location) conversion->state.chroma_offsets[0];
+      args.chroma_offsets[1] = (enum fdl_chroma_location) conversion->state.chroma_offsets[1];
    }
 
-   TU_CALLX(device, fdl6_view_init)(&iview->view, layouts, &args,
-                                    has_z24uint_s8uint);
+   TU_CALLX(device, fdl6_view_init)(&iview->view, layouts, &args, has_z24uint_s8uint);
 
    if (image->vk.format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
       struct fdl_layout *layout = &image->layout[0];
-      iview->depth_base_addr =
-         image->iova + fdl_surface_offset(layout, range->baseMipLevel,
-                                          range->baseArrayLayer);
+      iview->depth_base_addr = image->iova +
+         fdl_surface_offset(layout, range->baseMipLevel, range->baseArrayLayer);
       iview->depth_layer_size = fdl_layer_stride(layout, range->baseMipLevel);
       iview->depth_pitch = fdl_pitch(layout, range->baseMipLevel);
 
       layout = &image->layout[1];
-      iview->stencil_base_addr =
-         image->iova + fdl_surface_offset(layout, range->baseMipLevel,
-                                          range->baseArrayLayer);
-      iview->stencil_layer_size =
-         fdl_layer_stride(layout, range->baseMipLevel);
+      iview->stencil_base_addr = image->iova +
+         fdl_surface_offset(layout, range->baseMipLevel, range->baseArrayLayer);
+      iview->stencil_layer_size = fdl_layer_stride(layout, range->baseMipLevel);
       iview->stencil_pitch = fdl_pitch(layout, range->baseMipLevel);
    }
 }
@@ -436,9 +413,9 @@ ubwc_possible(struct tu_device *device,
     * If we wish to get the border colors correct without knowing the format
     * when creating the sampler, we also have to use the A630 workaround.
     */
-   if (!use_z24uint_s8uint && format == VK_FORMAT_D24_UNORM_S8_UINT &&
-       (stencil_usage &
-        (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)))
+   if (!use_z24uint_s8uint &&
+       format == VK_FORMAT_D24_UNORM_S8_UINT &&
+       (stencil_usage & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)))
       return false;
 
    if (!info->a6xx.has_z24uint_s8uint &&
@@ -456,15 +433,14 @@ ubwc_possible(struct tu_device *device,
  * trying to, for example, sample R16 as R8G8 we need to demote to linear.
  */
 static bool
-format_list_reinterprets_r8g8_r16(enum pipe_format format,
-                                  const VkImageFormatListCreateInfo *fmt_list)
+format_list_reinterprets_r8g8_r16(enum pipe_format format, const VkImageFormatListCreateInfo *fmt_list)
 {
    /* Check if it's actually a 2-cpp color format. */
    if (!tu_is_r8g8_compatible(format))
       return false;
 
-   /* If there's no format list, then the app may reinterpret to any
-    * compatible format.
+   /* If there's no format list, then the app may reinterpret to any compatible
+    * format.
     */
    if (!fmt_list || !fmt_list->viewFormatCount)
       return true;
@@ -485,8 +461,8 @@ format_list_reinterprets_r8g8_r16(enum pipe_format format,
 static bool
 format_list_has_swaps(const VkImageFormatListCreateInfo *fmt_list)
 {
-   /* If there's no format list, then the app may reinterpret to any
-    * compatible format, and presumably one would have the swap set.
+   /* If there's no format list, then the app may reinterpret to any compatible
+    * format, and presumably one would have the swap set.
     */
    if (!fmt_list || !fmt_list->viewFormatCount)
       return true;
@@ -503,10 +479,8 @@ format_list_has_swaps(const VkImageFormatListCreateInfo *fmt_list)
 
 template <chip CHIP>
 VkResult
-tu_image_update_layout(struct tu_device *device,
-                       struct tu_image *image,
-                       uint64_t modifier,
-                       const VkSubresourceLayout *plane_layouts)
+tu_image_update_layout(struct tu_device *device, struct tu_image *image,
+                       uint64_t modifier, const VkSubresourceLayout *plane_layouts)
 {
    enum a6xx_tile_mode tile_mode = TILE6_3;
 #if DETECT_OS_LINUX || DETECT_OS_BSD
@@ -525,10 +499,9 @@ tu_image_update_layout(struct tu_device *device,
    /* Whether a view of the image with an R8G8 format could be made. */
    bool has_r8g8 = tu_is_r8g8(vk_format_to_pipe_format(image->vk.format));
 
-   /* With AHB, we could be asked to create an image with
-    * VK_IMAGE_TILING_LINEAR but gralloc doesn't know this.  So if we are
-    * explicitly told that it is UBWC, then override how the image was
-    * created.
+   /* With AHB, we could be asked to create an image with VK_IMAGE_TILING_LINEAR
+    * but gralloc doesn't know this.  So if we are explicitly told that it is
+    * UBWC, then override how the image was created.
     */
    bool force_ubwc = false;
    if (modifier == DRM_FORMAT_MOD_QCOM_COMPRESSED) {
@@ -554,10 +527,8 @@ tu_image_update_layout(struct tu_device *device,
    for (uint32_t i = 0; i < tu6_plane_count(image->vk.format); i++) {
       struct fdl_layout *layout = &image->layout[i];
       enum pipe_format format = tu6_plane_format(image->vk.format, i);
-      uint32_t width0 = vk_format_get_plane_width(image->vk.format, i,
-                                                  image->vk.extent.width);
-      uint32_t height0 = vk_format_get_plane_height(image->vk.format, i,
-                                                    image->vk.extent.height);
+      uint32_t width0 = vk_format_get_plane_width(image->vk.format, i, image->vk.extent.width);
+      uint32_t height0 = vk_format_get_plane_height(image->vk.format, i, image->vk.extent.height);
 
       if (i == 1 && image->vk.format == VK_FORMAT_D32_SFLOAT_S8_UINT)
          /* no UBWC for separate stencil */
@@ -567,10 +538,10 @@ tu_image_update_layout(struct tu_device *device,
 
       if (plane_layouts) {
          /* only expect simple 2D images for now */
-         if (image->vk.mip_levels != 1 || image->vk.array_layers != 1 ||
-             image->vk.extent.depth != 1)
-            return vk_error(
-               device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
+         if (image->vk.mip_levels != 1 ||
+            image->vk.array_layers != 1 ||
+            image->vk.extent.depth != 1)
+            return vk_error(device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
 
          plane_layout.offset = plane_layouts[i].offset;
          plane_layout.pitch = plane_layouts[i].rowPitch;
@@ -593,15 +564,14 @@ tu_image_update_layout(struct tu_device *device,
          .force_ubwc = force_ubwc,
          .is_3d = image->vk.image_type == VK_IMAGE_TYPE_3D,
          .is_mutable = image->is_mutable,
-         .sparse =
-            image->vk.create_flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT,
+         .sparse = image->vk.create_flags &
+            VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT,
       };
 
       if (!fdl6_layout_image(layout, &device->physical_device->dev_info,
                              &params, plane_layouts ? &plane_layout : NULL)) {
          assert(plane_layouts); /* can only fail with explicit layout */
-         return vk_error(
-            device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
+         return vk_error(device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
       }
 
       if (TU_DEBUG(LAYOUT))
@@ -622,8 +592,7 @@ tu_image_update_layout(struct tu_device *device,
       image->total_size = MAX2(image->total_size, layout->size);
    }
 
-   const struct util_format_description *desc =
-      util_format_description(image->layout[0].format);
+   const struct util_format_description *desc = util_format_description(image->layout[0].format);
    if (util_format_has_depth(desc) && device->use_lrz) {
       /* If FDM offset is enabled, then the LRZ image will be shifted over. We
        * have to overallocate it, but we have no idea how large the tiles it's
@@ -632,8 +601,10 @@ tu_image_update_layout(struct tu_device *device,
       uint32_t extra_width = 0, extra_height = 0;
       if (image->vk.create_flags &
           VK_IMAGE_CREATE_FRAGMENT_DENSITY_MAP_OFFSET_BIT_EXT) {
-         extra_width = device->physical_device->info->tile_max_w;
-         extra_height = device->physical_device->info->tile_max_h;
+         extra_width =
+            device->physical_device->info->tile_max_w;
+         extra_height =
+            device->physical_device->info->tile_max_h;
       }
 
       fdl6_lrz_layout_init<CHIP>(&image->lrz_layout, &image->layout[0],
@@ -678,8 +649,7 @@ format_list_ubwc_possible(struct tu_device *dev,
 }
 
 static VkResult
-tu_image_init(struct tu_device *device,
-              struct tu_image *image,
+tu_image_init(struct tu_device *device, struct tu_image *image,
               const VkImageCreateInfo *pCreateInfo)
 {
    image->ubwc_enabled = true;
@@ -694,8 +664,7 @@ tu_image_init(struct tu_device *device,
       image->force_linear_tile = true;
    }
 
-   /* No sense in tiling a 1D image, you'd just waste space and cache
-    * locality. */
+   /* No sense in tiling a 1D image, you'd just waste space and cache locality. */
    if (pCreateInfo->imageType == VK_IMAGE_TYPE_1D) {
       image->force_linear_tile = true;
    }
@@ -715,7 +684,7 @@ tu_image_init(struct tu_device *device,
     */
    if ((pCreateInfo->usage & VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT) &&
        fd6_color_swap(vk_format_to_pipe_format(image->vk.format),
-                      TILE6_LINEAR, false) != WZYX)
+                                               TILE6_LINEAR, false) != WZYX)
       image->force_linear_tile = true;
 
    /* Some kind of HW limitation. */
@@ -728,31 +697,29 @@ tu_image_init(struct tu_device *device,
    if (image->force_linear_tile ||
        !ubwc_possible(device, image->vk.format, pCreateInfo->imageType,
                       pCreateInfo->flags, pCreateInfo->usage,
-                      image->vk.stencil_usage, device->physical_device->info,
-                      pCreateInfo->samples, pCreateInfo->mipLevels,
-                      device->use_z24uint_s8uint))
+                      image->vk.stencil_usage,
+                      device->physical_device->info, pCreateInfo->samples,
+                      pCreateInfo->mipLevels, device->use_z24uint_s8uint))
       image->ubwc_enabled = false;
 
    /* Mutable images can be reinterpreted as any other compatible format.
-    * This is a problem with UBWC (compression for different formats is
-    * different), but also tiling ("swap" affects how tiled formats are stored
-    * in memory) Depth and stencil formats cannot be reintepreted as another
-    * format, and cannot be linear with sysmem rendering, so don't fall back
-    * for those.
+    * This is a problem with UBWC (compression for different formats is different),
+    * but also tiling ("swap" affects how tiled formats are stored in memory)
+    * Depth and stencil formats cannot be reintepreted as another format, and
+    * cannot be linear with sysmem rendering, so don't fall back for those.
     *
     * TODO:
-    * - if the fmt_list contains only formats which are swapped, but
-    * compatible with each other (B8G8R8A8_UNORM and B8G8R8A8_UINT for
-    * example), then tiling is still possible
+    * - if the fmt_list contains only formats which are swapped, but compatible
+    *   with each other (B8G8R8A8_UNORM and B8G8R8A8_UINT for example), then
+    *   tiling is still possible
     */
    if ((pCreateInfo->flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
        !vk_format_is_depth_or_stencil(image->vk.format)) {
-      const VkImageFormatListCreateInfo *fmt_list = vk_find_struct_const(
-         pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
-      if (!tu6_mutable_format_list_ubwc_compatible(
-             device->physical_device->info, fmt_list)) {
-         bool mutable_ubwc_fc =
-            device->physical_device->info->a7xx.ubwc_all_formats_compatible;
+      const VkImageFormatListCreateInfo *fmt_list =
+         vk_find_struct_const(pCreateInfo->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
+      if (!tu6_mutable_format_list_ubwc_compatible(device->physical_device->info,
+                                                   fmt_list)) {
+         bool mutable_ubwc_fc = device->physical_device->info->a7xx.ubwc_all_formats_compatible;
 
          /* NV12 uses a special compression scheme for the Y channel which
           * doesn't support reinterpretation. We have to fall back to linear
@@ -765,8 +732,7 @@ tu_image_init(struct tu_device *device,
                   "Disabling UBWC and tiling on %dx%d %s resource due to mutable formats "
                   "(fmt list %s)",
                   image->vk.extent.width, image->vk.extent.height,
-                  util_format_name(
-                     vk_format_to_pipe_format(image->vk.format)),
+                  util_format_name(vk_format_to_pipe_format(image->vk.format)),
                   fmt_list ? "present" : "missing");
             }
             image->ubwc_enabled = false;
@@ -779,27 +745,22 @@ tu_image_init(struct tu_device *device,
                      "Disabling UBWC on %dx%d %s resource due to mutable formats "
                      "(fmt list %s, %s)",
                      image->vk.extent.width, image->vk.extent.height,
-                     util_format_name(
-                        vk_format_to_pipe_format(image->vk.format)),
-                     util_format_name(
-                        vk_format_to_pipe_format(fmt_list->pViewFormats[0])),
-                     util_format_name(
-                        vk_format_to_pipe_format(fmt_list->pViewFormats[1])));
+                     util_format_name(vk_format_to_pipe_format(image->vk.format)),
+                     util_format_name(vk_format_to_pipe_format(fmt_list->pViewFormats[0])),
+                     util_format_name(vk_format_to_pipe_format(fmt_list->pViewFormats[1])));
                } else {
                   perf_debug(
                      device,
                      "Disabling UBWC on %dx%d %s resource due to mutable formats "
                      "(fmt list %s)",
                      image->vk.extent.width, image->vk.extent.height,
-                     util_format_name(
-                        vk_format_to_pipe_format(image->vk.format)),
+                     util_format_name(vk_format_to_pipe_format(image->vk.format)),
                      fmt_list ? "present" : "missing");
                }
                image->ubwc_enabled = false;
             }
 
-            bool r8g8_r16 = format_list_reinterprets_r8g8_r16(
-               vk_format_to_pipe_format(image->vk.format), fmt_list);
+            bool r8g8_r16 = format_list_reinterprets_r8g8_r16(vk_format_to_pipe_format(image->vk.format), fmt_list);
             bool fmt_list_has_swaps = format_list_has_swaps(fmt_list);
 
             if (r8g8_r16 || fmt_list_has_swaps) {
@@ -838,17 +799,18 @@ tu_CreateImage(VkDevice _device,
     * implementation in Mesa, we're guaranteed to access an Android object
     * incorrectly.
     */
-   const VkImageSwapchainCreateInfoKHR *swapchain_info = vk_find_struct_const(
-      pCreateInfo->pNext, IMAGE_SWAPCHAIN_CREATE_INFO_KHR);
+   const VkImageSwapchainCreateInfoKHR *swapchain_info =
+      vk_find_struct_const(pCreateInfo->pNext, IMAGE_SWAPCHAIN_CREATE_INFO_KHR);
    if (swapchain_info && swapchain_info->swapchain != VK_NULL_HANDLE) {
-      return wsi_common_create_swapchain_image(
-         device->physical_device->vk.wsi_device, pCreateInfo,
-         swapchain_info->swapchain, pImage);
+      return wsi_common_create_swapchain_image(device->physical_device->vk.wsi_device,
+                                               pCreateInfo,
+                                               swapchain_info->swapchain,
+                                               pImage);
    }
 #endif
 
-   struct tu_image *image = (struct tu_image *) vk_image_create(
-      &device->vk, pCreateInfo, alloc, sizeof(*image));
+   struct tu_image *image = (struct tu_image *)
+      vk_image_create(&device->vk, pCreateInfo, alloc, sizeof(*image));
 
    if (!image)
       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
@@ -858,17 +820,15 @@ tu_CreateImage(VkDevice _device,
          vk_find_struct_const(pCreateInfo->pNext,
                               IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
       const VkImageDrmFormatModifierExplicitCreateInfoEXT *drm_explicit_info =
-         vk_find_struct_const(
-            pCreateInfo->pNext,
-            IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
+         vk_find_struct_const(pCreateInfo->pNext,
+                              IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
 
       assert(mod_info || drm_explicit_info);
 
       if (mod_info) {
          modifier = DRM_FORMAT_MOD_LINEAR;
          for (unsigned i = 0; i < mod_info->drmFormatModifierCount; i++) {
-            if (mod_info->pDrmFormatModifiers[i] ==
-                DRM_FORMAT_MOD_QCOM_COMPRESSED)
+            if (mod_info->pDrmFormatModifiers[i] == DRM_FORMAT_MOD_QCOM_COMPRESSED)
                modifier = DRM_FORMAT_MOD_QCOM_COMPRESSED;
          }
       } else {
@@ -888,8 +848,8 @@ tu_CreateImage(VkDevice _device,
    VkImageDrmFormatModifierExplicitCreateInfoEXT eci;
    VkSubresourceLayout a_plane_layouts[TU_MAX_PLANE_COUNT];
    if (vk_image_is_android_native_buffer(&image->vk)) {
-      result = vk_android_get_anb_layout(pCreateInfo, &eci, a_plane_layouts,
-                                         TU_MAX_PLANE_COUNT);
+      result = vk_android_get_anb_layout(
+         pCreateInfo, &eci, a_plane_layouts, TU_MAX_PLANE_COUNT);
       if (result != VK_SUCCESS)
          goto fail;
 
@@ -932,14 +892,14 @@ tu_CreateImage(VkDevice _device,
    }
 
    result = TU_CALLX(device, tu_image_update_layout)(device, image, modifier,
-                                                     plane_layouts);
+                                                    plane_layouts);
    if (result != VK_SUCCESS)
       goto fail;
 
    /* This section is removed by the optimizer for non-ANDROID builds */
    if (vk_image_is_android_native_buffer(&image->vk)) {
-      result =
-         vk_android_import_anb(&device->vk, pCreateInfo, alloc, &image->vk);
+      result = vk_android_import_anb(&device->vk, pCreateInfo, alloc,
+                                     &image->vk);
       if (result != VK_SUCCESS)
          goto fail;
    }
@@ -951,8 +911,7 @@ tu_CreateImage(VkDevice _device,
       uint64_t client_address = 0;
       if (pCreateInfo->flags & VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT)
          flags |= TU_SPARSE_VMA_MAP_ZERO;
-      if (pCreateInfo->flags &
-          VK_IMAGE_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT)
+      if (pCreateInfo->flags & VK_IMAGE_CREATE_DESCRIPTOR_BUFFER_CAPTURE_REPLAY_BIT_EXT)
          flags |= TU_SPARSE_VMA_REPLAYABLE;
 
       const VkOpaqueCaptureDescriptorDataCreateInfoEXT *replay_info =
@@ -961,7 +920,7 @@ tu_CreateImage(VkDevice _device,
       if (replay_info && replay_info->opaqueCaptureDescriptorData) {
          flags |= TU_SPARSE_VMA_REPLAYABLE;
          client_address =
-            *(const uint64_t *) replay_info->opaqueCaptureDescriptorData;
+            *(const uint64_t *)replay_info->opaqueCaptureDescriptorData;
       }
 
       result = tu_sparse_vma_init(device, &image->vk.base, &image->vma,
@@ -971,8 +930,8 @@ tu_CreateImage(VkDevice _device,
       if (result != VK_SUCCESS)
          goto fail;
 
-      vk_address_binding_report(&instance->vk, &image->vk.base, image->iova,
-                                image->total_size,
+      vk_address_binding_report(&instance->vk, &image->vk.base,
+                                image->iova, image->total_size,
                                 VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT);
    }
 
@@ -1013,8 +972,8 @@ tu_DestroyImage(VkDevice _device,
    }
 
    if (image->iova)
-      vk_address_binding_report(&instance->vk, &image->vk.base, image->iova,
-                                image->total_size,
+      vk_address_binding_report(&instance->vk, &image->vk.base,
+                                image->iova, image->total_size,
                                 VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
 
    vk_image_destroy(&device->vk, pAllocator, &image->vk);
@@ -1114,8 +1073,7 @@ tu_BindImageMemory2(VkDevice _device,
 }
 
 static void
-tu_get_image_memory_requirements(struct tu_device *dev,
-                                 struct tu_image *image,
+tu_get_image_memory_requirements(struct tu_device *dev, struct tu_image *image,
                                  VkMemoryRequirements2 *pMemoryRequirements)
 {
    uint32_t alignment = image->layout[0].base_align;
@@ -1128,9 +1086,9 @@ tu_get_image_memory_requirements(struct tu_device *dev,
     * usage.
     */
    uint32_t type_count =
-      (image->vk.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT)
-         ? dev->physical_device->memory.type_count
-         : dev->physical_device->memory.non_lazy_type_count;
+      (image->vk.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) ?
+      dev->physical_device->memory.type_count :
+      dev->physical_device->memory.non_lazy_type_count;
 
    pMemoryRequirements->memoryRequirements = (VkMemoryRequirements) {
       /* Due to how we fake the sparse tile size, the real size may not be
@@ -1142,7 +1100,7 @@ tu_get_image_memory_requirements(struct tu_device *dev,
       .memoryTypeBits = (1 << type_count) - 1,
    };
 
-   vk_foreach_struct (ext, pMemoryRequirements->pNext) {
+   vk_foreach_struct(ext, pMemoryRequirements->pNext) {
       switch (ext->sType) {
       case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS: {
          VkMemoryDedicatedRequirements *req =
@@ -1157,6 +1115,7 @@ tu_get_image_memory_requirements(struct tu_device *dev,
       }
    }
 }
+
 
 static VkSparseImageFormatProperties
 tu_fill_sparse_image_fmt_props(VkImageAspectFlags aspects,
@@ -1181,10 +1140,10 @@ tu_fill_sparse_image_fmt_props(VkImageAspectFlags aspects,
 
 VKAPI_ATTR void VKAPI_CALL
 tu_GetPhysicalDeviceSparseImageFormatProperties2(
-   VkPhysicalDevice physicalDevice,
-   const VkPhysicalDeviceSparseImageFormatInfo2 *pFormatInfo,
-   uint32_t *pPropertyCount,
-   VkSparseImageFormatProperties2 *pProperties)
+    VkPhysicalDevice physicalDevice,
+    const VkPhysicalDeviceSparseImageFormatInfo2* pFormatInfo,
+    uint32_t *pPropertyCount,
+    VkSparseImageFormatProperties2 *pProperties)
 {
    VkResult result;
 
@@ -1207,15 +1166,15 @@ tu_GetPhysicalDeviceSparseImageFormatProperties2(
       .pNext = NULL,
    };
 
-   result = tu_GetPhysicalDeviceImageFormatProperties2(
-      physicalDevice, &img_fmt_info, &img_fmt_props2);
+   result = tu_GetPhysicalDeviceImageFormatProperties2(physicalDevice,
+                                                       &img_fmt_info,
+                                                       &img_fmt_props2);
    if (result != VK_SUCCESS) {
       *pPropertyCount = 0;
       return;
    }
 
-   const VkImageFormatProperties *props =
-      &img_fmt_props2.imageFormatProperties;
+   const VkImageFormatProperties *props = &img_fmt_props2.imageFormatProperties;
    if (!(pFormatInfo->samples & props->sampleCounts)) {
       *pPropertyCount = 0;
       return;
@@ -1224,8 +1183,8 @@ tu_GetPhysicalDeviceSparseImageFormatProperties2(
    /* We should already reject non-2D images */
    assert(pFormatInfo->type == VK_IMAGE_TYPE_2D);
 
-   VK_OUTARRAY_MAKE_TYPED(VkSparseImageFormatProperties2, out, pProperties,
-                          pPropertyCount);
+   VK_OUTARRAY_MAKE_TYPED(VkSparseImageFormatProperties2, out,
+                          pProperties, pPropertyCount);
 
    VkImageAspectFlags aspects = vk_format_aspects(pFormatInfo->format);
    const enum pipe_format pipe_format =
@@ -1235,17 +1194,16 @@ tu_GetPhysicalDeviceSparseImageFormatProperties2(
       u_foreach_bit (aspect, aspects) {
          enum pipe_format aspect_format =
             tu6_plane_format(pFormatInfo->format, aspect);
-         vk_outarray_append_typed(VkSparseImageFormatProperties2, &out, props)
-         {
-            props->properties = tu_fill_sparse_image_fmt_props(
-               aspect, aspect_format, pFormatInfo->samples);
+         vk_outarray_append_typed(VkSparseImageFormatProperties2, &out, props) {
+            props->properties =
+               tu_fill_sparse_image_fmt_props(aspect, aspect_format,
+                                              pFormatInfo->samples);
          }
       }
    } else {
-      vk_outarray_append_typed(VkSparseImageFormatProperties2, &out, props)
-      {
-         props->properties = tu_fill_sparse_image_fmt_props(
-            aspects, pipe_format, pFormatInfo->samples);
+      vk_outarray_append_typed(VkSparseImageFormatProperties2, &out, props) {
+         props->properties = tu_fill_sparse_image_fmt_props(aspects, pipe_format,
+                                                            pFormatInfo->samples);
       }
    }
 }
@@ -1255,7 +1213,8 @@ tu_fill_sparse_image_memory_reqs(const struct fdl_layout *layout,
                                  VkImageAspectFlags aspects)
 {
    VkSparseImageFormatProperties sparse_format_props =
-      tu_fill_sparse_image_fmt_props(aspects, layout->format,
+      tu_fill_sparse_image_fmt_props(aspects,
+                                     layout->format,
                                      layout->nr_samples);
 
    VkSparseImageMemoryRequirements sparse_memory_reqs = {
@@ -1292,18 +1251,16 @@ tu_get_image_sparse_memory_requirements(
       u_foreach_bit (aspect, image->vk.aspects) {
          const struct fdl_layout *layout =
             &image->layout[tu6_plane_index(image->vk.format, aspect)];
-         vk_outarray_append_typed(VkSparseImageMemoryRequirements2, &out,
-                                  reqs)
-         {
+         vk_outarray_append_typed(VkSparseImageMemoryRequirements2, &out, reqs) {
             reqs->memoryRequirements =
                tu_fill_sparse_image_memory_reqs(layout, aspect);
          };
       }
    } else {
-      vk_outarray_append_typed(VkSparseImageMemoryRequirements2, &out, reqs)
-      {
-         reqs->memoryRequirements = tu_fill_sparse_image_memory_reqs(
-            &image->layout[0], image->vk.aspects);
+      vk_outarray_append_typed(VkSparseImageMemoryRequirements2, &out, reqs) {
+         reqs->memoryRequirements =
+            tu_fill_sparse_image_memory_reqs(&image->layout[0],
+                                             image->vk.aspects);
       };
    }
 }
@@ -1342,31 +1299,29 @@ tu_GetDeviceImageMemoryRequirements(
 {
    VK_FROM_HANDLE(tu_device, device, _device);
 
-   struct tu_image image = { 0 };
+   struct tu_image image = {0};
 
    vk_image_init(&device->vk, &image.vk, pInfo->pCreateInfo);
    tu_image_init(device, &image, pInfo->pCreateInfo);
-   TU_CALLX(device, tu_image_update_layout)(device, &image,
-                                            DRM_FORMAT_MOD_INVALID, NULL);
+   TU_CALLX(device, tu_image_update_layout)(device, &image, DRM_FORMAT_MOD_INVALID, NULL);
 
    tu_get_image_memory_requirements(device, &image, pMemoryRequirements);
 }
 
 VKAPI_ATTR void VKAPI_CALL
 tu_GetDeviceImageSparseMemoryRequirements(
-   VkDevice _device,
-   const VkDeviceImageMemoryRequirements *pInfo,
-   uint32_t *pSparseMemoryRequirementCount,
-   VkSparseImageMemoryRequirements2 *pSparseMemoryRequirements)
+    VkDevice _device,
+    const VkDeviceImageMemoryRequirements *pInfo,
+    uint32_t *pSparseMemoryRequirementCount,
+    VkSparseImageMemoryRequirements2 *pSparseMemoryRequirements)
 {
    VK_FROM_HANDLE(tu_device, device, _device);
 
-   struct tu_image image = { 0 };
+   struct tu_image image = {0};
 
    vk_image_init(&device->vk, &image.vk, pInfo->pCreateInfo);
    tu_image_init(device, &image, pInfo->pCreateInfo);
-   TU_CALLX(device, tu_image_update_layout)(device, &image,
-                                            DRM_FORMAT_MOD_INVALID, NULL);
+   TU_CALLX(device, tu_image_update_layout)(device, &image, DRM_FORMAT_MOD_INVALID, NULL);
 
    tu_get_image_sparse_memory_requirements(device, &image,
                                            pSparseMemoryRequirementCount,
@@ -1378,10 +1333,11 @@ tu_get_image_subresource_layout(struct tu_image *image,
                                 const VkImageSubresource2KHR *pSubresource,
                                 VkSubresourceLayout2KHR *pLayout)
 {
-   struct fdl_layout *layout = &image->layout[tu6_plane_index(
-      image->vk.format, pSubresource->imageSubresource.aspectMask)];
-   const struct fdl_slice *slice =
-      layout->slices + pSubresource->imageSubresource.mipLevel;
+   struct fdl_layout *layout =
+      &image->layout[tu6_plane_index(image->vk.format,
+                                     pSubresource->imageSubresource.aspectMask)];
+   const struct fdl_slice *slice = layout->slices +
+      pSubresource->imageSubresource.mipLevel;
 
    pLayout->subresourceLayout.offset =
       fdl_surface_offset(layout, pSubresource->imageSubresource.mipLevel,
@@ -1402,8 +1358,7 @@ tu_get_image_subresource_layout(struct tu_image *image,
    if (fdl_ubwc_enabled(layout, pSubresource->imageSubresource.mipLevel)) {
       /* UBWC starts at offset 0 */
       pLayout->subresourceLayout.offset = 0;
-      /* UBWC scanout won't match what the kernel wants if we have
-       * levels/layers */
+      /* UBWC scanout won't match what the kernel wants if we have levels/layers */
       assert(image->vk.mip_levels == 1 && image->vk.array_layers == 1);
    }
 }
@@ -1420,19 +1375,17 @@ tu_GetImageSubresourceLayout2KHR(VkDevice _device,
 }
 
 VKAPI_ATTR void VKAPI_CALL
-tu_GetDeviceImageSubresourceLayoutKHR(
-   VkDevice _device,
-   const VkDeviceImageSubresourceInfoKHR *pInfo,
-   VkSubresourceLayout2KHR *pLayout)
+tu_GetDeviceImageSubresourceLayoutKHR(VkDevice _device,
+                                      const VkDeviceImageSubresourceInfoKHR *pInfo,
+                                      VkSubresourceLayout2KHR *pLayout)
 {
    VK_FROM_HANDLE(tu_device, device, _device);
 
-   struct tu_image image = { 0 };
+   struct tu_image image = {0};
 
    vk_image_init(&device->vk, &image.vk, pInfo->pCreateInfo);
    tu_image_init(device, &image, pInfo->pCreateInfo);
-   TU_CALLX(device, tu_image_update_layout)(device, &image,
-                                            DRM_FORMAT_MOD_INVALID, NULL);
+   TU_CALLX(device, tu_image_update_layout)(device, &image, DRM_FORMAT_MOD_INVALID, NULL);
 
    tu_get_image_subresource_layout(&image, pInfo->pSubresource, pLayout);
 }
@@ -1476,24 +1429,18 @@ tu_DestroyImageView(VkDevice _device,
  */
 void
 tu_fragment_density_map_sample(const struct tu_image_view *fdm,
-                               int32_t x,
-                               int32_t y,
-                               uint32_t width,
-                               uint32_t height,
+                               int32_t x, int32_t y,
+                               uint32_t width, uint32_t height,
                                uint32_t layer,
                                struct tu_frag_area *area)
 {
    assert(fdm->image->layout[0].tile_mode == TILE6_LINEAR);
 
-   uint32_t fdm_shift_x =
-      util_logbase2_ceil(DIV_ROUND_UP(width, fdm->vk.extent.width));
-   uint32_t fdm_shift_y =
-      util_logbase2_ceil(DIV_ROUND_UP(height, fdm->vk.extent.height));
+   uint32_t fdm_shift_x = util_logbase2_ceil(DIV_ROUND_UP(width, fdm->vk.extent.width));
+   uint32_t fdm_shift_y = util_logbase2_ceil(DIV_ROUND_UP(height, fdm->vk.extent.height));
 
-   fdm_shift_x =
-      CLAMP(fdm_shift_x, MIN_FDM_TEXEL_SIZE_LOG2, MAX_FDM_TEXEL_SIZE_LOG2);
-   fdm_shift_y =
-      CLAMP(fdm_shift_y, MIN_FDM_TEXEL_SIZE_LOG2, MAX_FDM_TEXEL_SIZE_LOG2);
+   fdm_shift_x = CLAMP(fdm_shift_x, MIN_FDM_TEXEL_SIZE_LOG2, MAX_FDM_TEXEL_SIZE_LOG2);
+   fdm_shift_y = CLAMP(fdm_shift_y, MIN_FDM_TEXEL_SIZE_LOG2, MAX_FDM_TEXEL_SIZE_LOG2);
 
    int32_t i = x >> fdm_shift_x;
    int32_t j = y >> fdm_shift_y;
@@ -1504,8 +1451,7 @@ tu_fragment_density_map_sample(const struct tu_image_view *fdm,
    unsigned cpp = fdm->image->layout[0].cpp;
    unsigned pitch = fdm->view.pitch;
 
-   void *pixel = (char *) fdm->image->map + fdm->view.offset +
-                 fdm->view.layer_size * layer + cpp * i + pitch * j;
+   void *pixel = (char *)fdm->image->map + fdm->view.offset + fdm->view.layer_size * layer + cpp * i + pitch * j;
    float density_src[4], density[4];
    util_format_unpack_rgba(fdm->view.format, density_src, pixel, 1);
    pipe_swizzle_4f(density, density_src, fdm->swizzle);
@@ -1514,17 +1460,16 @@ tu_fragment_density_map_sample(const struct tu_image_view *fdm,
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL
-tu_GetImageOpaqueCaptureDescriptorDataEXT(
-   VkDevice device,
-   const VkImageCaptureDescriptorDataInfoEXT *pInfo,
-   void *pData)
+tu_GetImageOpaqueCaptureDescriptorDataEXT(VkDevice device,
+                                          const VkImageCaptureDescriptorDataInfoEXT *pInfo,
+                                          void *pData)
 {
    VK_FROM_HANDLE(tu_image, image, pInfo->image);
 
    /* Save the image iova so that when replaying sparse images have a
     * consistent iova and therefore consistent descriptor contents.
     */
-   *(uint64_t *) pData = image->iova;
+   *(uint64_t *)pData = image->iova;
    return VK_SUCCESS;
 }
 
@@ -1540,11 +1485,11 @@ tu_GetImageOpaqueCaptureDescriptorDataEXT(
  * the sparse 64K tile is 64x64 pixels. That means each sparse tile contains
  * 4x4 macrotiles. Then the 64K tile at (0, 0) is mapped like this to the
  * image:
- *
+ * 
  *      |--16px---|
  *  -   -----------------------------------------------
  *  |   |         |         |         |         |
- * 16px | Tile 0  | Tile 1  | Tile 2  | Tile 3  | . . .
+ * 16px | Tile 0  | Tile 1  | Tile 2  | Tile 3  | . . . 
  *  |   |         |         |         |         |
  *  -   -----------------------------------------------
  *      |         |         |         |         |
@@ -1580,39 +1525,42 @@ tu_GetImageOpaqueCaptureDescriptorDataEXT(
  */
 
 void
-tu_bind_sparse_image(struct tu_device *device,
-                     void *submit,
+tu_bind_sparse_image(struct tu_device *device, void *submit,
                      struct tu_image *image,
                      const VkSparseImageMemoryBind *bind)
 {
    VK_FROM_HANDLE(tu_device_memory, mem, bind->memory);
-   const struct fdl_layout *layout = &image->layout[tu6_plane_index(
-      image->vk.format, bind->subresource.aspectMask)];
+   const struct fdl_layout *layout =
+      &image->layout[tu6_plane_index(image->vk.format,
+                                     bind->subresource.aspectMask)];
    struct tu_bo *bo = mem ? mem->bo : NULL;
    uint64_t bo_offset = mem ? bind->memoryOffset : 0;
    uint32_t sparse_width, sparse_height;
    uint32_t macrotile_width, macrotile_height;
-   fdl_get_sparse_block_size(layout->format, layout->nr_samples,
+   fdl_get_sparse_block_size(layout->format,
+                             layout->nr_samples,
                              &sparse_width, &sparse_height);
-   fdl6_get_ubwc_macrotile_size(layout, &macrotile_width, &macrotile_height);
+   fdl6_get_ubwc_macrotile_size(layout,
+                                &macrotile_width, &macrotile_height);
    assert(sparse_width % macrotile_width == 0);
    assert(sparse_height % macrotile_height == 0);
 
    uint32_t blockwidth = util_format_get_blockwidth(layout->format);
    uint32_t blockheight = util_format_get_blockheight(layout->format);
    uint32_t x_start = bind->offset.x / blockwidth;
-   uint32_t x_end =
-      DIV_ROUND_UP(bind->offset.x + bind->extent.width, blockwidth);
+   uint32_t x_end = DIV_ROUND_UP(bind->offset.x + bind->extent.width,
+                                 blockwidth);
    uint32_t y_start = bind->offset.y / blockheight;
-   uint32_t y_end =
-      DIV_ROUND_UP(bind->offset.y + bind->extent.height, blockheight);
+   uint32_t y_end = DIV_ROUND_UP(bind->offset.y + bind->extent.height,
+                                 blockheight);
    uint32_t cpp = layout->cpp;
    uint32_t pitch = fdl_pitch(layout, bind->subresource.mipLevel);
-   uint64_t image_offset = fdl_surface_offset(
-      layout, bind->subresource.mipLevel, bind->subresource.arrayLayer);
-   uint32_t bank_mask =
-      fdl6_get_bank_mask(layout, bind->subresource.mipLevel,
-                         &device->physical_device->ubwc_config);
+   uint64_t image_offset = fdl_surface_offset(layout,
+                                              bind->subresource.mipLevel,
+                                              bind->subresource.arrayLayer);
+   uint32_t bank_mask = fdl6_get_bank_mask(layout,
+                                           bind->subresource.mipLevel,
+                                           &device->physical_device->ubwc_config);
    uint32_t bank_shift =
       fdl6_get_bank_shift(&device->physical_device->ubwc_config);
 
@@ -1625,20 +1573,19 @@ tu_bind_sparse_image(struct tu_device *device,
    uint64_t bind_range = 0;
 
    for (unsigned sy = y_start; sy < y_end; sy += sparse_height) {
-      for (unsigned sx = x_start; sx < x_end;
-           sx += sparse_width, bo_offset += 65536) {
+      for (unsigned sx = x_start; sx < x_end; sx += sparse_width,
+           bo_offset += 65536) {
          uint64_t row_bo_offset = bo_offset;
          for (unsigned ty = sy; ty < MIN2(sy + sparse_height, y_end);
-              ty += macrotile_height, row_bo_offset +=
-                                      sparse_width * macrotile_height * cpp) {
+              ty += macrotile_height,
+              row_bo_offset += sparse_width * macrotile_height * cpp) {
             uint64_t row_image_offset = image_offset + pitch * ty;
             uint32_t x_swizzle = (ty & bank_mask) << bank_shift;
             uint64_t column_bo_offset = row_bo_offset;
             for (unsigned tx = sx; tx < MIN2(sx + sparse_width, x_end);
                  tx += macrotile_width, column_bo_offset += 4096) {
                uint64_t image_offset =
-                  ((tx * macrotile_height * cpp) ^ x_swizzle) +
-                  row_image_offset;
+                  ((tx * macrotile_height * cpp) ^ x_swizzle) + row_image_offset;
 
                /* Try to combine consecutive binds. In most cases, depending
                 * on the x_swizzle, we should be able to map the whole row of
@@ -1669,3 +1616,4 @@ tu_bind_sparse_image(struct tu_device *device,
                          prev_bo_offset, bind_range);
    }
 }
+
