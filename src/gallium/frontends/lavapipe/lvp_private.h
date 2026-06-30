@@ -47,6 +47,9 @@
 #if defined(HAVE_LIBDRM) || DETECT_OS_FUCHSIA
 #include <drm-uapi/drm.h>
 #include "drm-uapi/drm_fourcc.h"
+#endif
+
+#if DETECT_OS_FUCHSIA
 #include "lvp_fuchsia_signaller.h"
 #endif
 
