@@ -117,11 +117,19 @@ void lp_bld_init_native_targets()
 {
    // If we have a native target, initialize it to ensure it is linked in and
    // usable by the JIT.
+#if DETECT_ARCH_AARCH64
+   LLVMInitializeAArch64TargetInfo();
+   LLVMInitializeAArch64Target();
+   LLVMInitializeAArch64TargetMC();
+   LLVMInitializeAArch64AsmPrinter();
+   LLVMInitializeAArch64Disassembler();
+#else
    llvm::InitializeNativeTarget();
 
    llvm::InitializeNativeTargetAsmPrinter();
 
    llvm::InitializeNativeTargetDisassembler();
+#endif
 #if MESA_DEBUG
    {
       char *env_llc_options = getenv("GALLIVM_LLC_OPTIONS");
@@ -521,6 +529,8 @@ lp_build_create_jit_compiler_for_module(LLVMExecutionEngineRef *OutJIT,
 #  else
 #    error Unsupported architecture for MCJIT on Windows.
 #  endif
+#elif DETECT_OS_FUCHSIA && DETECT_ARCH_AARCH64
+    LLVMSetTarget(M, "aarch64-unknown-fuchsia");
 #endif
 
    std::vector<std::string> MAttrs;

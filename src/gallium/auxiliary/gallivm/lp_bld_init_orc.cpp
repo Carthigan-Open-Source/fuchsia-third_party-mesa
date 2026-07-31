@@ -391,7 +391,11 @@ llvm::orc::JITTargetMachineBuilder LPJit::create_jtdb() {
     * llvm::sys::getProcessTriple() is bogus. It returns the host LLVM was
     * compiled on. Be careful when doing cross compilation
     */
+#  if DETECT_OS_FUCHSIA && DETECT_ARCH_AARCH64
+   JITTargetMachineBuilder JTMB((Triple("aarch64-unknown-fuchsia")));
+#  else
    JITTargetMachineBuilder JTMB((Triple(sys::getProcessTriple())));
+#  endif
 #endif
 
    TargetOptions options;
