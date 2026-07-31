@@ -2126,6 +2126,7 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
    mem->backed_fd = -1;
 #if DETECT_OS_FUCHSIA
    mem->sysmem_coherency_domain = MAGMA_COHERENCY_DOMAIN_CPU;
+   mem->vmo_handle = ZX_HANDLE_INVALID;
 #endif
 
    if (mem->vk.host_ptr) {
@@ -2194,6 +2195,8 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
       VkDeviceSize aligned_alloc_size =
          align64(pAllocateInfo->allocationSize, zx_system_get_page_size());
 
+      mem->vmo_handle = zircon_handle_info->handle;
+
       if (!device->pscreen->import_memory_zircon_handle(device->pscreen, zircon_handle_info->handle, &mem->pmem, aligned_alloc_size)) {
          error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
          goto fail;
@@ -2249,6 +2252,7 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
       }
 
       mem->vmo_handle = vmo;
+
       if (!device->pscreen->import_memory_zircon_handle(device->pscreen, mem->vmo_handle, &mem->pmem, aligned_alloc_size)) {
          error = VK_ERROR_OUT_OF_DEVICE_MEMORY;
          goto fail;
@@ -2280,6 +2284,12 @@ VKAPI_ATTR VkResult VKAPI_CALL lvp_AllocateMemory(
    return VK_SUCCESS;
 
 fail:
+#if DETECT_OS_FUCHSIA
+   if (mem->vmo_handle != ZX_HANDLE_INVALID) {
+      zx_handle_close(mem->vmo_handle);
+      mem->vmo_handle = ZX_HANDLE_INVALID;
+   }
+#endif
    vk_device_memory_destroy(&device->vk, pAllocator, &mem->vk);
    return vk_error(device, error);
 }
@@ -2318,6 +2328,10 @@ VKAPI_ATTR void VKAPI_CALL lvp_FreeMemory(
 #if DETECT_OS_FUCHSIA
    case LVP_DEVICE_MEMORY_TYPE_ZIRCON_VMO:
       device->pscreen->free_memory_zircon_handle(device->pscreen, mem->pmem);
+      if (mem->vmo_handle != ZX_HANDLE_INVALID) {
+         zx_handle_close(mem->vmo_handle);
+         mem->vmo_handle = ZX_HANDLE_INVALID;
+      }
       break;
 #endif
    case LVP_DEVICE_MEMORY_TYPE_USER_PTR:
