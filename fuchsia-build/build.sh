@@ -8,16 +8,7 @@ set -e
 CIPD_PACKAGE_ROOT="fuchsia_internal/lib/vulkan/libvulkan_freedreno"
 
 BAZEL_RULES_DIR="fuchsia-build/third_party/fuchsia-infra-bazel-rules"
-BAZEL_RULES_HASH="6dba3051f6d2f9c7d80b920e0abb3c41ad873d9b"
-
-PLATFORMS_DIR="fuchsia-build/third_party/platforms"
-PLATFORMS_HASH="5cf94563e35494b0dab15435868dd7f9e3cab2c8"
-
-PROTOBUF_DIR="fuchsia-build/third_party/protobuf"
-PROTOBUF_HASH="a978b75794a6ce4547c9db08a115c458d9190934"
-
-RULESCC_DIR="fuchsia-build/third_party/rules_cc"
-RULESCC_HASH="a1162270a0bb680190e8b4f3dab066f15a1ede6c"
+BAZEL_RULES_HASH="c2de5a99a48953057fc6132ae1445f35417b14d9"
 
 SETUP_BAZEL=true
 EXECUTE_BUILD=true
@@ -112,15 +103,6 @@ if ${SETUP_BAZEL}; then
 
     git clone https://fuchsia.googlesource.com/fuchsia-infra-bazel-rules "${BAZEL_RULES_DIR}"
     git -C "${BAZEL_RULES_DIR}" checkout "${BAZEL_RULES_HASH}"
-
-    git clone https://fuchsia.googlesource.com/third_party/github.com/bazelbuild/platforms "${PLATFORMS_DIR}"
-    git -C "${PLATFORMS_DIR}" checkout "${PLATFORMS_HASH}"
-
-    git clone https://fuchsia.googlesource.com/third_party/protobuf "${PROTOBUF_DIR}"
-    git -C "${PROTOBUF_DIR}" checkout "${PROTOBUF_HASH}"
-
-    git clone https://fuchsia.googlesource.com/third_party/github.com/bazelbuild/rules_cc "${RULESCC_DIR}"
-    git -C "${RULESCC_DIR}" checkout "${RULESCC_HASH}"
 
     "${BAZEL_RULES_DIR}/scripts/bootstrap.sh"
     # If bootstrap installed a local cipd client use that.

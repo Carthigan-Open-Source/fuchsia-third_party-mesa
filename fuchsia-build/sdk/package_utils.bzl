@@ -85,5 +85,5 @@ def fuchsia_icd_package(name, shlib_target, manifest_target):
     fuchsia_package(
         name = name,
         components = [":_%s_component" % name],
-        fuchsia_api_level = "30",
+        fuchsia_api_level = "32",
     )

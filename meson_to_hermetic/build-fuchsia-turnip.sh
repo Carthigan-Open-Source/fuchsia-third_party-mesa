@@ -23,8 +23,8 @@ function unwrap_zlib {
     unzip -d fuchsia-build/third_party fuchsia-build/third_party/download/get_patch
 
     pushd fuchsia-build/third_party/zlib-*
-    # Create an empty workspace
-    touch WORKSPACE.bazel
+    # Create an empty repo marker for Bzlmod local_repository
+    touch REPO.bazel
     ln -s ../../../meson_to_hermetic meson_to_hermetic
     python3 meson_to_hermetic/generate_python_build.py --target fuchsia
     PYTHONPATH=$PWD/meson_to_hermetic python3 generate_fuchsia_build.py --config=meson_to_hermetic/fuchsia.toml
@@ -49,7 +49,7 @@ for arg in "$@"; do
     SDK_OVERRIDE=1
     FUCHSIA_SDK_PATH="$(fx get-build-dir)/$(${FUCHSIA_DIR}/build/api/client print bazel_sdk_info | fx jq -r '.[]  | select(.name == "final_fuchsia_sdk") | .location')"
     RULES_FUCHSIA_PATH="$(fx get-build-dir)/$(${FUCHSIA_DIR}/build/api/client print rules_fuchsia_info | fx jq -r '.[] .location')"
-    SDK_OVERRIDE=("--override_repository=fuchsia_sdk=$FUCHSIA_SDK_PATH" "--override_repository=rules_fuchsia=$RULES_FUCHSIA_PATH" "--@fuchsia_sdk//flags:fuchsia_api_level=HEAD")
+    SDK_OVERRIDE=("--override_repository=fuchsia_infra++cipd_ext+fuchsia_sdk=$FUCHSIA_SDK_PATH" "--override_repository=fuchsia_infra++cipd_ext+rules_fuchsia=$RULES_FUCHSIA_PATH" "--@fuchsia_sdk//flags:fuchsia_api_level=HEAD")
   fi
 done
 
@@ -70,8 +70,10 @@ fi
 # Always generate Android.bp because it's fast
 PYTHONPATH=$BIN_DIR python3 generate_fuchsia_build.py --config=meson_to_hermetic/fuchsia.toml --buildtype=$BUILDTYPE
 
+# TODO(b/552112832): remove --cpu=aarch64 workaround when rules_fuchsia is fixed
 $BIN_DIR/../tools/bazel --bazelrc=fuchsia-build/third_party/fuchsia-infra-bazel-rules/config/common_config.bazelrc \
-    build --config=fuchsia_arm64 --platforms=@rules_fuchsia//fuchsia/constraints/platforms:fuchsia_arm64 \
+    build --platforms=@rules_fuchsia//fuchsia/constraints/platforms:fuchsia_arm64 --cpu=aarch64 \
+    --noincompatible_disallow_empty_glob \
     "${SDK_OVERRIDE[@]}" \
     --compilation_mode $COMPILATION_MODE \
      --action_env=PATH=$PATH \
