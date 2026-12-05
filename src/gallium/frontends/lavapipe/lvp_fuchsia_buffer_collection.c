@@ -653,10 +653,14 @@ static VkResult lvp_image_params_from_collection_info(
       break;
    }
 
-   for (uint32_t i = 0; i < MAGMA_MAX_IMAGE_PLANES; i++) {
+   for (uint32_t i = 0; i < planes; i++) {
+      uint32_t plane_height =
+          (i > 0 && (magma_format == MAGMA_FORMAT_NV12 || magma_format == MAGMA_FORMAT_I420))
+              ? (height + 1) / 2
+              : height;
       subresource_layout_out[i].rowPitch = magma_planes[i].bytes_per_row;
       subresource_layout_out[i].offset = magma_planes[i].byte_offset;
-      subresource_layout_out[i].size = magma_planes[i].bytes_per_row * height;
+      subresource_layout_out[i].size = magma_planes[i].bytes_per_row * plane_height;
    }
 
    modifier_info_out->sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT;
