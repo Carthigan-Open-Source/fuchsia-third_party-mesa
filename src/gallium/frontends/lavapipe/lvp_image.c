@@ -149,7 +149,7 @@ static VkResult lvp_image_init(struct lvp_device* device, const VkImageCreateInf
 
 #if defined(HAVE_LIBDRM) || DETECT_OS_FUCHSIA
       if (android_surface || (modinfo && pCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)) {
-         struct winsys_handle whandle;
+         struct winsys_handle whandle = {0};
          whandle.type = WINSYS_HANDLE_TYPE_UNBACKED;
          whandle.layer = 0;
          whandle.plane = p;
@@ -181,7 +181,12 @@ static VkResult lvp_image_init(struct lvp_device* device, const VkImageCreateInf
          return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
       }
 
-      image->size += image->planes[p].size;
+      if (!image->disjoint) {
+         image->size = MAX2(image->size,
+                            image->planes[p].offset + image->planes[p].size);
+      } else {
+         image->size += image->planes[p].size;
+      }
    }
 
    return VK_SUCCESS;
