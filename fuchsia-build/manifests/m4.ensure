@@ -1,0 +1,3 @@
+$ResolvedVersions m4.resolved
+$VerifiedPlatform linux-amd64
+fuchsia/third_party/m4/${os=linux}-${arch} version:1.4.18

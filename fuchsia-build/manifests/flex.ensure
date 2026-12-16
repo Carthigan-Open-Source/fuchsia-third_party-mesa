@@ -1,0 +1,3 @@
+$ResolvedVersions flex.resolved
+$VerifiedPlatform linux-amd64
+fuchsia/third_party/flex/${os=linux}-${arch} version:2.6.4

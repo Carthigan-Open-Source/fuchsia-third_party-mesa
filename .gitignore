@@ -1,0 +1,13 @@
+# Ignore symlinks created by Bazel.
+bazel-*
+
+.cipd
+.cache
+.vscode*
+*.kdev4
+*.pyc
+*.pyo
+*.out
+/build
+.venv/
+*.mda.tar

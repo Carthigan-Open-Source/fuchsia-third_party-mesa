@@ -1,0 +1,3 @@
+$ResolvedVersions bison.resolved
+$VerifiedPlatform linux-amd64
+fuchsia/third_party/bison/${os=linux}-${arch} version:3.7

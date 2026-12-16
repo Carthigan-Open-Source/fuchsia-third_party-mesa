@@ -1,0 +1,97 @@
+import sys
+import tomllib
+import semver
+
+def safe_semver_compare(version_str, requirement_str):
+    """
+    Normalizes both sides to major.minor.patch and compares.
+    Handles: version_str="12.2", requirement_str=">= 11.3"
+    """
+    def canonicalize(v_s):
+        # Strip whitespace and 'v' prefix, then grab the first line
+        v_s = v_s.strip().lstrip('v').splitlines()[0]
+        # Split by dots and pad with '0' until we have 3 parts
+        parts = v_s.split('.')
+        while len(parts) < 3:
+            parts.append('0')
+        return '.'.join(parts[:3])
+
+    # 1. Clean the current version (e.g., "12.2" -> "12.2.0")
+    clean_v = canonicalize(version_str)
+
+    # 2. Clean the requirement (e.g., ">= 11.3" -> ">=11.3.0")
+    # This regex finds the number part of the requirement
+    match = re.search(r'([0-9.]+)', requirement_str)
+    if match:
+        version_part = match.group(1)
+        operator_part = requirement_str.replace(version_part, '').replace(' ', '')
+        clean_req = f"{operator_part}{canonicalize(version_part)}"
+    else:
+        # Fallback: just strip spaces if no numbers found
+        clean_req = requirement_str.replace(' ', '')
+
+    return semver.Version.parse(clean_v).match(clean_req)
+
+###
+########################################################################################################################
+###
+### Pull in the definitions meson is expecting
+###
+from meson_common import *
+from meson_to_hermetic.meson_to_hermetic import *
+###
+########################################################################################################################
+{{ meson_options }}
+###
+### Process command line arguments for setting options
+config_data = {}
+
+if __name__ == "__main__":
+  for arg in sys.argv[1:]:
+    flag, value = arg.split('=')  # args form follows a: -flag=value
+    match flag:
+      case ('--buildtype'):
+        set_project_option_override('buildtype', value)
+      case ('--config' | '-c'):
+        if not value.endswith('.toml'):
+          exit(f'File format for {value} not supported. Please provide a valid file (toml).')
+        with open(value, 'rb') as f:
+          data = tomllib.load(f)
+          if 'project_config' in config_data:
+            # Expect lists of one element which is the dict
+            assert len(config_data['project_config']) == 1
+            assert len(data['project_config']) == 1
+            config_data['project_config'][0] |= data['project_config'][0]
+          else:
+            config_data = data
+      case _:
+        exit(f'Unhandled arg={flag} with value={value}')
+
+# Data entry point of meson_translator global
+load_meson_data(config_data)
+meson_options = meson_translator.config.meson_options
+for key in meson_options:
+  set_option(key, meson_options[key])
+
+###
+### These definitions must be inside the module
+def get_variable(name: str):
+  return globals()[name]
+
+
+meson = impl.Meson(meson_translator.generator)
+host_machine = impl.Machine(meson_translator.host_machine, meson_translator.config.cpu, meson_translator.config.cpu_family)
+build_machine = impl.Machine(meson_translator.build_machine, meson_translator.config.cpu, meson_translator.config.cpu_family)
+
+### Open the build definition file
+open_output_file()
+
+
+### Load dependencies
+load_dependencies()
+
+
+{{ meson_build }}
+### Close the build definition file
+close_output_file()
+{# Newline Placeholder #}

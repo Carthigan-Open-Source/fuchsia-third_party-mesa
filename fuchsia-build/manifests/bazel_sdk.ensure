@@ -1,0 +1,4 @@
+$ResolvedVersions bazel_sdk.resolved
+$VerifiedPlatform linux-amd64 mac-amd64
+fuchsia/sdk/core/fuchsia-bazel-rules/${os=linux}-${arch} version:33.20260918.4.1100
+
